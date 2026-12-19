@@ -1,0 +1,408 @@
+;; =============================================================================
+;; ARZON SETTINGS HUB (EWW) - Super + dead_acute / apostrophe
+;; =============================================================================
+
+;; === State & Window ===
+(defvar settings_tab "bar")
+(defvar settings_sidebar_expanded true)
+
+(defwindow arzon-settings
+  :monitor '["DP-2", "<primary>", 0]'
+  :geometry (geometry :x "0px" :y "0px" :width "780px" :height "660px" :anchor "center")
+  :stacking "fg"
+  :windowtype "normal"
+  :wm-ignore true
+  (settings-hub))
+
+;; === Reusable Form Controls ===
+(defwidget settings-toggle-row [title subtitle active cmd on_label off_label]
+  (button :class "toggle-row" :onclick cmd
+    (box :space-evenly false :hexpand true :spacing 12
+      (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+        (label :class "section-label" :halign "start" :text title)
+        (label :class "tile-sub" :halign "start" :text subtitle))
+      (label :class {active ? "switch-pill on" : "switch-pill"}
+             :valign "center"
+             :text {active ? on_label : off_label}))))
+
+(defwidget settings-preset-card [id title desc active]
+  (button :class {active ? "preset-card active" : "preset-card"}
+          :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set preset ${id} &"
+    (box :orientation "v" :space-evenly false :spacing 4
+      (box :space-evenly false :hexpand true
+        (label :class "preset-title" :halign "start" :hexpand true :text title)
+        (label :class "preset-dot" :halign "end" :text {active ? "●" : "○"}))
+      (label :class "tile-sub" :halign "start" :wrap true :text desc))))
+
+(defwidget settings-slider-row [title value_label min max value key step_down step_up]
+  (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 8
+    (box :space-evenly false :hexpand true
+      (label :class "section-label" :halign "start" :hexpand true :text title)
+      (label :class "value-accent" :halign "end" :text value_label))
+    (box :space-evenly false :spacing 8
+      (button :class "step-btn"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh step ${key} ${step_down} &"
+        "-")
+      (scale :class "arzon-scale"
+             :hexpand true
+             :min min
+             :max max
+             :round-digits 0
+             :value value
+             :onchange "$HOME/.config/eww/scripts/settings-ctl.sh set-debounced ${key} {} &")
+      (button :class "step-btn"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh step ${key} ${step_up} &"
+        "+"))))
+
+(defwidget settings-tab-header [title subtitle]
+  (box :class "settings-header" :space-evenly false :hexpand true :spacing 12
+    (box :orientation "v" :space-evenly false :hexpand true :spacing 2
+      (label :class "settings-heading" :halign "start" :text title)
+      (label :class "tile-sub" :halign "start" :text subtitle))
+    (button :class "close-x-btn"
+            :valign "start"
+            :tooltip "Close (Super + Esc)"
+            :onclick "$HOME/.config/eww/scripts/popup-toggle.sh close"
+      "×")))
+
+;; === Tab 1: Bar & Islands ===
+(defwidget settings-tab-bar []
+  (box :orientation "v" :space-evenly false :spacing 13
+    (settings-tab-header
+      :title "Bar & Islands"
+      :subtitle "Switch Polybar layout (preserves active theme), workspaces, and telemetry zones")
+
+    ;; 4 Bar Layouts (2x2 grid)
+    (box :orientation "v" :space-evenly false :spacing 8
+      (label :class "section-kicker" :halign "start" :text "BAR LAYOUT")
+      (box :space-evenly true :spacing 8
+        (settings-preset-card
+          :id "minimal"
+          :title "Minimal"
+          :desc "Full-width clean floating bar"
+          :active {settings_data.preset == "minimal" || settings_data.preset == "editorial"})
+        (settings-preset-card
+          :id "warm"
+          :title "Warm"
+          :desc "Full-width classic balanced bar"
+          :active {settings_data.preset == "warm"}))
+      (box :space-evenly true :spacing 8
+        (settings-preset-card
+          :id "islands"
+          :title "Islands"
+          :desc "3 floating glass capsules"
+          :active {settings_data.preset == "islands"})
+        (settings-preset-card
+          :id "hud"
+          :title "HUD"
+          :desc "Compact rounded HUD pills & center notch"
+          :active {settings_data.preset == "hud"})))
+
+    ;; Workspace Style selector
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "WORKSPACE STYLE")
+      (box :space-evenly true :spacing 8
+        (button :class {settings_data.ws_style == "numbers" ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set ws_style numbers &"
+          "1 2 3  Numbers")
+        (button :class {settings_data.ws_style == "dots" ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set ws_style dots &"
+          "● • •  Dots")
+        (button :class {settings_data.ws_style == "pill" ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set ws_style pill &"
+          "━━ • •  Pill")))
+
+    ;; System Tray toggle (disabled by default)
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "SYSTEM TRAY")
+      (settings-toggle-row
+        :title "System Tray"
+        :subtitle "Show app tray icons (Steam, background apps) on the bar"
+        :active {settings_data.show_tray}
+        :on_label "ON"
+        :off_label "OFF"
+        :cmd "$HOME/.config/eww/scripts/settings-ctl.sh set show_tray toggle &"))
+
+    ;; Bar Telemetry summary card + Bar Studio (Drag & Drop) launcher
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "BAR TELEMETRY")
+      (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 10
+        (box :orientation "v" :space-evenly false :spacing 4
+          (box :space-evenly false :hexpand true :spacing 8
+            (label :class "studio-zone-tag" :halign "start" :text "LEFT")
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+                   :text {settings_data.telemetry_summary_left}))
+          (box :space-evenly false :hexpand true :spacing 8
+            (label :class "studio-zone-tag" :halign "start" :text "CENTER")
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+                   :text {settings_data.telemetry_summary_center}))
+          (box :space-evenly false :hexpand true :spacing 8
+            (label :class "studio-zone-tag" :halign "start" :text "RIGHT")
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+                   :text {settings_data.telemetry_summary_right}))
+          (box :visible {settings_data.telemetry_summary_hidden != "None"}
+               :space-evenly false :hexpand true :spacing 8
+            (label :class "studio-zone-tag muted" :halign "start" :text "HIDDEN")
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+                   :text {settings_data.telemetry_summary_hidden})))
+        (button :class "studio-launch-btn"
+                :hexpand true
+                :onclick "$HOME/.config/eww/scripts/popup-toggle.sh close ; setsid -f $HOME/.config/eww/scripts/bar-studio-launch.sh </dev/null >>/tmp/arzon-bar-studio.log 2>&1"
+          "󰘖  Open Bar Studio (Drag & Drop)")))))
+
+;; === Tab 2: Appearance & Theme ===
+(defwidget settings-tab-appearance []
+  (box :orientation "v" :space-evenly false :spacing 12
+    (settings-tab-header
+      :title "Appearance & Theme"
+      :subtitle "Color schemes, wallpaper sync, typography, glass blur, and Picom v13")
+
+    (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 8
+      (box :space-evenly false :hexpand true :spacing 8
+        (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+          (label :class "section-label" :halign "start" :text "Active Color Scheme")
+          (label :class "tile-sub" :halign "start" :limit-width 32
+                 :text {settings_data.use_wallpaper_colors ? "Wallpaper · ${settings_data.wallpaper_label}" : "Theme · ${settings_data.color_scheme}"}))
+        (box :class "swatch-row" :space-evenly false :valign "center" :spacing 5
+          (box :class "swatch-dot" :style "background-color: ${settings_data.palette_accent};")
+          (box :class "swatch-dot" :style "background-color: ${settings_data.palette_blue};")
+          (box :class "swatch-dot" :style "background-color: ${settings_data.palette_cyan};")
+          (box :class "swatch-dot" :style "background-color: ${settings_data.palette_green};")
+          (box :class "swatch-dot" :style "background-color: ${settings_data.palette_purple};")))
+      (box :space-evenly false :spacing 8
+        (button :class "wall-btn"
+                :hexpand true
+                :onclick "$HOME/.config/eww/scripts/popup-toggle.sh arzon-themes"
+          "󰏘  Open Theme Picker")
+        (button :class "bt-chip"
+                :tooltip "Extract colors from current wallpaper"
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh pull-wallpaper &"
+          "Wallpaper Sync")
+        (button :class "bt-chip"
+                :tooltip "Open visual wallpaper picker (Super + W)"
+                :onclick "$HOME/.config/eww/scripts/popup-toggle.sh close && setsid -f $HOME/.config/eww/scripts/wallpaper-picker.sh </dev/null >/dev/null 2>&1"
+          "󰸉  Wallpapers")))
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "SYSTEM FONT")
+      (box :orientation "v" :space-evenly false :spacing 6
+        (box :space-evenly true :spacing 8
+          (button :class {settings_data.font_family == "JetBrainsMono Nerd Font" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set font_family 'JetBrainsMono Nerd Font' &"
+            "JetBrainsMono NF")
+          (button :class {settings_data.font_family == "Iosevka Nerd Font" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set font_family 'Iosevka Nerd Font' &"
+            "Iosevka NF"))
+        (box :space-evenly true :spacing 8
+          (button :class {settings_data.font_family == "Fantasque Sans Mono" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set font_family 'Fantasque Sans Mono' &"
+            "Fantasque Mono")
+          (button :class {settings_data.font_family == "Adwaita Mono" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set font_family 'Adwaita Mono' &"
+            "Adwaita Mono"))))
+
+    (box :orientation "v" :space-evenly false :spacing 8
+      (label :class "section-kicker" :halign "start" :text "SURFACE & MOTION")
+      (settings-slider-row
+        :title "Glass Opacity"
+        :value_label "${settings_data.glass_opacity}%"
+        :min 60
+        :max 100
+        :value {settings_data.glass_opacity}
+        :key "glass_opacity"
+        :step_down -4
+        :step_up 4)
+      (settings-slider-row
+        :title "Corner Radius"
+        :value_label "${settings_data.border_radius}px"
+        :min 0
+        :max 20
+        :value {settings_data.border_radius}
+        :key "border_radius"
+        :step_down -2
+        :step_up 2)
+      (settings-slider-row
+        :title "Picom Animation Duration"
+        :value_label "${settings_data.anim_duration}ms"
+        :min 60
+        :max 300
+        :value {settings_data.anim_duration}
+        :key "anim_duration"
+        :step_down -20
+        :step_up 20))))
+
+;; === Tab 3: Clock & Media ===
+(defwidget settings-tab-clock []
+  (box :orientation "v" :space-evenly false :spacing 12
+    (settings-tab-header
+      :title "Clock & Media"
+      :subtitle "12h/24h format, seconds, date style, and dynamic media island")
+
+    (box :class "cal-clock-box" :orientation "v" :space-evenly false :spacing 2
+      (label :class "cal-big-time" :halign "center"
+             :text {formattime(EWW_TIME, settings_data.clock_24h ? (settings_data.clock_seconds ? "%H:%M:%S" : "%H:%M") : (settings_data.clock_seconds ? "%I:%M:%S %p" : "%I:%M %p"))})
+      (label :class "cal-full-date" :halign "center"
+             :text {formattime(EWW_TIME, "%A, %d/%m/%Y")}))
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (settings-toggle-row
+        :title "24-Hour Clock"
+        :subtitle "Switch between 24h and 12h (AM/PM) in bar and calendar"
+        :active {settings_data.clock_24h}
+        :on_label "24H"
+        :off_label "12H"
+        :cmd "$HOME/.config/eww/scripts/settings-ctl.sh set clock_24h toggle &")
+      (settings-toggle-row
+        :title "Show Seconds"
+        :subtitle "Display live seconds using tabular numerals"
+        :active {settings_data.clock_seconds}
+        :on_label "ON"
+        :off_label "OFF"
+        :cmd "$HOME/.config/eww/scripts/settings-ctl.sh set clock_seconds toggle &")
+      (settings-toggle-row
+        :title "Dynamic Media Island"
+        :subtitle "Dock active player in center island and collapse when idle"
+        :active {settings_data.media_island}
+        :on_label "DYNAMIC"
+        :off_label "INLINE"
+        :cmd "$HOME/.config/eww/scripts/settings-ctl.sh set media_island toggle &"))
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "BAR DATE FORMAT")
+      (box :orientation "v" :space-evenly false :spacing 6
+        (box :space-evenly true :spacing 8
+          (button :class {settings_data.date_format == "dd/mm" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set date_format dd/mm &"
+            "DD/MM")
+          (button :class {settings_data.date_format == "dd/mm/yy" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set date_format dd/mm/yy &"
+            "DD/MM/YY")
+          (button :class {settings_data.date_format == "off" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set date_format off &"
+            "Time Only"))
+        (box :space-evenly true :spacing 8
+          (button :class {settings_data.date_format == "ddd" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set date_format ddd &"
+            "Day DD/MM")
+          (button :class {settings_data.date_format == "iso" ? "choice-btn active" : "choice-btn"}
+                  :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set date_format iso &"
+            "YYYY-MM-DD"))))))
+
+;; === Tab 4: Cursor ===
+(defwidget settings-tab-cursor []
+  (box :orientation "v" :space-evenly false :spacing 12
+    (settings-tab-header
+      :title "Cursor"
+      :subtitle "Live X11 & GTK pointer theme and size (xrdb + ~/.icons/default + xsetroot)")
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "CURSOR SIZE")
+      (box :space-evenly true :spacing 8
+        (button :class {settings_data.cursor_size == 20 ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set cursor_size 20 &"
+          "20 px")
+        (button :class {settings_data.cursor_size == 24 ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set cursor_size 24 &"
+          "24 px")
+        (button :class {settings_data.cursor_size == 28 ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set cursor_size 28 &"
+          "28 px")
+        (button :class {settings_data.cursor_size == 32 ? "choice-btn active" : "choice-btn"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set cursor_size 32 &"
+          "32 px")))
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "INSTALLED CURSOR THEMES")
+      (for ctheme in {settings_data.available_cursors}
+        (button :class {settings_data.cursor_theme == ctheme ? "toggle-row cursor-active" : "toggle-row"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set cursor_theme '${ctheme}' &"
+          (box :space-evenly false :hexpand true :spacing 10
+            (label :class "bt-glyph" :text "󰇀")
+            (label :class "section-label" :halign "start" :hexpand true :text ctheme)
+            (label :class {settings_data.cursor_theme == ctheme ? "switch-pill on" : "switch-pill"}
+                   :text {settings_data.cursor_theme == ctheme ? "ACTIVE" : "SELECT"})))))))
+
+;; === Tab 5: Hardware & Huion ===
+(defwidget settings-tab-hardware []
+  (box :orientation "v" :space-evenly false :spacing 12
+    (settings-tab-header
+      :title "Hardware & Huion"
+      :subtitle "Bluetooth management (bluetoothctl + Blueman) and Huion Kamvas 13 mode")
+
+    (arzon-huion-panel)
+    (arzon-bluetooth-panel)))
+
+;; === Expandable Sidebar & Main Shell ===
+(defwidget settings-hub []
+  (box :class "settings-shell" :space-evenly false :spacing 0
+    (box :class {settings_sidebar_expanded ? "settings-sidebar" : "settings-sidebar collapsed"}
+         :orientation "v" :space-evenly false :spacing 6
+      (box :class "sidebar-brand" :space-evenly false :spacing 8
+        (label :class "brand-glyph" :halign "center" :valign "center" :text "")
+        (box :visible {settings_sidebar_expanded}
+             :orientation "v" :space-evenly false :hexpand true :valign "center"
+          (label :class "pill-title" :halign "start" :text "Arzon Hub")
+          (label :class "tile-sub" :halign "start" :text "X11 · bspwm"))
+        (button :class "sidebar-toggle-btn"
+                :tooltip {settings_sidebar_expanded ? "Collapse sidebar" : "Expand sidebar"}
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set-sidebar ${!settings_sidebar_expanded}"
+          {settings_sidebar_expanded ? "󰅁" : "󰅂"}))
+
+      (label :visible {settings_sidebar_expanded}
+             :class "section-kicker sidebar-kicker" :halign "start" :text "MODULES")
+
+      (button :class {settings_tab == "bar" ? "tab-btn active" : "tab-btn"}
+              :tooltip "Bar & Islands"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set-tab bar"
+        (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
+          (label :class "tab-icon" :text "󰕮")
+          (label :visible {settings_sidebar_expanded} :halign "start" :text "Bar & Islands")))
+
+      (button :class {settings_tab == "appearance" ? "tab-btn active" : "tab-btn"}
+              :tooltip "Appearance & Theme"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set-tab appearance"
+        (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
+          (label :class "tab-icon" :text "󰏘")
+          (label :visible {settings_sidebar_expanded} :halign "start" :text "Appearance & Theme")))
+
+      (button :class {settings_tab == "clock" ? "tab-btn active" : "tab-btn"}
+              :tooltip "Clock & Media"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set-tab clock"
+        (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
+          (label :class "tab-icon" :text "󰥔")
+          (label :visible {settings_sidebar_expanded} :halign "start" :text "Clock & Media")))
+
+      (button :class {settings_tab == "cursor" ? "tab-btn active" : "tab-btn"}
+              :tooltip "Cursor"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set-tab cursor"
+        (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
+          (label :class "tab-icon" :text "󰇀")
+          (label :visible {settings_sidebar_expanded} :halign "start" :text "Cursor")))
+
+      (button :class {settings_tab == "hardware" ? "tab-btn active" : "tab-btn"}
+              :tooltip "Hardware & Huion"
+              :onclick "$HOME/.config/eww/scripts/settings-ctl.sh set-tab hardware"
+        (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
+          (label :class "tab-icon" :text "󰍹")
+          (label :visible {settings_sidebar_expanded} :halign "start" :text "Hardware & Huion")))
+
+      (box :vexpand true)
+
+      (box :class "sidebar-footer" :orientation "v" :space-evenly false :spacing 6
+        (button :class "footer-btn"
+                :tooltip "Reset to defaults"
+                :onclick "$HOME/.config/eww/scripts/settings-ctl.sh reset &"
+          {settings_sidebar_expanded ? "󰑓  Reset Defaults" : "󰑓"})
+        (button :class "footer-btn close"
+                :tooltip "Close (Super + Esc)"
+                :onclick "$HOME/.config/eww/scripts/popup-toggle.sh close"
+          {settings_sidebar_expanded ? "×  Close" : "×"})))
+
+    ;; Scrollable right content pane (stays safely inside 660px height on 1080p)
+    (scroll :vscroll true :hscroll false :hexpand true :vexpand true
+      (box :class "settings-content" :orientation "v" :space-evenly false :hexpand true
+        (box :visible {settings_tab == "bar"} (settings-tab-bar))
+        (box :visible {settings_tab == "appearance"} (settings-tab-appearance))
+        (box :visible {settings_tab == "clock"} (settings-tab-clock))
+        (box :visible {settings_tab == "cursor"} (settings-tab-cursor))
+        (box :visible {settings_tab == "hardware"} (settings-tab-hardware))))))

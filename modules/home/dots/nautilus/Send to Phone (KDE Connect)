@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Nautilus right-click script: sends selected files to the paired KDE Connect phone.
+set -u
+
+files=()
+if [ -n "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+  while IFS= read -r path; do
+    [ -n "$path" ] && files+=("$path")
+  done <<< "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"
+elif [ "$#" -gt 0 ]; then
+  files=("$@")
+fi
+
+exec "$HOME/.config/eww/scripts/kdeconnect-share.sh" "${files[@]}"

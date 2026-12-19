@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""Arzon Bar Studio: Floating GTK3 drag-and-drop Polybar telemetry layout editor.
+
+Reads live palette variables from ~/.local/state/arzon/theme.scss, lets the user
+drag and drop telemetry modules (CPU Usage, Memory, Root Disk, MPRIS Media) across
+Left, Center, Right, and Hidden/Disabled zones — and reorder within each zone —
+then persists immediately to ~/.local/state/arzon/settings.json and reloads Polybar.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+    "arzon",
+)
+SETTINGS_FILE = os.path.join(STATE_DIR, "settings.json")
+THEME_SCSS = os.path.join(STATE_DIR, "theme.scss")
+SETTINGS_CTL = os.path.expanduser("~/.config/eww/scripts/settings-ctl.sh")
+
+MODULES = {
+    "cpu": {
+        "title": "CPU Usage",
+        "subtitle": "Processor load",
+        "icon": "\uf4bc",
+        "toggle_key": "show_cpu",
+        "color_var": "$arzon-blue",
+        "default_zone": "right",
+    },
+    "memory": {
+        "title": "Memory",
+        "subtitle": "RAM usage",
+        "icon": "\U000f035b",
+        "toggle_key": "show_memory",
+        "color_var": "$arzon-green",
+        "default_zone": "right",
+    },
+    "disk": {
+        "title": "Root Disk",
+        "subtitle": "Partition /",
+        "icon": "\U000f02ca",
+        "toggle_key": "show_disk",
+        "color_var": "$arzon-purple",
+        "default_zone": "right",
+    },
+    "media": {
+        "title": "MPRIS Media",
+        "subtitle": "Active player",
+        "icon": "\U000f0388",
+        "toggle_key": "show_media",
+        "color_var": "$arzon-accent",
+        "default_zone": "center",
+    },
+}
+
+ALL_KEYS = ["cpu", "memory", "disk", "media"]
+DND_TARGET = Gtk.TargetEntry.new("text/plain", Gtk.TargetFlags.SAME_APP, 0)
+
+
+def parse_theme_scss():
+    tokens = {
+        "$arzon-bg": "rgba(10, 10, 11, 0.94)",
+        "$arzon-surface": "rgba(22, 21, 22, 0.92)",
+        "$arzon-surface-hover": "rgba(38, 36, 36, 0.96)",
+        "$arzon-border": "rgba(215, 207, 197, 0.20)",
+        "$arzon-border-soft": "rgba(215, 207, 197, 0.12)",
+        "$arzon-fg": "#d7cfc5",
+        "$arzon-muted": "#9b948b",
+        "$arzon-accent": "#ded6cc",
+        "$arzon-accent-fg": "#111111",
+        "$arzon-accent-tint": "rgba(222, 214, 204, 0.18)",
+        "$arzon-accent-border": "rgba(222, 214, 204, 0.55)",
+        "$arzon-blue": "#88a9d4",
+        "$arzon-cyan": "#8dc4c7",
+        "$arzon-green": "#98b88a",
+        "$arzon-purple": "#b39cd0",
+        "$arzon-alert": "#e2342a",
+        "$arzon-font": '"JetBrainsMono Nerd Font"',
+        "$arzon-radius": "12px",
+        "$arzon-tile-radius": "10px",
+        "$arzon-inner-radius": "8px",
+    }
+    try:
+        with open(THEME_SCSS, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        for key, val in re.findall(r"(\$[\w-]+)\s*:\s*([^;]+);", raw):
+            tokens[key.strip()] = val.strip()
+    except OSError:
+        pass
+    return tokens
+
+
+def load_settings():
+    data = {}
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+            loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                data = loaded
+    except (OSError, ValueError):
+        pass
+    return data
+
+
+def save_settings_atomic(data):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix="settings.json.tmp.", dir=STATE_DIR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, separators=(",", ":"))
+            fh.write("\n")
+        os.replace(tmp_path, SETTINGS_FILE)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        return False
+
+
+def build_css(t):
+    return f"""
+    window.studio-win {{
+      background-color: {t["$arzon-bg"]};
+      color: {t["$arzon-fg"]};
+      font-family: {t["$arzon-font"]}, "JetBrainsMono Nerd Font", monospace;
+    }}
+    .studio-root {{
+      padding: 18px 20px 16px 20px;
+    }}
+    .studio-title {{
+      font-size: 16px;
+      font-weight: 700;
+      color: {t["$arzon-fg"]};
+    }}
+    .studio-sub {{
+      font-size: 11px;
+      color: {t["$arzon-muted"]};
+    }}
+    .studio-kicker {{
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: {t["$arzon-muted"]};
+    }}
+    .bar-preview-shell {{
+      background-color: {t["$arzon-surface"]};
+      border: 1px solid {t["$arzon-border"]};
+      border-radius: {t["$arzon-radius"]};
+      padding: 12px;
+    }}
+    .zone-frame {{
+      background-color: {t["$arzon-bg"]};
+      border: 1px solid {t["$arzon-border-soft"]};
+      border-radius: {t["$arzon-tile-radius"]};
+      padding: 10px;
+      min-height: 180px;
+    }}
+    .zone-frame.drag-hover {{
+      border: 2px solid {t["$arzon-accent"]};
+      background-color: {t["$arzon-accent-tint"]};
+    }}
+    .hidden-frame {{
+      background-color: {t["$arzon-surface"]};
+      border: 1px dashed {t["$arzon-border"]};
+      border-radius: {t["$arzon-tile-radius"]};
+      padding: 10px 12px;
+      min-height: 76px;
+    }}
+    .hidden-frame.drag-hover {{
+      border: 2px solid {t["$arzon-accent"]};
+      background-color: {t["$arzon-accent-tint"]};
+    }}
+    .zone-header {{
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.9px;
+      color: {t["$arzon-accent"]};
+    }}
+    .anchor-strip {{
+      padding: 5px 8px;
+      border-radius: 7px;
+      background-color: {t["$arzon-surface"]};
+      border: 1px solid {t["$arzon-border-soft"]};
+      font-size: 10.5px;
+      color: {t["$arzon-muted"]};
+    }}
+    .mod-card {{
+      background-color: {t["$arzon-surface"]};
+      border: 1px solid {t["$arzon-border"]};
+      border-radius: {t["$arzon-inner-radius"]};
+      padding: 8px 10px;
+    }}
+    .mod-card:hover {{
+      background-color: {t["$arzon-surface-hover"]};
+      border-color: {t["$arzon-accent-border"]};
+    }}
+    .mod-grip {{
+      font-size: 12px;
+      color: {t["$arzon-muted"]};
+    }}
+    .mod-icon {{
+      font-size: 14px;
+    }}
+    .mod-icon.cpu {{ color: {t["$arzon-blue"]}; }}
+    .mod-icon.memory {{ color: {t["$arzon-green"]}; }}
+    .mod-icon.disk {{ color: {t["$arzon-purple"]}; }}
+    .mod-icon.media {{ color: {t["$arzon-accent"]}; }}
+    .mod-title {{
+      font-size: 11.5px;
+      font-weight: 700;
+      color: {t["$arzon-fg"]};
+    }}
+    .mod-sub {{
+      font-size: 9.5px;
+      color: {t["$arzon-muted"]};
+    }}
+    .empty-hint {{
+      font-size: 10.5px;
+      color: {t["$arzon-muted"]};
+      padding: 14px 6px;
+    }}
+    button.studio-btn {{
+      background-image: none;
+      background-color: {t["$arzon-surface"]};
+      border: 1px solid {t["$arzon-border"]};
+      border-radius: {t["$arzon-inner-radius"]};
+      padding: 6px 12px;
+      color: {t["$arzon-fg"]};
+      font-size: 11px;
+      font-weight: 600;
+    }}
+    button.studio-btn:hover {{
+      background-color: {t["$arzon-surface-hover"]};
+      border-color: {t["$arzon-accent-border"]};
+    }}
+    button.studio-btn.primary {{
+      background-image: none;
+      background-color: {t["$arzon-accent"]};
+      border-color: {t["$arzon-accent"]};
+      color: {t["$arzon-accent-fg"]};
+      font-weight: 700;
+    }}
+    button.studio-btn.primary label {{
+      color: {t["$arzon-accent-fg"]};
+      font-weight: 700;
+    }}
+    button.studio-btn.primary:hover {{
+      background-color: {t["$arzon-fg"]};
+      border-color: {t["$arzon-fg"]};
+      color: {t["$arzon-accent-fg"]};
+    }}
+    .status-text {{
+      font-size: 10.5px;
+      color: {t["$arzon-muted"]};
+    }}
+    """
+
+
+class BarStudioWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Arzon Bar Studio")
+        self.set_wmclass("ArzonBarStudio", "ArzonBarStudio")
+        self.set_role("arzon-bar-studio")
+        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_default_size(820, 490)
+        self.set_resizable(False)
+        self.get_style_context().add_class("studio-win")
+
+        self.theme = parse_theme_scss()
+        self._apply_css()
+
+        self.zone_lists = {"left": [], "center": [], "right": [], "hidden": []}
+        self.zone_frames = {}
+        self.zone_boxes = {}
+        self.dragging_key = None
+        self.reload_proc = None
+
+        self._load_state()
+        self._build_ui()
+        self._render_all_zones()
+
+        self.connect("destroy", Gtk.main_quit)
+        self.connect("key-press-event", self._on_key_press)
+
+    def _apply_css(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(build_css(self.theme).encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(),
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+
+    def _load_state(self):
+        s = load_settings()
+        zones = s.get("telemetry_zones")
+        if not isinstance(zones, dict):
+            zones = {}
+        raw_order = s.get("telemetry_order")
+        if not isinstance(raw_order, list):
+            raw_order = list(ALL_KEYS)
+
+        order = []
+        for k in raw_order + ALL_KEYS:
+            if k in MODULES and k not in order:
+                order.append(k)
+
+        self.zone_lists = {"left": [], "center": [], "right": [], "hidden": []}
+        for k in order:
+            meta = MODULES[k]
+            shown = s.get(meta["toggle_key"], True)
+            if shown is False:
+                self.zone_lists["hidden"].append(k)
+            else:
+                z = zones.get(k, meta["default_zone"])
+                if z not in ("left", "center", "right"):
+                    z = meta["default_zone"]
+                self.zone_lists[z].append(k)
+
+    def _persist_and_reload(self, status_msg):
+        s = load_settings()
+        zones = s.get("telemetry_zones")
+        if not isinstance(zones, dict):
+            zones = {}
+
+        new_order = []
+        for zone_name in ("left", "center", "right", "hidden"):
+            for k in self.zone_lists[zone_name]:
+                new_order.append(k)
+                tkey = MODULES[k]["toggle_key"]
+                if zone_name == "hidden":
+                    s[tkey] = False
+                    if zones.get(k) not in ("left", "center", "right"):
+                        zones[k] = MODULES[k]["default_zone"]
+                else:
+                    s[tkey] = True
+                    zones[k] = zone_name
+
+        for k in ALL_KEYS:
+            if k not in new_order:
+                new_order.append(k)
+
+        s["telemetry_zones"] = zones
+        s["telemetry_order"] = new_order
+
+        if save_settings_atomic(s):
+            self.status_lbl.set_text(status_msg)
+            self._trigger_reload()
+        else:
+            self.status_lbl.set_text("Failed to save settings.json")
+
+    def _trigger_reload(self):
+        if not os.path.exists(SETTINGS_CTL):
+            return
+        try:
+            subprocess.Popen(
+                [SETTINGS_CTL, "apply-key", "telemetry_zones"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError:
+            pass
+
+    def _build_ui(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root.get_style_context().add_class("studio-root")
+        self.add(root)
+
+        # Header
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title_lbl = Gtk.Label(label="Arzon Bar Studio", xalign=0.0)
+        title_lbl.get_style_context().add_class("studio-title")
+        sub_lbl = Gtk.Label(
+            label="Drag & drop modules between Left, Center, Right, or Hidden — reorder inside any zone",
+            xalign=0.0,
+        )
+        sub_lbl.get_style_context().add_class("studio-sub")
+        title_box.pack_start(title_lbl, False, False, 0)
+        title_box.pack_start(sub_lbl, False, False, 0)
+        hdr.pack_start(title_box, True, True, 0)
+
+        reset_btn = Gtk.Button(label="Reset Layout")
+        reset_btn.get_style_context().add_class("studio-btn")
+        reset_btn.connect("clicked", self._on_reset)
+        hdr.pack_end(reset_btn, False, False, 0)
+
+        done_btn = Gtk.Button(label="Done")
+        done_btn.get_style_context().add_class("studio-btn")
+        done_btn.get_style_context().add_class("primary")
+        done_btn.connect("clicked", lambda *_: self.close())
+        hdr.pack_end(done_btn, False, False, 0)
+        root.pack_start(hdr, False, False, 0)
+
+        # Simulated Polybar 3-zone container
+        kicker_bar = Gtk.Label(label="POLYBAR ZONES (LIVE PREVIEW)", xalign=0.0)
+        kicker_bar.get_style_context().add_class("studio-kicker")
+        root.pack_start(kicker_bar, False, False, 0)
+
+        bar_shell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        bar_shell.set_homogeneous(True)
+        bar_shell.get_style_context().add_class("bar-preview-shell")
+        root.pack_start(bar_shell, True, True, 0)
+
+        zone_specs = [
+            ("left", "LEFT", "   ● • ·   Window", True),
+            ("center", "CENTER", "󰥔   Clock", True),
+            ("right", "RIGHT", "󰕾   󰂚   󰕮   ⏻", False),
+        ]
+        for zkey, ztitle, anchor_txt, anchor_top in zone_specs:
+            frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            frame.get_style_context().add_class("zone-frame")
+
+            zlbl = Gtk.Label(label=ztitle, xalign=0.0)
+            zlbl.get_style_context().add_class("zone-header")
+            frame.pack_start(zlbl, False, False, 0)
+
+            anchor = Gtk.Label(label=anchor_txt, xalign=0.5)
+            anchor.get_style_context().add_class("anchor-strip")
+
+            drop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            drop_box.set_vexpand(True)
+
+            if anchor_top:
+                frame.pack_start(anchor, False, False, 0)
+                frame.pack_start(drop_box, True, True, 0)
+            else:
+                frame.pack_start(drop_box, True, True, 0)
+                frame.pack_end(anchor, False, False, 0)
+
+            self._setup_drop_target(frame, zkey, horizontal=False)
+            self.zone_frames[zkey] = frame
+            self.zone_boxes[zkey] = drop_box
+            bar_shell.pack_start(frame, True, True, 0)
+
+        # Hidden / Disabled dock
+        kicker_hidden = Gtk.Label(label="HIDDEN / DISABLED", xalign=0.0)
+        kicker_hidden.get_style_context().add_class("studio-kicker")
+        root.pack_start(kicker_hidden, False, False, 0)
+
+        hidden_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        hidden_frame.get_style_context().add_class("hidden-frame")
+        hidden_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hidden_frame.pack_start(hidden_box, True, True, 0)
+        self._setup_drop_target(hidden_frame, "hidden", horizontal=True)
+        self.zone_frames["hidden"] = hidden_frame
+        self.zone_boxes["hidden"] = hidden_box
+        root.pack_start(hidden_frame, False, False, 0)
+
+        # Footer status
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.status_lbl = Gtk.Label(
+            label="Changes apply immediately on drop · Press Esc to close",
+            xalign=0.0,
+        )
+        self.status_lbl.get_style_context().add_class("status-text")
+        footer.pack_start(self.status_lbl, True, True, 0)
+        root.pack_end(footer, False, False, 0)
+
+    def _setup_drop_target(self, widget, zone_name, horizontal=False):
+        widget.drag_dest_set(
+            Gtk.DestDefaults.ALL,
+            [DND_TARGET],
+            Gdk.DragAction.MOVE,
+        )
+        widget.connect("drag-motion", self._on_drag_motion, zone_name)
+        widget.connect("drag-leave", self._on_drag_leave, zone_name)
+        widget.connect("drag-data-received", self._on_drag_data_received, zone_name, horizontal)
+
+    def _make_module_card(self, mod_key, compact=False):
+        meta = MODULES[mod_key]
+        ebox = Gtk.EventBox()
+        ebox.set_visible_window(False)
+        ebox.mod_key = mod_key
+
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        card.get_style_context().add_class("mod-card")
+
+        grip = Gtk.Label(label="⋮⋮")
+        grip.get_style_context().add_class("mod-grip")
+        card.pack_start(grip, False, False, 0)
+
+        icon = Gtk.Label(label=meta["icon"])
+        icon.get_style_context().add_class("mod-icon")
+        icon.get_style_context().add_class(mod_key)
+        card.pack_start(icon, False, False, 0)
+
+        txt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        t_lbl = Gtk.Label(label=meta["title"], xalign=0.0)
+        t_lbl.get_style_context().add_class("mod-title")
+        txt_box.pack_start(t_lbl, False, False, 0)
+        if not compact:
+            s_lbl = Gtk.Label(label=meta["subtitle"], xalign=0.0)
+            s_lbl.get_style_context().add_class("mod-sub")
+            txt_box.pack_start(s_lbl, False, False, 0)
+        card.pack_start(txt_box, True, True, 0)
+
+        ebox.add(card)
+
+        ebox.drag_source_set(
+            Gdk.ModifierType.BUTTON1_MASK,
+            [DND_TARGET],
+            Gdk.DragAction.MOVE,
+        )
+        ebox.connect("drag-begin", self._on_drag_begin, mod_key)
+        ebox.connect("drag-data-get", self._on_drag_data_get, mod_key)
+        ebox.connect("drag-end", self._on_drag_end)
+        ebox.connect("realize", self._set_grab_cursor)
+        return ebox
+
+    def _set_grab_cursor(self, widget):
+        win = widget.get_window()
+        if win is not None:
+            cursor = Gdk.Cursor.new_from_name(widget.get_display(), "grab")
+            if cursor is not None:
+                win.set_cursor(cursor)
+
+    def _render_all_zones(self):
+        for zone_name, box in self.zone_boxes.items():
+            for child in box.get_children():
+                box.remove(child)
+            items = self.zone_lists[zone_name]
+            if not items:
+                hint_txt = (
+                    "Drop modules here to disable them"
+                    if zone_name == "hidden"
+                    else "Drop module here"
+                )
+                hint = Gtk.Label(label=hint_txt, xalign=0.5)
+                hint.get_style_context().add_class("empty-hint")
+                box.pack_start(hint, True, True, 0)
+            else:
+                compact = zone_name == "hidden"
+                for k in items:
+                    card = self._make_module_card(k, compact=compact)
+                    box.pack_start(card, False, False, 0)
+            box.show_all()
+
+    def _on_drag_begin(self, widget, context, mod_key):
+        self.dragging_key = mod_key
+        self.status_lbl.set_text(f"Dragging {MODULES[mod_key]['title']} — drop into Left, Center, Right, or Hidden")
+
+    def _on_drag_data_get(self, _widget, _context, selection_data, _info, _time, mod_key):
+        selection_data.set_text(mod_key, -1)
+
+    def _on_drag_end(self, _widget, _context):
+        self.dragging_key = None
+        for frame in self.zone_frames.values():
+            frame.get_style_context().remove_class("drag-hover")
+
+    def _on_drag_motion(self, widget, context, _x, _y, time, zone_name):
+        for name, frame in self.zone_frames.items():
+            ctx = frame.get_style_context()
+            if name == zone_name:
+                ctx.add_class("drag-hover")
+            else:
+                ctx.remove_class("drag-hover")
+        Gdk.drag_status(context, Gdk.DragAction.MOVE, time)
+        return True
+
+    def _on_drag_leave(self, _widget, _context, _time, zone_name):
+        frame = self.zone_frames.get(zone_name)
+        if frame is not None:
+            frame.get_style_context().remove_class("drag-hover")
+
+    def _compute_drop_index(self, zone_name, x, y, horizontal, dragged_key):
+        drop_box = self.zone_boxes[zone_name]
+        frame = self.zone_frames[zone_name]
+        children = [
+            c for c in drop_box.get_children()
+            if getattr(c, "mod_key", None) in MODULES and getattr(c, "mod_key", None) != dragged_key
+        ]
+        if not children:
+            return 0
+
+        idx = len(children)
+        for i, child in enumerate(children):
+            alloc = child.get_allocation()
+            translated = child.translate_coordinates(frame, 0, 0)
+            if translated is None:
+                continue
+            cx, cy = translated
+            if horizontal:
+                mid = cx + alloc.width / 2.0
+                if x < mid:
+                    return i
+            else:
+                mid = cy + alloc.height / 2.0
+                if y < mid:
+                    return i
+        return idx
+
+    def _on_drag_data_received(self, _widget, context, x, y, selection_data, _info, time, zone_name, horizontal):
+        mod_key = (selection_data.get_text() or "").strip()
+        if mod_key not in MODULES:
+            Gtk.drag_finish(context, False, False, time)
+            return
+
+        insert_idx = self._compute_drop_index(zone_name, x, y, horizontal, mod_key)
+        for lst in self.zone_lists.values():
+            if mod_key in lst:
+                lst.remove(mod_key)
+
+        target_list = self.zone_lists[zone_name]
+        insert_idx = max(0, min(insert_idx, len(target_list)))
+        target_list.insert(insert_idx, mod_key)
+
+        frame = self.zone_frames.get(zone_name)
+        if frame is not None:
+            frame.get_style_context().remove_class("drag-hover")
+
+        self._render_all_zones()
+        label_zone = "Hidden" if zone_name == "hidden" else zone_name.capitalize()
+        self._persist_and_reload(
+            f"Moved {MODULES[mod_key]['title']} -> {label_zone} · Polybar reloaded"
+        )
+        Gtk.drag_finish(context, True, False, time)
+
+    def _on_reset(self, _btn):
+        self.zone_lists = {
+            "left": [],
+            "center": ["media"],
+            "right": ["cpu", "memory", "disk"],
+            "hidden": [],
+        }
+        self._render_all_zones()
+        self._persist_and_reload("Reset telemetry layout to defaults · Polybar reloaded")
+
+    def _on_key_press(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+
+def main():
+    win = BarStudioWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

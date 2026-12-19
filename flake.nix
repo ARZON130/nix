@@ -1,0 +1,57 @@
+{
+  description = "NixOS and Home Manager configuration for arzon130";
+
+  # === Flake Inputs ===
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    home-manager = {
+      url = "github:nix-community/home-manager/release-26.05";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  # === Flake Outputs ===
+  outputs = { nixpkgs, nixpkgs-unstable, home-manager, ... }: {
+    # Full NixOS system configuration (rebuild via: sudo nixos-rebuild switch --flake ~/arzon130#arzon130)
+    nixosConfigurations.arzon130 = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+
+      modules = [
+        ./hosts/arzon130/configuration.nix
+        home-manager.nixosModules.home-manager
+
+        {
+          # Pull only deadlock-mod-manager from nixos-unstable
+          nixpkgs.overlays = [
+            (final: prev: {
+              deadlock-mod-manager = (import nixpkgs-unstable {
+                system = prev.stdenv.hostPlatform.system;
+                config.allowUnfree = true;
+              }).deadlock-mod-manager;
+            })
+          ];
+
+          # Integrate Home Manager into the system rebuild using shared pkgs
+          home-manager = {
+            useGlobalPkgs = true;
+            useUserPackages = true;
+            backupFileExtension = "backup";
+            users.arzon130 = import ./modules/home/home.nix;
+          };
+        }
+      ];
+    };
+
+    # Standalone Home Manager configuration for user-only updates
+    homeConfigurations.arzon130 =
+      home-manager.lib.homeManagerConfiguration {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+
+        modules = [
+          ./modules/home/home.nix
+        ];
+      };
+  };
+}

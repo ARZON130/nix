@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Dynamic workspace manager for bspwm: creates workspaces on demand, keeps
+# them sorted numerically, and removes empty inactive desktops afterward.
+set -u
+
+action="${1:-}"
+target="${2:-}"
+[ -n "$action" ] && [ -n "$target" ] || exit 1
+
+# === Create Workspace on Demand ===
+if ! bspc query -D --names | grep -qx "$target"; then
+  bspc monitor focused -a "$target"
+  bspc monitor focused -o $(bspc query -D -m focused --names | sort -n)
+fi
+
+# === Focus or Move Window ===
+if [ "$action" = "focus" ]; then
+  bspc desktop -f "$target"
+elif [ "$action" = "send" ]; then
+  bspc node -d "$target"
+fi
+
+# === Prune Empty Inactive Workspaces ===
+for d in $(bspc query -D -d '.!occupied.!active'); do
+  bspc desktop "$d" -r
+done

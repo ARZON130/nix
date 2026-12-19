@@ -1,0 +1,101 @@
+# === Arzon Dunst Notification Daemon Configuration ===
+# Runtime palette, font, and radius overrides are loaded automatically from
+# ~/.config/dunst/dunstrc.d/99-arzon-theme.conf (symlink to ~/.local/state/arzon/dunst-theme.conf).
+
+[global]
+    ### Display & Geometry ###
+    monitor = 0
+    follow = none
+
+    width = 340
+    height = (0, 260)
+    origin = top-right
+    offset = (16, 56)
+    scale = 0
+    notification_limit = 5
+    indicate_hidden = yes
+
+    ### Card Chrome & Spacing ###
+    corner_radius = 12
+    corners = all
+    frame_width = 1
+    frame_color = "#ded6cc"
+    gap_size = 8
+    separator_height = 0
+    padding = 14
+    horizontal_padding = 16
+    text_icon_padding = 14
+    sort = update
+
+    ### Progress Bar ###
+    progress_bar = true
+    progress_bar_height = 6
+    progress_bar_frame_width = 0
+    progress_bar_min_width = 180
+    progress_bar_max_width = 308
+    progress_bar_corner_radius = 3
+    progress_bar_corners = all
+    highlight = "#ded6cc"
+
+    ### Typography ###
+    font = JetBrainsMono Nerd Font 9.5
+    line_height = 3
+    markup = full
+    format = "<span size='85%' foreground='#9b948b'>%a</span>\n<b>%s</b>\n%b"
+    alignment = left
+    vertical_alignment = center
+    show_age_threshold = 60
+    ellipsize = end
+    word_wrap = yes
+    ignore_newline = no
+    stack_duplicates = true
+    hide_duplicate_count = false
+    show_indicators = yes
+
+    ### Icons ###
+    enable_recursive_icon_lookup = true
+    icon_theme = "Papirus-Dark, Adwaita"
+    icon_position = left
+    min_icon_size = 32
+    max_icon_size = 48
+    icon_corner_radius = 8
+    icon_corners = all
+
+    ### History & Actions ###
+    sticky_history = yes
+    history_length = 30
+    dmenu = rofi -dmenu -p dunst
+    browser = xdg-open
+    always_run_script = true
+    ignore_dbusclose = false
+
+    ### Window Identity (Picom v13 Rules) ###
+    title = Dunst
+    class = Dunst
+
+    ### Mouse Actions ###
+    mouse_left_click = close_current
+    mouse_middle_click = do_action, close_current
+    mouse_right_click = close_all
+
+[urgency_low]
+    background = "#0a0a0be0"
+    foreground = "#9b948b"
+    frame_color = "#88a9d4"
+    highlight = "#88a9d4"
+    timeout = 5
+
+[urgency_normal]
+    background = "#0a0a0be0"
+    foreground = "#d7cfc5"
+    frame_color = "#ded6cc"
+    highlight = "#ded6cc"
+    timeout = 7
+
+[urgency_critical]
+    background = "#0a0a0bf0"
+    foreground = "#d7cfc5"
+    frame_color = "#e2342a"
+    highlight = "#e2342a"
+    timeout = 0
+    default_icon = dialog-warning

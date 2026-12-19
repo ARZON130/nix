@@ -1,0 +1,62 @@
+;; =============================================================================
+;; ARZON QUICK SCREENSHOT MENU (EWW) - Ryoku-inspired Capture Panel
+;; =============================================================================
+
+(defwindow arzon-screenshot
+  :monitor '["DP-2", "<primary>", 0]'
+  :geometry (geometry :x "0px" :y "52px" :width "360px" :anchor "top center")
+  :stacking "fg"
+  :windowtype "normal"
+  :wm-ignore true
+  (screenshot-pill))
+
+(defwidget screenshot-pill []
+  (box :class "pill-card" :orientation "v" :space-evenly false :spacing 12
+    (box :class "pill-header" :space-evenly false :hexpand true :spacing 6
+      (label :class "pill-title" :halign "start" :hexpand true :text "󰄀  Screenshot")
+      (popup-close-btn))
+
+    (box :orientation "v" :space-evenly false :spacing 8
+      (box :space-evenly true :spacing 8
+        (button :class "toggle-tile"
+                :tooltip "Click a window or drag an area (Print)"
+                :onclick "setsid -f $HOME/.config/eww/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
+          (box :space-evenly false :spacing 10
+            (label :class "tile-icon shot-accent" :text "󰩭")
+            (box :orientation "v" :space-evenly false :valign "center"
+              (label :class "tile-title" :halign "start" :text "Window / Area")
+              (label :class "tile-sub" :halign "start" :text "Click or drag"))))
+        (button :class "toggle-tile"
+                :tooltip "Capture currently focused window"
+                :onclick "setsid -f $HOME/.config/eww/scripts/screenshot.sh window --from-popup </dev/null >/dev/null 2>&1"
+          (box :space-evenly false :spacing 10
+            (label :class "tile-icon shot-blue" :text "󰖯")
+            (box :orientation "v" :space-evenly false :valign "center"
+              (label :class "tile-title" :halign "start" :text "Active Window")
+              (label :class "tile-sub" :halign "start" :text "Focused app")))))
+
+      (box :space-evenly true :spacing 8
+        (button :class "toggle-tile"
+                :tooltip "Capture primary monitor immediately (Super + Print)"
+                :onclick "setsid -f $HOME/.config/eww/scripts/screenshot.sh screen --from-popup </dev/null >/dev/null 2>&1"
+          (box :space-evenly false :spacing 10
+            (label :class "tile-icon shot-cyan" :text "󰍹")
+            (box :orientation "v" :space-evenly false :valign "center"
+              (label :class "tile-title" :halign "start" :text "Fullscreen")
+              (label :class "tile-sub" :halign "start" :text "Primary DP-2"))))
+        (button :class "toggle-tile"
+                :tooltip "3-second countdown then capture fullscreen"
+                :onclick "setsid -f $HOME/.config/eww/scripts/screenshot.sh delay --from-popup </dev/null >/dev/null 2>&1"
+          (box :space-evenly false :spacing 10
+            (label :class "tile-icon shot-purple" :text "󰔛")
+            (box :orientation "v" :space-evenly false :valign "center"
+              (label :class "tile-title" :halign "start" :text "3s Timer")
+              (label :class "tile-sub" :halign "start" :text "Delayed full"))))))
+
+    (button :class "sink-btn shot-share-btn"
+            :tooltip "Send latest screenshot to phone via KDE Connect"
+            :onclick "$HOME/.config/eww/scripts/screenshot.sh share-last"
+      (box :space-evenly false :hexpand true :spacing 8
+        (label :class "shot-cyan" :text "󰄜")
+        (label :halign "start" :hexpand true :text "Share last to Phone")
+        (label :class "nav-chevron" :text "󰅂")))))
