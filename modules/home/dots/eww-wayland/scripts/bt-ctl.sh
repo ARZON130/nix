@@ -22,6 +22,7 @@ spawn_detached() {
 }
 
 refresh_bt_async() {
+  rm -f /tmp/arzon-wl-cache-bt.json
   spawn_detached bash -c "sleep 0.2; timeout 2 eww -c '$EWW_CFG' poll bt_data </dev/null >/dev/null 2>&1 || true"
 }
 

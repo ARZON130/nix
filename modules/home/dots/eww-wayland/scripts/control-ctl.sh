@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Non-blocking Wayland/Hyprland system actions for Control Center & Power menu.
-# All slow hardware/daemon operations (ddcutil I2C, hyprsunset, nmcli, hyprctl)
-# run with strict timeouts, closed FDs, and flock coalescing so Eww never stalls.
+# - Applies DDC/CI brightness to ALL compatible monitors (e.g. DP-2 + HDMI-A-1) in parallel
+#   using cached I2C bus numbers (--bus N --noverify --sleep-multiplier 0.1).
+# - Coalesces rapid slider drags via pending files + singleton flock workers without
+#   spawning mid-drag Eww polls or OSD floods.
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
@@ -16,6 +18,12 @@ SETTINGS_FILE="$STATE_DIR/settings.json"
 GAMEMODE_FILE="/tmp/arzon-gamemode-active"
 KEEPAWAKE_FILE="/tmp/arzon-keep-awake"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
+BRIGHTNESS_OSD_FLAG="/tmp/arzon-wl-brightness.osd"
+DDC_BUS_CACHE="/tmp/arzon-wl-ddc-buses.cache"
+CONTROL_PAGE_FILE="/tmp/arzon-control-page"
+CONTROL_CACHE_FILE="/tmp/arzon-wl-cache-control.json"
+BT_CACHE_FILE="/tmp/arzon-wl-cache-bt.json"
+PHONE_CACHE_FILE="/tmp/arzon-wl-cache-phone"
 NIGHTLIGHT_FILE="$STATE_DIR/nightlight"
 NIGHTLIGHT_LAST_FILE="$STATE_DIR/nightlight-last"
 HUION_STATE_FILE="$STATE_DIR/huion-enabled"
@@ -35,8 +43,13 @@ spawn_detached() {
 }
 
 poll_control_async() {
-  rm -f /tmp/arzon-wl-cache-control.json
+  rm -f "$CONTROL_CACHE_FILE"
   spawn_detached timeout 2 eww -c "$EWW_CFG" poll control_data
+}
+
+poll_bt_async() {
+  rm -f "$BT_CACHE_FILE"
+  spawn_detached timeout 2 eww -c "$EWW_CFG" poll bt_data
 }
 
 poll_notif_async() {
@@ -49,14 +62,51 @@ notify_low() {
     spawn_detached timeout 2 notify-send -u low -a "$app" "$title" "$body"
 }
 
-apply_brightness_hw() {
-  local val="$1"
-  local applied=false
-  if command -v ddcutil >/dev/null 2>&1; then
-    if timeout 3 ddcutil setvcp 10 "$val" --display 1 --noverify --sleep-multiplier 0.1 </dev/null >/dev/null 2>&1; then
-      applied=true
+active_monitors_sig() {
+  timeout 1 hyprctl -j monitors 2>/dev/null | jq -r '[.[] | select(.disabled != true) | .name] | sort | join(",")' 2>/dev/null || echo "default"
+}
+
+# Cache DDC/CI I2C bus numbers keyed by active monitor topology so brightness writes
+# hit all compatible displays (DP-2 + HDMI-A-1) in parallel without re-scanning I2C.
+get_ddc_buses() {
+  command -v ddcutil >/dev/null 2>&1 || return 1
+  local sig cached_sig="" cached_buses=""
+  sig="$(active_monitors_sig)"
+
+  if [ -r "$DDC_BUS_CACHE" ]; then
+    IFS='|' read -r cached_sig cached_buses < "$DDC_BUS_CACHE" || true
+    if [ "$cached_sig" = "$sig" ] && [ -n "$cached_buses" ]; then
+      printf '%s\n' "$cached_buses"
+      return 0
     fi
   fi
+
+  local buses
+  buses="$(timeout 5 ddcutil detect --brief 2>/dev/null | awk '/\/dev\/i2c-[0-9]+/ { sub(/.*\/dev\/i2c-/, ""); sub(/[^0-9].*/, ""); if ($0 != "") print $0 }' | sort -nu | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+  if [ -n "$buses" ]; then
+    printf '%s|%s\n' "$sig" "$buses" > "${DDC_BUS_CACHE}.tmp.$$" && mv -f "${DDC_BUS_CACHE}.tmp.$$" "$DDC_BUS_CACHE"
+    printf '%s\n' "$buses"
+    return 0
+  fi
+  return 1
+}
+
+apply_brightness_hw() {
+  local val="$1"
+  local buses bus pids=() applied=false
+
+  if buses="$(get_ddc_buses)"; then
+    for bus in $buses; do
+      timeout 3 ddcutil setvcp 10 "$val" --bus "$bus" --noverify --sleep-multiplier 0.1 </dev/null >/dev/null 2>&1 &
+      pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do
+      if wait "$pid" 2>/dev/null; then
+        applied=true
+      fi
+    done
+  fi
+
   if [ "$applied" != true ] && command -v brightnessctl >/dev/null 2>&1; then
     timeout 1.5 brightnessctl set "${val}%" </dev/null >/dev/null 2>&1 || true
   fi
@@ -75,6 +125,7 @@ apply_nightlight_hw() {
   [ "$kelvin" -lt 2500 ] && kelvin=2500
   [ "$kelvin" -gt 6500 ] && kelvin=6500
 
+  # hyprsunset applies CTM color temperature globally across all active Wayland monitors
   if command -v hyprsunset >/dev/null 2>&1; then
     spawn_detached hyprsunset -t "$kelvin"
   elif command -v wlsunset >/dev/null 2>&1; then
@@ -99,6 +150,30 @@ graceful_ui_shutdown() {
 
 # === Command Dispatch ===
 case "${1:-}" in
+  set-page)
+    page="${2:-home}"
+    case "$page" in home|bt|huion|share) ;; *) page="home" ;; esac
+    printf '%s\n' "$page" > "$CONTROL_PAGE_FILE"
+    timeout 2 eww -c "$EWW_CFG" update "control_page=${page}" </dev/null >/dev/null 2>&1 || true
+    case "$page" in
+      bt)
+        poll_bt_async
+        ;;
+      share)
+        rm -f "$PHONE_CACHE_FILE"
+        poll_control_async
+        ;;
+      huion)
+        poll_control_async
+        ;;
+    esac
+    ;;
+
+  ddc-refresh)
+    rm -f "$DDC_BUS_CACHE"
+    get_ddc_buses || true
+    ;;
+
   gamemode-toggle)
     # Instant Hyprland keyword toggle (never triggers a heavy `hyprctl reload`)
     if [ ! -f "$GAMEMODE_FILE" ]; then
@@ -166,9 +241,12 @@ case "${1:-}" in
     pending="/tmp/arzon-wl-brightness.pending"
     printf '%s\n' "$val" > "$pending"
     printf '%s\n' "$val" > "$BRIGHTNESS_VAL_FILE"
-    poll_control_async
-    [ "${3:-}" != "--no-osd" ] && spawn_detached "$SCRIPT_DIR/osd.sh" brightness "$val"
-    # Run I2C ddcutil strictly in a detached singleton worker with last-write coalescing
+    if [ "${3:-}" = "--no-osd" ]; then
+      printf '0\n' > "$BRIGHTNESS_OSD_FLAG"
+    else
+      printf '1\n' > "$BRIGHTNESS_OSD_FLAG"
+    fi
+    # Never poll Eww or spawn OSD per-tick during slider drags; delegate to coalesced worker
     spawn_detached "$0" _brightness-worker
     ;;
 
@@ -180,19 +258,24 @@ case "${1:-}" in
       flock -n 9 || exit 0
     fi
     last=""
+    # Coalesce initial GTK3 slider burst before touching I2C
+    sleep 0.14
     while true; do
-      sleep 0.25
       cur="$(cat "$pending" 2>/dev/null || true)"
       case "$cur" in ''|*[!0-9]*) break ;; esac
       if [ "$cur" != "$last" ]; then
         printf '%s\n' "$cur" > "$BRIGHTNESS_VAL_FILE"
         apply_brightness_hw "$cur"
+        osd_wanted="0"
+        [ -r "$BRIGHTNESS_OSD_FLAG" ] && IFS= read -r osd_wanted < "$BRIGHTNESS_OSD_FLAG"
+        [ "$osd_wanted" = "1" ] && spawn_detached "$SCRIPT_DIR/osd.sh" brightness "$cur"
         last="$cur"
       fi
-      sleep 0.12
+      sleep 0.16
       cur="$(cat "$pending" 2>/dev/null || true)"
       [ "$cur" = "$last" ] && break
     done
+    poll_control_async
     exec 9>&- 2>/dev/null || true
     ;;
 
@@ -240,7 +323,7 @@ case "${1:-}" in
     printf '%s\n' "$val" > "$NIGHTLIGHT_FILE"
     [ "$val" -gt 0 ] && printf '%s\n' "$val" > "$NIGHTLIGHT_LAST_FILE"
     printf '%s\n' "$val" > /tmp/arzon-wl-nightlight.pending
-    poll_control_async
+    # Defer Eww poll until drag settles so GTK3 scale never jumps backwards
     spawn_detached "$0" _nightlight-worker
     ;;
 
@@ -252,7 +335,7 @@ case "${1:-}" in
       flock -n 9 || exit 0
     fi
     last=""
-    sleep 0.12
+    sleep 0.14
     while true; do
       cur="$(cat "$pending" 2>/dev/null || true)"
       case "$cur" in ''|*[!0-9]*) break ;; esac
@@ -260,10 +343,11 @@ case "${1:-}" in
         apply_nightlight_hw "$cur"
         last="$cur"
       fi
-      sleep 0.12
+      sleep 0.16
       cur="$(cat "$pending" 2>/dev/null || true)"
       [ "$cur" = "$last" ] && break
     done
+    poll_control_async
     exec 9>&- 2>/dev/null || true
     ;;
 
@@ -275,12 +359,13 @@ case "${1:-}" in
       sleep 0.05
       timeout 2 hyprctl keyword monitor "HDMI-A-1,disable" </dev/null >/dev/null 2>&1 || true
       printf 'disabled\n' > "$HUION_STATE_FILE"
-      rm -f "$DRAWING_MODE_FILE"
+      rm -f "$DRAWING_MODE_FILE" "$DDC_BUS_CACHE"
       spawn_detached "$EWW_CFG/scripts/settings-ctl.sh" sync-hypr
       notify_low "Huion Mode" "Huion Mode" "HDMI-A-1 disabled"
     elif [ "$hdmi_state" = "disabled" ]; then
       timeout 2 hyprctl keyword monitor "HDMI-A-1,1920x1080@60,auto-right,1" </dev/null >/dev/null 2>&1 || true
       printf 'active\n' > "$HUION_STATE_FILE"
+      rm -f "$DDC_BUS_CACHE"
       sleep 0.2
       if map_huion_to_hdmi; then
         printf 'true\n' > "$HUION_MAPPED_FILE"
@@ -359,6 +444,7 @@ case "${1:-}" in
       if [ "$hdmi_state" = "disabled" ]; then
         timeout 2 hyprctl keyword monitor "HDMI-A-1,1920x1080@60,auto-right,1" </dev/null >/dev/null 2>&1 || true
         printf 'active\n' > "$HUION_STATE_FILE"
+        rm -f "$DDC_BUS_CACHE"
         sleep 0.2
       fi
       if map_huion_to_hdmi; then
@@ -392,6 +478,7 @@ case "${1:-}" in
         sleep 0.05
         timeout 2 hyprctl keyword monitor "HDMI-A-1,disable" </dev/null >/dev/null 2>&1 || true
         printf 'disabled\n' > "$HUION_STATE_FILE"
+        rm -f "$DDC_BUS_CACHE"
       fi
 
       restore_tab="${prev_tablet:-DP-2}"
@@ -412,6 +499,7 @@ case "${1:-}" in
       keyword monitor DP-2,1920x1080@179.96,0x0,1;\
       keyword monitor HDMI-A-1,1920x1080@60,auto-right,1" </dev/null >/dev/null 2>&1 || true
     printf 'active\n' > "$HUION_STATE_FILE"
+    rm -f "$DDC_BUS_CACHE"
     sleep 0.15
     if map_huion_to_hdmi; then
       printf 'true\n' > "$HUION_MAPPED_FILE"

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Wayland/Hyprland popup manager for Arzon Eww (gtk-layer-shell).
-# Enforces a strict singleton .eww-wrapped daemon (preventing rogue daemons that
-# hijack the IPC socket and leave backdrops stuck), handles focused-monitor &
-# cursor-aware placement, :run-while defpoll gating, and multi-monitor backdrop.
+# Fast Wayland/Hyprland popup manager for Arzon Eww (gtk-layer-shell).
+# - Strict singleton .eww-wrapped daemon guard (never leaves orphaned backdrops).
+# - Single-call `hyprctl --batch "j/monitors;j/cursorpos"` + 1 `jq` pass for geometry.
+# - Single-call `eww open-many` for multi-monitor backdrops (DP-2 + HDMI-A-1).
+# - Single-call `eww close-all` on close with detached poll teardown.
 set -u
 export LC_NUMERIC=C
 export LC_TIME=en_US.UTF-8
@@ -25,13 +26,12 @@ case "$TARGET" in
 esac
 SUBPAGE="${2:-}"
 
-POPUPS=("arzon-audio" "arzon-media" "arzon-cal" "arzon-sys" "arzon-notif" "arzon-screenshot" "arzon-themes" "arzon-control" "arzon-power" "arzon-settings")
-
 POPUP_LOCK="/tmp/arzon-wl-popup.lock"
 DAEMON_LOCK="/tmp/arzon-wl-eww-daemon.lock"
 OPEN_WIN_FILE="/tmp/arzon-open-win"
+CONTROL_PAGE_FILE="/tmp/arzon-control-page"
 COOLDOWN_FILE="/tmp/arzon-wl-popup.ts"
-COOLDOWN_MS=120
+COOLDOWN_MS=100
 
 # === Process & IPC Helpers ===
 spawn_detached() {
@@ -64,7 +64,7 @@ kill_eww_and_helpers() {
     pkill -9 -x ".eww-wrapped" 2>/dev/null || true
     sleep 0.08
   fi
-  rm -f "$OPEN_WIN_FILE"
+  rm -f "$OPEN_WIN_FILE" "$CONTROL_PAGE_FILE"
 }
 
 ensure_eww_daemon() {
@@ -99,7 +99,7 @@ ensure_eww_daemon() {
   return 1
 }
 
-# === Hyprland Monitor & Cursor Positioning ===
+# === Hyprland Batched Monitor & Cursor Positioning ===
 popup_width() {
   case "$1" in
     arzon-audio)      echo 380 ;;
@@ -114,39 +114,6 @@ popup_width() {
     arzon-settings)   echo 780 ;;
     *)                echo 360 ;;
   esac
-}
-
-get_monitors_json() {
-  timeout 1.5 hyprctl -j monitors 2>/dev/null || echo '[]'
-}
-
-get_focused_monitor_info() {
-  local mjson="$1"
-  printf '%s' "$mjson" | jq -r '
-    (map(select(.focused == true))[0] // .[0] // {id:0,name:"DP-2",x:0,y:0,width:1920,height:1080}) |
-    "\(.id) \(.name) \(.x) \(.y) \(.width) \(.height)"
-  ' 2>/dev/null || echo "0 DP-2 0 0 1920 1080"
-}
-
-get_monitor_for_point() {
-  local mjson="$1" px="$2" py="$3"
-  printf '%s' "$mjson" | jq -r --argjson x "$px" --argjson y "$py" '
-    (map(select($x >= .x and $x < (.x + .width) and $y >= .y and $y < (.y + .height)))[0]
-      // map(select(.focused == true))[0]
-      // .[0]
-      // {id:0,name:"DP-2",x:0,y:0,width:1920,height:1080}) |
-    "\(.id) \(.name) \(.x) \(.y) \(.width) \(.height)"
-  ' 2>/dev/null || echo "0 DP-2 0 0 1920 1080"
-}
-
-get_cursor_pos() {
-  local cjson
-  cjson="$(timeout 0.6 hyprctl -j cursorpos 2>/dev/null || true)"
-  if [ -n "$cjson" ] && printf '%s' "$cjson" | jq -e '.x != null and .y != null' >/dev/null 2>&1; then
-    printf '%s' "$cjson" | jq -r '"\(.x | floor) \(.y | floor)"'
-    return 0
-  fi
-  return 1
 }
 
 get_module_zone() {
@@ -169,15 +136,29 @@ get_sys_default_zone() {
   printf '%s' "left"
 }
 
-open_backdrops() {
-  local mjson="$1" fallback_mon="$2" fallback_id="$3"
-  local opened=0 m
-  while IFS= read -r m; do
-    [ -z "$m" ] && continue
+open_backdrops_fast() {
+  local active_mons="$1" fallback_mon="$2" fallback_id="$3"
+  local many_args=() extra_mons=() m
+
+  for m in $active_mons; do
+    case "$m" in
+      DP-2|HDMI-A-1) many_args+=("arzon-backdrop-${m}") ;;
+      *)             extra_mons+=("$m") ;;
+    esac
+  done
+
+  local opened=0
+  if [ "${#many_args[@]}" -gt 0 ]; then
+    if eww_ipc open-many "${many_args[@]}" >/dev/null 2>&1; then
+      opened="${#many_args[@]}"
+    fi
+  fi
+
+  for m in "${extra_mons[@]}"; do
     if eww_ipc open arzon-backdrop --id "arzon-backdrop-${m}" --screen "$m" >/dev/null 2>&1; then
       opened=$((opened + 1))
     fi
-  done < <(printf '%s' "$mjson" | jq -r '.[] | select(.disabled != true) | .name // empty' 2>/dev/null)
+  done
 
   if [ "$opened" -eq 0 ]; then
     eww_ipc open arzon-backdrop --screen "$fallback_mon" >/dev/null 2>&1 || \
@@ -187,63 +168,96 @@ open_backdrops() {
 
 open_positioned() {
   local win="$1" hint="${2:-}"
-  local mjson mon_id mon_name mon_x mon_y mon_w mon_h
-  mjson="$(get_monitors_json)"
+  local active_mons="DP-2"
+  local f_id="0" f_name="DP-2" f_x="0" f_y="0" f_w="1920" f_h="1080"
+  local c_id="0" c_name="DP-2" c_x="0" c_y="0" c_w="1920" c_h="1080"
+  local cx="-1" cy="-1"
+
+  # Single IPC batch for both monitors and cursor position (~12 ms total)
+  local hbatch
+  hbatch="$(timeout 1.5 hyprctl --batch "j/monitors;j/cursorpos" 2>/dev/null || true)"
+  if [ -n "$hbatch" ]; then
+    eval "$(
+      printf '%s' "$hbatch" | jq -rs '
+        (.[0] // []) as $mons |
+        (.[1] // {}) as $cur |
+        ($cur.x // -1 | floor) as $cx |
+        ($cur.y // -1 | floor) as $cy |
+        ([$mons[] | select(.disabled != true) | .name] | join(" ")) as $amons |
+        ($mons | map(select(.focused == true))[0] // $mons[0] // {id:0,name:"DP-2",x:0,y:0,width:1920,height:1080}) as $f |
+        (if ($cx >= 0 and $cy >= 0) then
+          ($mons | map(select(.disabled != true and $cx >= .x and $cx < (.x + .width) and $cy >= .y and $cy < (.y + .height)))[0] // $f)
+         else $f end) as $c |
+        "active_mons=" + ($amons | @sh),
+        "f_id=" + ($f.id | tostring),
+        "f_name=" + ($f.name | @sh),
+        "f_x=" + ($f.x | tostring),
+        "f_y=" + ($f.y | tostring),
+        "f_w=" + ($f.width | tostring),
+        "f_h=" + ($f.height | tostring),
+        "c_id=" + ($c.id | tostring),
+        "c_name=" + ($c.name | @sh),
+        "c_x=" + ($c.x | tostring),
+        "c_y=" + ($c.y | tostring),
+        "c_w=" + ($c.width | tostring),
+        "c_h=" + ($c.height | tostring),
+        "cx=" + ($cx | tostring),
+        "cy=" + ($cy | tostring)
+      ' 2>/dev/null || true
+    )"
+  fi
+  [ -z "$active_mons" ] && active_mons="$f_name"
 
   if [ "$win" = "arzon-settings" ]; then
-    read -r mon_id mon_name mon_x mon_y mon_w mon_h < <(get_focused_monitor_info "$mjson")
-    open_backdrops "$mjson" "$mon_name" "$mon_id"
-    eww_ipc open "$win" --screen "$mon_name" --anchor "center" --pos "0x0" >/dev/null 2>&1 || \
-      eww_ipc open "$win" --screen "$mon_id" --anchor "center" --pos "0x0" >/dev/null 2>&1
+    open_backdrops_fast "$active_mons" "$f_name" "$f_id"
+    eww_ipc open "$win" --screen "$f_name" --anchor "center" --pos "0x0" >/dev/null 2>&1 || \
+      eww_ipc open "$win" --screen "$f_id" --anchor "center" --pos "0x0" >/dev/null 2>&1
     return $?
   fi
 
-  local win_w cx="" cy="" margin=15 local_px=15 max_x zone="" y_off=8
+  local win_w margin=15 local_px=15 max_x zone="" y_off=8
   win_w="$(popup_width "$win")"
 
-  if read -r cx cy < <(get_cursor_pos); then
-    read -r mon_id mon_name mon_x mon_y mon_w mon_h < <(get_monitor_for_point "$mjson" "$cx" "$cy")
-    if [ "$cy" -ge "$mon_y" ] 2>/dev/null && [ "$cy" -le $(( mon_y + 72 )) ] 2>/dev/null; then
-      local local_click_x=$(( cx - mon_x ))
-      local_px=$(( local_click_x - (win_w / 2) ))
-      max_x=$(( mon_w - win_w - margin ))
-      [ "$local_px" -lt "$margin" ] && local_px="$margin"
-      [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
-      open_backdrops "$mjson" "$mon_name" "$mon_id"
-      eww_ipc open "$win" --screen "$mon_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
-        eww_ipc open "$win" --screen "$mon_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
-      return $?
-    fi
+  # Cursor-anchored positioning when triggered from Waybar on either DP-2 or HDMI-A-1
+  if [ "$cx" -ge 0 ] 2>/dev/null && [ "$cy" -ge "$c_y" ] 2>/dev/null && [ "$cy" -le $(( c_y + 72 )) ] 2>/dev/null; then
+    local local_click_x=$(( cx - c_x ))
+    local_px=$(( local_click_x - (win_w / 2) ))
+    max_x=$(( c_w - win_w - margin ))
+    [ "$local_px" -lt "$margin" ] && local_px="$margin"
+    [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
+    open_backdrops_fast "$active_mons" "$c_name" "$c_id"
+    eww_ipc open "$win" --screen "$c_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
+      eww_ipc open "$win" --screen "$c_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
+    return $?
   fi
 
-  read -r mon_id mon_name mon_x mon_y mon_w mon_h < <(get_focused_monitor_info "$mjson")
-  max_x=$(( mon_w - win_w - margin ))
-
+  # Keyboard-triggered positioning on currently focused monitor (DP-2 or HDMI-A-1)
+  max_x=$(( f_w - win_w - margin ))
   case "$win" in
     arzon-sys)
       zone="$(get_sys_default_zone "$hint")"
       case "$zone" in
         left)   local_px=180 ;;
-        center) local_px=$(( (mon_w - win_w) / 2 )) ;;
-        *)      local_px=$(( mon_w - win_w - 220 )) ;;
+        center) local_px=$(( (f_w - win_w) / 2 )) ;;
+        *)      local_px=$(( f_w - win_w - 220 )) ;;
       esac
       ;;
     arzon-media)
       zone="$(get_module_zone "media" "right")"
       case "$zone" in
         left)   local_px=220 ;;
-        right)  local_px=$(( mon_w - win_w - 260 )) ;;
-        *)      local_px=$(( (mon_w - win_w) / 2 )) ;;
+        right)  local_px=$(( f_w - win_w - 260 )) ;;
+        *)      local_px=$(( (f_w - win_w) / 2 )) ;;
       esac
       ;;
     arzon-cal|arzon-screenshot|arzon-themes)
-      local_px=$(( (mon_w - win_w) / 2 ))
+      local_px=$(( (f_w - win_w) / 2 ))
       ;;
     arzon-audio)
-      local_px=$(( mon_w - win_w - 140 ))
+      local_px=$(( f_w - win_w - 140 ))
       ;;
     arzon-notif|arzon-control|arzon-power)
-      local_px=$(( mon_w - win_w - margin ))
+      local_px=$(( f_w - win_w - margin ))
       ;;
     *)
       local_px="$margin"
@@ -253,16 +267,17 @@ open_positioned() {
   [ "$local_px" -lt "$margin" ] && local_px="$margin"
   [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
 
-  open_backdrops "$mjson" "$mon_name" "$mon_id"
-  eww_ipc open "$win" --screen "$mon_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
-    eww_ipc open "$win" --screen "$mon_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
+  open_backdrops_fast "$active_mons" "$f_name" "$f_id"
+  eww_ipc open "$win" --screen "$f_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
+    eww_ipc open "$win" --screen "$f_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
 }
 
 apply_target_vars() {
   local win="$1" sub="$2"
   local p_ctrl=false p_gpu=false p_bt=false p_set=false p_notif=false
   case "$win" in
-    arzon-control)  p_ctrl=true; p_bt=true; p_set=true ;;
+    # arzon-control does not read settings_data; skip poll_settings to save forks on open
+    arzon-control)  p_ctrl=true; p_bt=true ;;
     arzon-settings) p_set=true; p_ctrl=true; p_bt=true ;;
     arzon-sys)      p_gpu=true ;;
     arzon-notif)    p_notif=true ;;
@@ -279,7 +294,10 @@ apply_target_vars() {
   )
 
   if [ "$win" = "arzon-control" ]; then
-    update_args+=("control_page=${sub:-home}")
+    local cp="${sub:-home}"
+    case "$cp" in home|bt|huion|share) ;; *) cp="home" ;; esac
+    printf '%s\n' "$cp" > "$CONTROL_PAGE_FILE"
+    update_args+=("control_page=${cp}")
   elif [ "$win" = "arzon-themes" ]; then
     local themes_json
     themes_json="$("$EWW_CFG/scripts/themes-ctl.sh" list "" 2>/dev/null 7>&- 8>&- 9>&- || echo '{"total_count":0,"shown_count":0,"current":"","items":[]}')"
@@ -307,8 +325,9 @@ apply_target_vars() {
   eww_ipc update "${update_args[@]}" >/dev/null 2>&1
 }
 
-disable_all_polls() {
-  eww_ipc update poll_control=false poll_gpu=false poll_bt=false poll_settings=false poll_notif=false >/dev/null 2>&1 || true
+disable_all_polls_async() {
+  spawn_detached timeout 2 eww -c "$EWW_CFG" update \
+    poll_control=false poll_gpu=false poll_bt=false poll_settings=false poll_notif=false
 }
 
 # === Concurrency Lock & Toggle Flow ===
@@ -333,58 +352,36 @@ if [ "$TARGET" != "close" ]; then
   printf '%s\n' "$now_ms" > "$COOLDOWN_FILE"
 fi
 
-# Strict singleton check: if multiple rogue .eww-wrapped daemons exist, heal immediately
-# so orphaned backdrops can NEVER lock input on screen.
+# Strict singleton check: heal immediately if 0 or >1 .eww-wrapped daemons exist
 if [ "$(eww_daemon_count)" -ne 1 ]; then
   ensure_eww_daemon true || exit 1
-  if [ "$TARGET" = "close" ]; then
-    exit 0
-  fi
-fi
-
-active_out=""
-if ! active_out="$(eww_ipc active-windows 2>/dev/null)"; then
-  ensure_eww_daemon true || exit 1
   [ "$TARGET" = "close" ] && exit 0
-  active_out="$(eww_ipc active-windows 2>/dev/null || true)"
 fi
 
-open_windows=()
-target_is_open=false
-if [ -n "$active_out" ]; then
-  while IFS= read -r line; do
-    win_name="${line%%:*}"
-    case "$win_name" in
-      arzon-backdrop*)
-        open_windows+=("$win_name")
-        continue
-        ;;
-    esac
-    for p in "${POPUPS[@]}"; do
-      if [ "$win_name" = "$p" ]; then
-        open_windows+=("$p")
-        [ "$p" = "$TARGET" ] && target_is_open=true
-        break
-      fi
-    done
-  done <<< "$active_out"
-fi
-
-close_open_windows() {
-  if [ "${#open_windows[@]}" -gt 0 ]; then
-    eww_ipc close "${open_windows[@]}" >/dev/null 2>&1 || true
-  fi
-}
-
-if [ "$TARGET" = "close" ] || [ "$target_is_open" = true ]; then
-  rm -f "$OPEN_WIN_FILE"
-  disable_all_polls
-  close_open_windows
+# Fast close path: 1 single IPC call (`close-all`) + detached poll teardown
+if [ "$TARGET" = "close" ]; then
+  rm -f "$OPEN_WIN_FILE" "$CONTROL_PAGE_FILE"
+  eww_ipc close-all >/dev/null 2>&1 || true
+  disable_all_polls_async
   exit 0
 fi
 
-# Open or switch to TARGET
-close_open_windows
+# Check whether TARGET is already open (fast path via OPEN_WIN_FILE avoids active-windows round-trip)
+cur_open=""
+[ -r "$OPEN_WIN_FILE" ] && IFS= read -r cur_open < "$OPEN_WIN_FILE"
+
+if [ "$cur_open" = "$TARGET" ]; then
+  rm -f "$OPEN_WIN_FILE" "$CONTROL_PAGE_FILE"
+  eww_ipc close-all >/dev/null 2>&1 || true
+  disable_all_polls_async
+  exit 0
+fi
+
+# If another popup is open, close it cleanly in 1 IPC call before opening TARGET
+if [ -n "$cur_open" ]; then
+  eww_ipc close-all >/dev/null 2>&1 || true
+fi
+
 printf '%s\n' "$TARGET" > "$OPEN_WIN_FILE"
 
 if ! apply_target_vars "$TARGET" "$SUBPAGE" || ! open_positioned "$TARGET" "$SUBPAGE"; then
@@ -395,12 +392,7 @@ if ! apply_target_vars "$TARGET" "$SUBPAGE" || ! open_positioned "$TARGET" "$SUB
       exit 0
     fi
   fi
-  rm -f "$OPEN_WIN_FILE"
-  disable_all_polls
+  rm -f "$OPEN_WIN_FILE" "$CONTROL_PAGE_FILE"
+  disable_all_polls_async
   exit 1
-fi
-
-# Post-open rogue guard: if eww open ever spawned a duplicate daemon, reset cleanly
-if [ "$(eww_daemon_count)" -gt 1 ]; then
-  ensure_eww_daemon true || true
 fi

@@ -28,12 +28,12 @@
   :initial '{"gpu_name":"GPU","gpu_util":0,"gpu_temp":0,"cpu_temp":0,"ram_pct":0,"ram_label":"0.0 GiB / 0.0 GiB","disk_pct":0,"disk_label":"0.0 GiB / 0.0 GiB"}'
   "$HOME/.config/eww/scripts/gpu-info.sh")
 
-;; Reused X11-independent Bluetooth poller
+;; Wayland-optimized Bluetooth poller (page-aware fast path + cache guard)
 (defpoll bt_data
   :interval "10s"
   :run-while poll_bt
   :initial '{"available":true,"powered":false,"scanning":false,"connected_count":0,"active_name":"Loading...","devices":[]}'
-  "$HOME/.config/eww/scripts/bt-info.sh")
+  "$HOME/.config/eww-wayland/scripts/bt-info.sh")
 
 ;; Wayland-aware Arzon theme, bar, clock, cursor, and wallpaper palette settings
 (defpoll settings_data
@@ -43,14 +43,9 @@
   "$HOME/.config/eww-wayland/scripts/settings-ctl.sh get")
 
 ;; === Click-Outside Backdrop (Replaces X11 xinput watcher) ===
-;; Sits on top layer below Waybar (y=48px) while popups sit strictly above on overlay layer
-(defwindow arzon-backdrop
-  :monitor 0
-  :geometry (geometry :x "0px" :y "0px" :width "100%" :height "100%" :anchor "top left")
-  :stacking "fg"
-  :exclusive false
-  :focusable false
-  :namespace "arzon-backdrop"
+;; Sits on top layer below Waybar while popups sit strictly above on overlay layer.
+;; Per-output definitions allow popup-toggle.sh to open all backdrops in 1 open-many IPC call.
+(defwidget arzon-backdrop-body []
   (eventbox :class "arzon-backdrop"
             :hexpand true
             :vexpand true
@@ -58,6 +53,33 @@
             :onrightclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
             :onmiddleclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
     (box :class "arzon-backdrop" :hexpand true :vexpand true)))
+
+(defwindow arzon-backdrop
+  :monitor 0
+  :geometry (geometry :x "0px" :y "0px" :width "100%" :height "100%" :anchor "top left")
+  :stacking "fg"
+  :exclusive false
+  :focusable false
+  :namespace "arzon-backdrop"
+  (arzon-backdrop-body))
+
+(defwindow arzon-backdrop-DP-2
+  :monitor "DP-2"
+  :geometry (geometry :x "0px" :y "0px" :width "100%" :height "100%" :anchor "top left")
+  :stacking "fg"
+  :exclusive false
+  :focusable false
+  :namespace "arzon-backdrop"
+  (arzon-backdrop-body))
+
+(defwindow arzon-backdrop-HDMI-A-1
+  :monitor "HDMI-A-1"
+  :geometry (geometry :x "0px" :y "0px" :width "100%" :height "100%" :anchor "top left")
+  :stacking "fg"
+  :exclusive false
+  :focusable false
+  :namespace "arzon-backdrop"
+  (arzon-backdrop-body))
 
 ;; === Shared Widgets ===
 

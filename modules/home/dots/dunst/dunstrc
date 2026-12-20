@@ -4,8 +4,9 @@
 
 [global]
     ### Display & Geometry ###
+    # Follow active cursor monitor so OSD & notifications appear on both DP-2 and HDMI-A-1
     monitor = 0
-    follow = none
+    follow = mouse
 
     width = 340
     height = (0, 260)

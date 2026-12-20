@@ -8,3 +8,38 @@ window.arzon-backdrop,
 .arzon-backdrop {
   background-color: rgba(0, 0, 0, 0.005);
 }
+
+/* Wayland/GTK3 performance overrides:
+ * Disable CPU-bound Cairo CSS transitions and redundant nested inset box-shadows
+ * on interactive popup widgets so hover, tab switches, and slider drags stay fluid.
+ */
+.pill-card,
+.sub-panel,
+.cp-pill-tile,
+.cp-icon-circle,
+.cp-slider-card,
+.cp-bottom-bar,
+.cp-icon-btn,
+.cp-back-btn,
+.cp-output-chip,
+.cp-slider-icon,
+.cp-tool-btn,
+.cp-power-btn,
+.popup-x-btn,
+.icon-chip,
+.seg-bar,
+.seg-btn,
+.nav-row,
+.mute-btn,
+.app-row,
+.sink-btn,
+.bt-chip,
+.bt-action,
+.bt-row,
+.choice-btn,
+.toggle-row,
+.power-row,
+.cp-share-hero {
+  transition: none;
+  box-shadow: none;
+}

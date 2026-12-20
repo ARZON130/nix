@@ -170,7 +170,7 @@
         "󰸗")
       (button :class {control_data.phone_connected ? "cp-icon-btn accent" : "cp-icon-btn"}
               :tooltip "Share to Phone (KDE Connect)"
-              :onclick "setsid -f timeout 2 eww -c $HOME/.config/eww-wayland update control_page=share </dev/null >/dev/null 2>&1"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page share </dev/null >/dev/null 2>&1"
         "󰄜")
       (button :class "cp-icon-btn"
               :tooltip "Hub (Super + ')"
@@ -182,7 +182,7 @@
     (box :visible {control_page != "home"}
          :class "cp-top-bar" :space-evenly false :hexpand true :spacing 8
       (button :class "cp-back-btn"
-              :onclick "setsid -f timeout 2 eww -c $HOME/.config/eww-wayland update control_page=home </dev/null >/dev/null 2>&1"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page home </dev/null >/dev/null 2>&1"
         "← Back")
       (label :class "pill-title" :halign "start" :hexpand true
              :text {control_page == "bt" ? "Bluetooth" : (control_page == "huion" ? "Huion / Display" : "Share to Phone")})
@@ -211,7 +211,7 @@
               :subtitle {bt_data.active_name}
               :active {bt_data.powered}
               :tooltip "Open Bluetooth devices"
-              :onclick "setsid -f timeout 2 eww -c $HOME/.config/eww-wayland update control_page=bt </dev/null >/dev/null 2>&1"))
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page bt </dev/null >/dev/null 2>&1"))
 
           ;; Row 2: Game Mode | Do Not Disturb
           (box :space-evenly true :spacing 8
@@ -246,7 +246,7 @@
               :active {control_data.huion_on || control_data.drawing_mode}
               :tooltip "Click to toggle HDMI-A-1 & map stylus · Right-click for Huion panel"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-toggle </dev/null >/dev/null 2>&1"
-              :onrightclick "setsid -f timeout 2 eww -c $HOME/.config/eww-wayland update control_page=huion </dev/null >/dev/null 2>&1")))
+              :onrightclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page huion </dev/null >/dev/null 2>&1")))
 
         ;; Compact Audio Card (Volume Slider + Mic Mute + 1-Click Output Switcher)
         (box :class "cp-slider-card" :orientation "v" :space-evenly false :spacing 8
