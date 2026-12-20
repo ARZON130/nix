@@ -1,0 +1,9 @@
+/* === Arzon Wayland Eww Stylesheet ===
+ * Reuses the shared X11 Eww styles directly without duplicating SCSS rules.
+ */
+@import "../eww/eww.scss";
+
+/* Transparent full-screen layer-shell backdrop for click-outside dismissal */
+.arzon-backdrop {
+  background-color: rgba(0, 0, 0, 0.001);
+}

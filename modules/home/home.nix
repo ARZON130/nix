@@ -98,6 +98,9 @@
     ".config/eww".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/eww";
 
+    ".config/eww-wayland".source =
+      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/eww-wayland";
+
     ".config/polybar".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/polybar";
 

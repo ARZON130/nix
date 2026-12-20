@@ -42,6 +42,6 @@ else
   text="<span font='JetBrainsMono Nerd Font 11' foreground='${ARZON_MUTED}'>󰂚</span>"
 fi
 
-tooltip="Notifications: ${count} (${dnd_label})"$'\n'"Left: Notification Center (Phase 2) · Right: Toggle DND"
+tooltip="Notifications: ${count} (${dnd_label})"$'\n'"Left: Notification Center · Right: Toggle DND"
 jq -cn --arg text "$text" --arg tooltip "$tooltip" --arg cls "$cls" \
   '{text: $text, tooltip: $tooltip, class: $cls}'

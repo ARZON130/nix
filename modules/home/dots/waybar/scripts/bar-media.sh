@@ -67,9 +67,9 @@ print_bar() {
   text="<span font='JetBrainsMono Nerd Font 11' foreground='${note_col}'>󰎈</span> <span foreground='${ARZON_FG}'>${esc_clean}</span>  <span font='JetBrainsMono Nerd Font 11' foreground='${play_col}'>${play_glyph}</span>"
 
   if [ -n "$artist" ]; then
-    tooltip="${st}: ${artist} — ${raw}"$'\n'"Left: Play/Pause · Right/Scroll Up: Next · Middle/Scroll Down: Previous"
+    tooltip="${st}: ${artist} — ${raw}"$'\n'"Left: Media Popup · Right: Play/Pause · Scroll: Next/Prev"
   else
-    tooltip="${st}: ${raw}"$'\n'"Left: Play/Pause · Right/Scroll Up: Next · Middle/Scroll Down: Previous"
+    tooltip="${st}: ${raw}"$'\n'"Left: Media Popup · Right: Play/Pause · Scroll: Next/Prev"
   fi
 
   jq -cn --arg text "$text" --arg tooltip "$tooltip" --arg cls "$cls" \
