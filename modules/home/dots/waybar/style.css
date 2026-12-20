@@ -4,6 +4,7 @@
 
 @import "colors.css";
 @import "/home/arzon130/.local/state/arzon/waybar-colors.css";
+@import "/home/arzon130/.local/state/arzon/waybar-override.css";
 
 /* Base typography matching Polybar font stack + CJK fallback */
 * {

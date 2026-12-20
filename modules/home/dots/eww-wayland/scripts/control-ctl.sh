@@ -15,6 +15,8 @@ KEEPAWAKE_FILE="/tmp/arzon-keep-awake"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
 NIGHTLIGHT_FILE="$STATE_DIR/nightlight"
 NIGHTLIGHT_LAST_FILE="$STATE_DIR/nightlight-last"
+HUION_STATE_FILE="$STATE_DIR/huion-enabled"
+HUION_MAPPED_FILE="$STATE_DIR/huion-mapped"
 
 mkdir -p "$STATE_DIR"
 
@@ -232,11 +234,17 @@ case "${1:-}" in
     hdmi_state="$(timeout 2 hyprctl -j monitors all 2>/dev/null | jq -r 'map(select(.name == "HDMI-A-1"))[0] | if . == null then "missing" elif .disabled == true then "disabled" else "active" end' 2>/dev/null || echo "missing")"
     if [ "$hdmi_state" = "active" ]; then
       timeout 2 hyprctl keyword monitor "HDMI-A-1,disable" >/dev/null 2>&1 || true
+      printf 'disabled\n' > "$HUION_STATE_FILE"
+      "$EWW_CFG/scripts/settings-ctl.sh" sync-hypr >/dev/null 2>&1 || true
       notify-send -u low "Huion Mode" "HDMI-A-1 disabled" 2>/dev/null || true
     elif [ "$hdmi_state" = "disabled" ]; then
       timeout 2 hyprctl keyword monitor "HDMI-A-1,preferred,auto-right,1" >/dev/null 2>&1 || true
+      printf 'active\n' > "$HUION_STATE_FILE"
       sleep 0.25
-      map_huion_to_hdmi || true
+      if map_huion_to_hdmi; then
+        printf 'true\n' > "$HUION_MAPPED_FILE"
+      fi
+      "$EWW_CFG/scripts/settings-ctl.sh" sync-hypr >/dev/null 2>&1 || true
       notify-send -u low "Huion Mode" "HDMI-A-1 active · Kamvas 13 mapped to HDMI-A-1" 2>/dev/null || true
     else
       notify-send -u low "Huion Mode" "HDMI-A-1 cable disconnected" 2>/dev/null || true
@@ -248,6 +256,8 @@ case "${1:-}" in
   huion-map)
     if timeout 2 hyprctl -j monitors 2>/dev/null | jq -e 'any(.[]; .name == "HDMI-A-1" and (.disabled | not))' >/dev/null 2>&1; then
       if map_huion_to_hdmi; then
+        printf 'true\n' > "$HUION_MAPPED_FILE"
+        "$EWW_CFG/scripts/settings-ctl.sh" sync-hypr >/dev/null 2>&1 || true
         notify-send -u low "Huion Mode" "Tablet input mapped exclusively to HDMI-A-1" 2>/dev/null || true
       else
         notify-send -u low "Huion Mode" "Failed to map tablet to HDMI-A-1" 2>/dev/null || true
@@ -262,8 +272,12 @@ case "${1:-}" in
   autorandr-dual)
     timeout 2 hyprctl keyword monitor "DP-2,highrr,0x0,1" >/dev/null 2>&1 || true
     timeout 2 hyprctl keyword monitor "HDMI-A-1,preferred,auto-right,1" >/dev/null 2>&1 || true
+    printf 'active\n' > "$HUION_STATE_FILE"
     sleep 0.2
-    map_huion_to_hdmi || true
+    if map_huion_to_hdmi; then
+      printf 'true\n' > "$HUION_MAPPED_FILE"
+    fi
+    "$EWW_CFG/scripts/settings-ctl.sh" sync-hypr >/dev/null 2>&1 || true
     notify-send -u low "Displays" "Dual display layout applied (DP-2 + HDMI-A-1)" 2>/dev/null || true
     poll_control
     ;;

@@ -159,6 +159,22 @@ get_sys_default_zone() {
   printf '%s' "left"
 }
 
+open_backdrops() {
+  local mjson="$1" fallback_mon="$2" fallback_id="$3"
+  local opened=0 m
+  while IFS= read -r m; do
+    [ -z "$m" ] && continue
+    if eww_ipc open arzon-backdrop --id "arzon-backdrop-${m}" --screen "$m" >/dev/null 2>&1; then
+      opened=$((opened + 1))
+    fi
+  done < <(printf '%s' "$mjson" | jq -r '.[] | select(.disabled != true) | .name // empty' 2>/dev/null)
+
+  if [ "$opened" -eq 0 ]; then
+    eww_ipc open arzon-backdrop --screen "$fallback_mon" >/dev/null 2>&1 || \
+      eww_ipc open arzon-backdrop --screen "$fallback_id" >/dev/null 2>&1 || true
+  fi
+}
+
 open_positioned() {
   local win="$1" hint="${2:-}"
   local mjson mon_id mon_name mon_x mon_y mon_w mon_h
@@ -166,8 +182,7 @@ open_positioned() {
 
   if [ "$win" = "arzon-settings" ]; then
     read -r mon_id mon_name mon_x mon_y mon_w mon_h < <(get_focused_monitor_info "$mjson")
-    eww_ipc open arzon-backdrop --screen "$mon_name" >/dev/null 2>&1 || \
-      eww_ipc open arzon-backdrop --screen "$mon_id" >/dev/null 2>&1 || true
+    open_backdrops "$mjson" "$mon_name" "$mon_id"
     eww_ipc open "$win" --screen "$mon_name" --anchor "center" --pos "0x0" >/dev/null 2>&1 || \
       eww_ipc open "$win" --screen "$mon_id" --anchor "center" --pos "0x0" >/dev/null 2>&1
     return $?
@@ -185,8 +200,7 @@ open_positioned() {
       max_x=$(( mon_w - win_w - margin ))
       [ "$local_px" -lt "$margin" ] && local_px="$margin"
       [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
-      eww_ipc open arzon-backdrop --screen "$mon_name" >/dev/null 2>&1 || \
-        eww_ipc open arzon-backdrop --screen "$mon_id" >/dev/null 2>&1 || true
+      open_backdrops "$mjson" "$mon_name" "$mon_id"
       eww_ipc open "$win" --screen "$mon_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
         eww_ipc open "$win" --screen "$mon_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
       return $?
@@ -231,8 +245,7 @@ open_positioned() {
   [ "$local_px" -lt "$margin" ] && local_px="$margin"
   [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
 
-  eww_ipc open arzon-backdrop --screen "$mon_name" >/dev/null 2>&1 || \
-    eww_ipc open arzon-backdrop --screen "$mon_id" >/dev/null 2>&1 || true
+  open_backdrops "$mjson" "$mon_name" "$mon_id"
   eww_ipc open "$win" --screen "$mon_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
     eww_ipc open "$win" --screen "$mon_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
 }
@@ -324,10 +337,12 @@ target_is_open=false
 if [ -n "$active_out" ]; then
   while IFS= read -r line; do
     win_name="${line%%:*}"
-    if [ "$win_name" = "arzon-backdrop" ]; then
-      open_windows+=("arzon-backdrop")
-      continue
-    fi
+    case "$win_name" in
+      arzon-backdrop*)
+        open_windows+=("$win_name")
+        continue
+        ;;
+    esac
     for p in "${POPUPS[@]}"; do
       if [ "$win_name" = "$p" ]; then
         open_windows+=("$p")

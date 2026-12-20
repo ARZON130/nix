@@ -3,9 +3,10 @@
 set -u
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCK_FILE="/tmp/arzon-wl-bar-studio.lock"
 LOG_FILE="/tmp/arzon-bar-studio.log"
-STUDIO_PY="$HOME/.config/eww/scripts/bar-studio.py"
+STUDIO_PY="$SCRIPT_DIR/bar-studio.py"
 
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then

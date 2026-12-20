@@ -3,7 +3,8 @@
  */
 @import "../eww/eww.scss";
 
-/* Transparent full-screen layer-shell backdrop for click-outside dismissal */
+/* Paintable near-transparent layer-shell backdrop (alpha >= 1/255 for GTK3/Wayland hit-testing) */
+window.arzon-backdrop,
 .arzon-backdrop {
-  background-color: rgba(0, 0, 0, 0.001);
+  background-color: rgba(0, 0, 0, 0.005);
 }

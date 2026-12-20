@@ -71,8 +71,9 @@
   services.libinput.enable = true;
   console.keyMap = "br-abnt2";
 
-  # Allow i3lock to authenticate via PAM
+  # Allow i3lock (X11) and hyprlock (Wayland) to authenticate via PAM
   security.pam.services.i3lock.enable = true;
+  security.pam.services.hyprlock = {};
 
   # === Audio (PipeWire) ===
   services.pulseaudio.enable = false;

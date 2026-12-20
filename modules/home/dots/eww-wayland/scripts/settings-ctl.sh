@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Wayland/Hyprland settings manager for Arzon Hub:
+# Wayland/Hyprland settings manager for Hub:
 # Persists JSON state under ~/.local/state/arzon, generates runtime overrides for
-# Eww, Waybar, Rofi, Dunst, and Hyprland (rounding/cursor), and reloads cleanly.
+# Eww, Waybar (colors + override CSS + dynamic main/huion JSONC), Rofi, Dunst, and
+# Hyprland (hypr-override.conf), applies live changes, and syncs Eww UI state.
 set -u
 export LC_NUMERIC=C
 export LC_TIME=en_US.UTF-8
@@ -18,12 +19,19 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 SETTINGS_FILE="$STATE_DIR/settings.json"
 THEME_SCSS="$STATE_DIR/theme.scss"
 WAYBAR_COLORS="$STATE_DIR/waybar-colors.css"
+WAYBAR_OVR_CSS="$STATE_DIR/waybar-override.css"
+WAYBAR_MAIN_JSON="$STATE_DIR/waybar-main.jsonc"
+WAYBAR_HUION_JSON="$STATE_DIR/waybar-huion.jsonc"
+HYPR_OVR="$STATE_DIR/hypr-override.conf"
 ROFI_COLORS="$STATE_DIR/rofi-colors.rasi"
 DUNST_THEME="$STATE_DIR/dunst-theme.conf"
 DUNST_DROPIN_DIR="$HOME/.config/dunst/dunstrc.d"
 BAR_COLORS_ENV="$STATE_DIR/bar-colors.env"
 TAB_FILE="$STATE_DIR/settings-tab"
 SIDEBAR_FILE="$STATE_DIR/settings-sidebar"
+HUION_STATE_FILE="$STATE_DIR/huion-enabled"
+HUION_MAPPED_FILE="$STATE_DIR/huion-mapped"
+GAMEMODE_FILE="/tmp/arzon-gamemode-active"
 SEQ_PREFIX="/tmp/arzon-wl-settings-seq"
 LOCK_FILE="/tmp/arzon-wl-settings.lock"
 WAYBAR_LOCK="/tmp/arzon-wl-waybar.lock"
@@ -118,6 +126,15 @@ ensure_settings() {
       | if ($c.color_scheme == null) then
           .color_scheme = (if ($c.use_wallpaper_colors == true) then "wallpaper" else ($c.preset // "editorial") end)
         else . end
+      | if (.telemetry_order | type) != "array" or (.telemetry_order | length) != 4 then
+          .telemetry_order = ["cpu", "memory", "disk", "media"]
+        else . end
+      | .telemetry_zones = {
+          cpu: (if (($c.telemetry_zones.cpu // "") | IN("left","center","right")) then $c.telemetry_zones.cpu else "left" end),
+          memory: (if (($c.telemetry_zones.memory // "") | IN("left","center","right")) then $c.telemetry_zones.memory else "left" end),
+          disk: (if (($c.telemetry_zones.disk // "") | IN("left","center","right")) then $c.telemetry_zones.disk else "right" end),
+          media: (if (($c.telemetry_zones.media // "") | IN("left","center","right")) then $c.telemetry_zones.media else "right" end)
+        }
     ' 2>/dev/null || true)"
     if [ -n "$merged" ] && [ "$merged" != "$cur_norm" ]; then
       write_settings_atomic "$merged"
@@ -145,6 +162,13 @@ hex_to_rgb_csv() {
   }'
 }
 
+rgb_csv_to_hex() {
+  awk -F',' '{
+    gsub(/[[:space:]]/, "", $1); gsub(/[[:space:]]/, "", $2); gsub(/[[:space:]]/, "", $3)
+    printf "%02x%02x%02x", ($1 + 0), ($2 + 0), ($3 + 0)
+  }' <<< "$1"
+}
+
 # === State & Decoupled Palette Loader ===
 load_vars() {
   local readonly_mode="${1:-false}"
@@ -157,8 +181,20 @@ load_vars() {
   [ "$PRESET" = "editorial" ] && PRESET="minimal"
   COLOR_SCHEME="$(jq -r '.color_scheme // "editorial"' "$SETTINGS_FILE")"
   WS_STYLE="$(jq -r '.ws_style // "numbers"' "$SETTINGS_FILE")"
-  MEDIA_ISLAND="$(jq -r 'if .media_island == null then true else .media_island end' "$SETTINGS_FILE")"
+  SHOW_TRAY="$(jq -r 'if .show_tray == true then true else false end' "$SETTINGS_FILE")"
+  SHOW_CPU="$(jq -r 'if .show_cpu == null then true else .show_cpu end' "$SETTINGS_FILE")"
+  SHOW_MEM="$(jq -r 'if .show_memory == null then true else .show_memory end' "$SETTINGS_FILE")"
+  SHOW_DISK="$(jq -r 'if .show_disk == null then true else .show_disk end' "$SETTINGS_FILE")"
+  SHOW_MEDIA="$(jq -r 'if .show_media == null then true else .show_media end' "$SETTINGS_FILE")"
+  ZONE_CPU="$(jq -r '.telemetry_zones.cpu // "left"' "$SETTINGS_FILE")"
+  ZONE_MEM="$(jq -r '.telemetry_zones.memory // "left"' "$SETTINGS_FILE")"
+  ZONE_DISK="$(jq -r '.telemetry_zones.disk // "right"' "$SETTINGS_FILE")"
   ZONE_MEDIA="$(jq -r '.telemetry_zones.media // "right"' "$SETTINGS_FILE")"
+  TELEMETRY_ORDER="$(jq -r '(.telemetry_order // ["cpu","memory","disk","media"]) | join(" ")' "$SETTINGS_FILE")"
+  MEDIA_ISLAND="$(jq -r 'if .media_island == null then true else .media_island end' "$SETTINGS_FILE")"
+  CLOCK_24H="$(jq -r 'if .clock_24h == null then false else .clock_24h end' "$SETTINGS_FILE")"
+  CLOCK_SECONDS="$(jq -r 'if .clock_seconds == null then true else .clock_seconds end' "$SETTINGS_FILE")"
+  DATE_FORMAT="$(jq -r '.date_format // "ddd"' "$SETTINGS_FILE")"
   FONT_FAMILY="$(jq -r '.font_family // "Fantasque Sans Mono"' "$SETTINGS_FILE" | LC_ALL=C tr -cd ' -~')"
   [ -z "$FONT_FAMILY" ] && FONT_FAMILY="Fantasque Sans Mono"
   GLASS_OPACITY="$(clamp "$(jq -r '.glass_opacity // 99' "$SETTINGS_FILE")" 60 100)"
@@ -237,6 +273,7 @@ load_vars() {
     BG_HEX="$(jq -r '.wallpaper_palette.bg_hex' "$SETTINGS_FILE")"
     SURF_RGB="$(jq -r '.wallpaper_palette.surf_rgb' "$SETTINGS_FILE")"
     SURF_HOV_RGB="$(jq -r '.wallpaper_palette.surf_hov_rgb' "$SETTINGS_FILE")"
+    SURF_HOV_HEX="$(rgb_csv_to_hex "$SURF_HOV_RGB")"
     BORDER_RGB="$(jq -r '.wallpaper_palette.border_rgb' "$SETTINGS_FILE")"
     SEP_HEX="$(jq -r '.wallpaper_palette.sep_hex' "$SETTINGS_FILE")"
     FG_HEX="$(jq -r '.wallpaper_palette.fg_hex' "$SETTINGS_FILE")"
@@ -265,6 +302,7 @@ list_installed_cursors() {
   for dir in \
     /etc/profiles/per-user/"$USER"/share/icons/*/cursors \
     /run/current-system/sw/share/icons/*/cursors \
+    "$HOME"/.local/share/icons/*/cursors \
     "$HOME"/.icons/*/cursors; do
     [ -d "$dir" ] || continue
     name="$(basename "$(dirname "$dir")")"
@@ -341,7 +379,7 @@ push_eww_state() {
   timeout 2 eww -c "$EWW_CFG" update "settings_data=$(emit_settings_json true)" >/dev/null 2>&1 || true
 }
 
-# === Config Generators (Theme SCSS, Waybar CSS, Rofi, Dunst, Bar Colors Env) ===
+# === Config Generators ===
 generate_rofi_colors() {
   local alpha surf_alpha hover_alpha tile_radius inner_radius
   alpha="$(awk -v o="$GLASS_OPACITY" 'BEGIN { printf "%.2f", o / 100 }')"
@@ -407,6 +445,338 @@ generate_waybar_colors() {
 EOF
 }
 
+generate_waybar_override_css() {
+  load_vars
+  local huion_r hud_r preset_css="" ws_css=""
+  huion_r=$(( BORDER_RADIUS > 2 ? BORDER_RADIUS - 2 : BORDER_RADIUS ))
+  hud_r=$(( BORDER_RADIUS < 16 ? 18 : BORDER_RADIUS ))
+
+  case "$PRESET" in
+    islands)
+      preset_css="
+window#waybar.main,
+window#waybar.huion {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+}
+window#waybar.main .modules-left,
+window#waybar.main .modules-center,
+window#waybar.main .modules-right {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: ${BORDER_RADIUS}px;
+  padding: 0 8px;
+  margin-left: 0;
+  margin-right: 0;
+}
+window#waybar.huion .modules-left,
+window#waybar.huion .modules-center,
+window#waybar.huion .modules-right {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: ${huion_r}px;
+  padding: 0 8px;
+  margin-left: 0;
+  margin-right: 0;
+}"
+      ;;
+    hud)
+      preset_css="
+window#waybar.main,
+window#waybar.huion {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+}
+window#waybar.main .modules-left,
+window#waybar.main .modules-center,
+window#waybar.main .modules-right,
+window#waybar.huion .modules-left,
+window#waybar.huion .modules-center,
+window#waybar.huion .modules-right {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: ${hud_r}px;
+  padding: 0 10px;
+  margin-left: 0;
+  margin-right: 0;
+}"
+      ;;
+    warm)
+      preset_css="
+window#waybar.main {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-bottom: 2px solid @arzon-border;
+  border-radius: ${BORDER_RADIUS}px;
+}
+window#waybar.huion {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-bottom: 2px solid @arzon-border;
+  border-radius: ${huion_r}px;
+}"
+      ;;
+    *)
+      preset_css="
+window#waybar.main {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: ${BORDER_RADIUS}px;
+}
+window#waybar.huion {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: ${huion_r}px;
+}"
+      ;;
+  esac
+
+  case "$WS_STYLE" in
+    dots|pill)
+      ws_css="
+window#waybar #workspaces button {
+  padding: 0 5px;
+  border-bottom: 2px solid transparent;
+}
+window#waybar #workspaces button.active {
+  border-bottom: 2px solid transparent;
+  color: @arzon-accent;
+}"
+      ;;
+    *)
+      ws_css="
+window#waybar #workspaces button {
+  padding: 0 8px;
+}
+window#waybar #workspaces button.active {
+  border-bottom: 2px solid @arzon-accent;
+  color: @arzon-accent;
+}"
+      ;;
+  esac
+
+  write_file_atomic "$WAYBAR_OVR_CSS" <<EOF
+/* Auto-generated by eww-wayland/scripts/settings-ctl.sh */
+window#waybar * {
+  font-family: "${FONT_FAMILY}", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+}
+${preset_css}
+${ws_css}
+EOF
+}
+
+generate_waybar_config() {
+  load_vars
+  local bar_h huion_h bar_mx
+  case "$PRESET" in
+    islands) bar_h=38; huion_h=32; bar_mx=15 ;;
+    hud)     bar_h=38; huion_h=32; bar_mx=18 ;;
+    *)       bar_h=40; huion_h=34; bar_mx=15 ;;
+  esac
+
+  # Build dynamic clock format from Hub Clock settings
+  local time_fmt date_part full_date
+  if [ "$CLOCK_24H" = "true" ]; then
+    [ "$CLOCK_SECONDS" = "true" ] && time_fmt="%H:%M:%S" || time_fmt="%H:%M"
+  else
+    [ "$CLOCK_SECONDS" = "true" ] && time_fmt="%I:%M:%S %p" || time_fmt="%I:%M %p"
+  fi
+  case "$DATE_FORMAT" in
+    "dd/mm/yy") date_part="%d/%m/%y" ;;
+    "ddd")      date_part="%a %d/%m" ;;
+    "iso")      date_part="%Y-%m-%d" ;;
+    "off")      date_part="" ;;
+    *)          date_part="%d/%m" ;;
+  esac
+  if [ -n "$date_part" ]; then
+    full_date="${time_fmt}  |  ${date_part}"
+  else
+    full_date="${time_fmt}"
+  fi
+
+  # Route telemetry modules into Left / Center / Right zones
+  local left_arr='["custom/launcher","hyprland/workspaces","hyprland/window"]'
+  local center_arr='["clock"]'
+  local right_pre='[]'
+  local left_tel='[]' center_tel='[]' right_tel='[]'
+  local mod wb_mod
+  for mod in $TELEMETRY_ORDER; do
+    case "$mod" in
+      cpu)
+        [ "$SHOW_CPU" = "true" ] || continue
+        wb_mod="cpu"
+        case "$ZONE_CPU" in
+          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+        esac
+        ;;
+      memory)
+        [ "$SHOW_MEM" = "true" ] || continue
+        wb_mod="memory"
+        case "$ZONE_MEM" in
+          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+        esac
+        ;;
+      disk)
+        [ "$SHOW_DISK" = "true" ] || continue
+        wb_mod="disk"
+        case "$ZONE_DISK" in
+          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+        esac
+        ;;
+      media)
+        [ "$SHOW_MEDIA" = "true" ] || continue
+        wb_mod="custom/media"
+        case "$ZONE_MEDIA" in
+          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
+        esac
+        ;;
+    esac
+  done
+
+  if [ "$(jq 'length' <<< "$left_tel")" -gt 0 ]; then
+    left_arr="$(jq -cn --argjson a "$left_arr" --argjson t "$left_tel" '$a + ["custom/sep-left"] + $t')"
+  fi
+  if [ "$(jq 'length' <<< "$center_tel")" -gt 0 ]; then
+    center_arr="$(jq -cn --argjson a "$center_arr" --argjson t "$center_tel" '$a + $t')"
+  fi
+  local sys_right='["pulseaudio","custom/notif","custom/control","custom/power"]'
+  if [ "$SHOW_TRAY" = "true" ]; then
+    sys_right='["pulseaudio","tray","custom/notif","custom/control","custom/power"]'
+  fi
+  if [ "$(jq 'length' <<< "$right_tel")" -gt 0 ]; then
+    right_pre="$(jq -cn --argjson t "$right_tel" --argjson s "$sys_right" '$t + ["custom/sep-right"] + $s')"
+  else
+    right_pre="$sys_right"
+  fi
+
+  # Workspace widget style
+  local ws_obj
+  case "$WS_STYLE" in
+    dots)
+      ws_obj='{"format":"{icon}","format-icons":{"active":"●","default":"•","empty":"·","urgent":"●"},"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
+      ;;
+    pill)
+      ws_obj='{"format":"{icon}","format-icons":{"active":"━━","default":"•","empty":"·","urgent":"━━"},"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
+      ;;
+    *)
+      ws_obj='{"format":"{name}","all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
+      ;;
+  esac
+
+  local clock_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ACCENT_HEX}'>󰥔</span>  {:${full_date}}"
+  local cal_months="<span color='${ACCENT_HEX}'><b>{}</b></span>"
+  local cal_days="<span color='${FG_HEX}'>{}</span>"
+  local cal_weekdays="<span color='${MUTED_HEX}'><b>{}</b></span>"
+  local cal_today="<span color='#${BG_HEX}' background='${ACCENT_HEX}'><b> {} </b></span>"
+  local cpu_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${BLUE_HEX}'></span> {usage:2}%"
+  local mem_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${GREEN_HEX}'>󰍛</span> {percentage:2}%"
+  local disk_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${PURPLE_HEX}'>󰋊</span> {percentage_used:2}%"
+  local vol_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>{icon}</span> {volume:3}%"
+  local mute_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'>󰝟</span> <span foreground='${ALERT_HEX}'>MUTE</span>"
+
+  local clock_obj
+  clock_obj="$(jq -cn \
+    --arg fmt "$clock_fmt" \
+    --arg months "$cal_months" \
+    --arg days "$cal_days" \
+    --arg weekdays "$cal_weekdays" \
+    --arg today "$cal_today" \
+    '{
+      interval: 1,
+      locale: "en_US.UTF-8",
+      format: $fmt,
+      "tooltip-format": "<tt><small>{calendar}</small></tt>",
+      calendar: {
+        mode: "month",
+        "weeks-pos": "",
+        "on-scroll": 1,
+        format: {
+          months: $months,
+          days: $days,
+          weekdays: $weekdays,
+          today: $today
+        }
+      },
+      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-cal"
+    }')"
+
+  jq -cn \
+    --argjson h "$bar_h" \
+    --argjson mx "$bar_mx" \
+    --argjson ml "$left_arr" \
+    --argjson mc "$center_arr" \
+    --argjson mr "$right_pre" \
+    --argjson ws "$ws_obj" \
+    --argjson clk "$clock_obj" \
+    --arg cpu_fmt "$cpu_fmt" \
+    --arg mem_fmt "$mem_fmt" \
+    --arg disk_fmt "$disk_fmt" \
+    --arg vol_fmt "$vol_fmt" \
+    --arg mute_fmt "$mute_fmt" \
+    '{
+      height: $h,
+      "margin-left": $mx,
+      "margin-right": $mx,
+      "modules-left": $ml,
+      "modules-center": $mc,
+      "modules-right": $mr,
+      "hyprland/workspaces": $ws,
+      clock: $clk,
+      cpu: {
+        interval: 2,
+        format: $cpu_fmt,
+        tooltip: true,
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys cpu"
+      },
+      memory: {
+        interval: 2,
+        format: $mem_fmt,
+        "tooltip-format": "RAM: {used:0.1f} GiB / {total:0.1f} GiB ({percentage}%)",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys memory"
+      },
+      disk: {
+        interval: 30,
+        path: "/",
+        format: $disk_fmt,
+        "tooltip-format": "Root (/): {used} / {total} ({percentage_used}%)\nLeft: System Monitor · Right: Yazi",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys disk",
+        "on-click-right": "alacritty -e yazi \"$HOME\""
+      },
+      pulseaudio: {
+        "scroll-step": 5,
+        format: $vol_fmt,
+        "format-muted": $mute_fmt,
+        "format-icons": { default: ["󰕿", "󰖀", "󰕾"] },
+        "tooltip-format": "{desc} ({volume}%)\nLeft: Audio Mixer · Right: Mute · Scroll: Volume",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-audio",
+        "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+      }
+    }' | write_file_atomic "$WAYBAR_MAIN_JSON"
+
+  jq -cn \
+    --argjson h "$huion_h" \
+    --argjson mx "$bar_mx" \
+    --argjson ws "$ws_obj" \
+    --argjson clk "$clock_obj" \
+    '{
+      height: $h,
+      "margin-left": $mx,
+      "margin-right": $mx,
+      "hyprland/workspaces": $ws,
+      clock: $clk
+    }' | write_file_atomic "$WAYBAR_HUION_JSON"
+}
+
 generate_bar_colors_env() {
   load_vars
   write_file_atomic "$BAR_COLORS_ENV" <<EOF
@@ -421,6 +791,65 @@ ARZON_ALERT='${ALERT_HEX}'
 ARZON_SEP='#${SEP_HEX}'
 ARZON_MEDIA_ISLAND='${MEDIA_ISLAND}'
 ARZON_MEDIA_ZONE='${ZONE_MEDIA}'
+EOF
+}
+
+generate_hypr_override() {
+  load_vars
+  local anim_speed anim_out active_hex inactive_hex huion_line="" tablet_line=""
+  # Map anim_duration (60..300ms) -> Hyprland decisecond speed (1.2..6.0)
+  anim_speed="$(awk -v ms="$ANIM_DURATION" 'BEGIN { v = ms / 50.0; if (v < 1.0) v = 1.0; if (v > 6.0) v = 6.0; printf "%.1f", v }')"
+  anim_out="$(awk -v ms="$ANIM_DURATION" 'BEGIN { v = (ms / 50.0) * 0.85; if (v < 0.8) v = 0.8; if (v > 5.0) v = 5.0; printf "%.1f", v }')"
+  active_hex="${ACCENT_HEX#\#}"
+  inactive_hex="${SURF_HOV_HEX#\#}"
+  [ "${#active_hex}" -ne 6 ] && active_hex="ded6cc"
+  [ "${#inactive_hex}" -ne 6 ] && inactive_hex="262424"
+
+  if [ -r "$HUION_STATE_FILE" ]; then
+    local hs
+    IFS= read -r hs < "$HUION_STATE_FILE" || hs=""
+    if [ "$hs" = "disabled" ]; then
+      huion_line="monitor = HDMI-A-1, disable"
+    elif [ "$hs" = "active" ]; then
+      huion_line="monitor = HDMI-A-1, preferred, auto-right, 1"
+    fi
+  fi
+
+  if [ -r "$HUION_MAPPED_FILE" ]; then
+    local hm
+    IFS= read -r hm < "$HUION_MAPPED_FILE" || hm=""
+    [ "$hm" = "true" ] && tablet_line="input:tablet:output = HDMI-A-1"
+  fi
+
+  write_file_atomic "$HYPR_OVR" <<EOF
+# Auto-generated by eww-wayland/scripts/settings-ctl.sh
+# Sourced at the end of hyprland.conf to persist Hub settings across reloads/reboots.
+
+env = XCURSOR_THEME,${CURSOR_THEME}
+env = XCURSOR_SIZE,${CURSOR_SIZE}
+env = HYPRCURSOR_THEME,${CURSOR_THEME}
+env = HYPRCURSOR_SIZE,${CURSOR_SIZE}
+
+general {
+    col.active_border = rgba(${active_hex}ff)
+    col.inactive_border = rgba(${inactive_hex}aa)
+}
+
+decoration {
+    rounding = ${BORDER_RADIUS}
+}
+
+animations {
+    animation = windows, 1, ${anim_speed}, arzonEase, popin 94%
+    animation = windowsOut, 1, ${anim_out}, arzonEase, popin 94%
+    animation = border, 1, ${anim_speed}, arzonEase
+    animation = fade, 1, ${anim_speed}, arzonEase
+    animation = workspaces, 1, ${anim_speed}, arzonEase, slide
+}
+${huion_line:+
+${huion_line}}
+${tablet_line:+
+${tablet_line}}
 EOF
 }
 
@@ -465,6 +894,8 @@ EOF
   fi
   generate_rofi_colors
   generate_waybar_colors
+  generate_waybar_override_css
+  generate_waybar_config
   generate_bar_colors_env
 }
 
@@ -520,23 +951,52 @@ reload_dunst() {
 reload_waybar() {
   exec 8>"$WAYBAR_LOCK"
   flock -w 4 8 || return 0
-  if pgrep -x ".waybar-wrapped" >/dev/null 2>&1; then
-    pkill -SIGUSR2 -x ".waybar-wrapped" 2>/dev/null || true
-  elif pgrep -x "waybar" >/dev/null 2>&1; then
-    pkill -SIGUSR2 -x "waybar" 2>/dev/null || true
-  else
-    spawn_detached waybar -c "$WAYBAR_DIR/config.jsonc" -s "$WAYBAR_DIR/style.css"
+
+  # Clean fast restart guarantees included JSONC + imported CSS files always reload
+  pkill -TERM -x ".waybar-wrapped" 2>/dev/null || true
+  pkill -TERM -x "waybar" 2>/dev/null || true
+  for _ in $(seq 1 15); do
+    pgrep -x ".waybar-wrapped" >/dev/null 2>&1 || pgrep -x "waybar" >/dev/null 2>&1 || break
+    sleep 0.08
+  done
+  if pgrep -x ".waybar-wrapped" >/dev/null 2>&1 || pgrep -x "waybar" >/dev/null 2>&1; then
+    pkill -9 -x ".waybar-wrapped" 2>/dev/null || true
+    pkill -9 -x "waybar" 2>/dev/null || true
+    sleep 0.05
   fi
+  spawn_detached waybar -c "$WAYBAR_DIR/config.jsonc" -s "$WAYBAR_DIR/style.css"
   exec 8>&-
 }
 
 apply_hyprland_overrides() {
-  load_vars
-  timeout 2 hyprctl keyword decoration:rounding "$BORDER_RADIUS" >/dev/null 2>&1 || true
+  generate_hypr_override
+  # Respect active Game Mode (do not re-enable animations/rounding mid-game)
+  if [ -f "$GAMEMODE_FILE" ]; then
+    return 0
+  fi
+  local anim_speed anim_out active_hex inactive_hex
+  anim_speed="$(awk -v ms="$ANIM_DURATION" 'BEGIN { v = ms / 50.0; if (v < 1.0) v = 1.0; if (v > 6.0) v = 6.0; printf "%.1f", v }')"
+  anim_out="$(awk -v ms="$ANIM_DURATION" 'BEGIN { v = (ms / 50.0) * 0.85; if (v < 0.8) v = 0.8; if (v > 5.0) v = 5.0; printf "%.1f", v }')"
+  active_hex="${ACCENT_HEX#\#}"
+  inactive_hex="${SURF_HOV_HEX#\#}"
+  [ "${#active_hex}" -ne 6 ] && active_hex="ded6cc"
+  [ "${#inactive_hex}" -ne 6 ] && inactive_hex="262424"
+
+  timeout 2 hyprctl --batch "\
+    keyword decoration:rounding ${BORDER_RADIUS};\
+    keyword general:col.active_border rgba(${active_hex}ff);\
+    keyword general:col.inactive_border rgba(${inactive_hex}aa);\
+    keyword animation windows,1,${anim_speed},arzonEase,popin 94%;\
+    keyword animation windowsOut,1,${anim_out},arzonEase,popin 94%;\
+    keyword animation border,1,${anim_speed},arzonEase;\
+    keyword animation fade,1,${anim_speed},arzonEase;\
+    keyword animation workspaces,1,${anim_speed},arzonEase,slide" >/dev/null 2>&1 || true
 }
 
 apply_cursor() {
   load_vars
+  generate_hypr_override
+
   local icons_def="$HOME/.icons/default/index.theme"
   mkdir -p "$HOME/.icons/default"
   write_file_atomic "$icons_def" <<EOF
@@ -621,12 +1081,15 @@ apply_for_key() {
   case "$key" in
     preset|ws_style|show_tray|show_cpu|show_memory|show_disk|show_media|telemetry_zones|telemetry_order|media_island|clock_24h|clock_seconds|date_format)
       generate_bar_colors_env
+      generate_waybar_override_css
+      generate_waybar_config
       reload_waybar
       push_eww_state
       ;;
     color_scheme|glass_opacity|font_family|use_wallpaper_colors)
       generate_theme_scss
       generate_dunst_override
+      apply_hyprland_overrides
       reload_waybar
       reload_dunst
       reload_eww
@@ -640,6 +1103,7 @@ apply_for_key() {
       reload_eww
       ;;
     anim_duration)
+      apply_hyprland_overrides
       push_eww_state
       ;;
     cursor_theme|cursor_size)
@@ -665,10 +1129,6 @@ case "$cmd" in
     case "$tab" in bar|appearance|clock|cursor|hardware) ;; *) tab="bar" ;; esac
     printf '%s\n' "$tab" > "$TAB_FILE"
     timeout 2 eww -c "$EWW_CFG" update "settings_tab=${tab}" >/dev/null 2>&1 || true
-    if [ "$tab" = "hardware" ]; then
-      spawn_detached timeout 2 eww -c "$EWW_CFG" poll bt_data
-      spawn_detached timeout 2 eww -c "$EWW_CFG" poll control_data
-    fi
     ;;
   set-sidebar)
     sb="${2:-true}"
@@ -681,11 +1141,19 @@ case "$cmd" in
     ensure_settings
     generate_theme_scss
     generate_dunst_override
+    generate_hypr_override
+    ;;
+  sync-hypr)
+    acquire_lock
+    ensure_settings
+    generate_hypr_override
     ;;
   launch-bar)
     acquire_lock
     ensure_settings
     generate_waybar_colors
+    generate_waybar_override_css
+    generate_waybar_config
     generate_bar_colors_env
     reload_waybar
     ;;
@@ -803,6 +1271,7 @@ case "$cmd" in
         write_settings_atomic "$updated"
         generate_theme_scss
         generate_dunst_override
+        apply_hyprland_overrides
         reload_waybar
         reload_dunst
         reload_eww
@@ -821,7 +1290,8 @@ case "$cmd" in
     acquire_lock
     case "${2:-all}" in
       eww)    generate_theme_scss; reload_eww true ;;
-      bar)    generate_waybar_colors; generate_bar_colors_env; reload_waybar ;;
+      bar)    generate_waybar_colors; generate_waybar_override_css; generate_waybar_config; generate_bar_colors_env; reload_waybar ;;
+      hypr)   apply_hyprland_overrides ;;
       dunst)  generate_dunst_override; reload_dunst ;;
       cursor) apply_cursor ;;
       *)

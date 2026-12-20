@@ -21,7 +21,7 @@
       (box :space-evenly true :spacing 8
         (button :class "toggle-tile"
                 :tooltip "Drag an area to capture (Print)"
-                :onclick "setsid -f $EWW_CONFIG_DIR/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-accent" :text "󰩭")
             (box :orientation "v" :space-evenly false :valign "center"
@@ -29,7 +29,7 @@
               (label :class "tile-sub" :halign "start" :text "slurp + grim"))))
         (button :class "toggle-tile"
                 :tooltip "Capture currently focused window"
-                :onclick "setsid -f $EWW_CONFIG_DIR/scripts/screenshot.sh window --from-popup </dev/null >/dev/null 2>&1"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh window --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-blue" :text "󰖯")
             (box :orientation "v" :space-evenly false :valign "center"
@@ -39,7 +39,7 @@
       (box :space-evenly true :spacing 8
         (button :class "toggle-tile"
                 :tooltip "Capture focused monitor immediately (Super + Print)"
-                :onclick "setsid -f $EWW_CONFIG_DIR/scripts/screenshot.sh screen --from-popup </dev/null >/dev/null 2>&1"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh screen --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-cyan" :text "󰍹")
             (box :orientation "v" :space-evenly false :valign "center"
@@ -47,7 +47,7 @@
               (label :class "tile-sub" :halign "start" :text "Active display"))))
         (button :class "toggle-tile"
                 :tooltip "3-second countdown then capture fullscreen"
-                :onclick "setsid -f $EWW_CONFIG_DIR/scripts/screenshot.sh delay --from-popup </dev/null >/dev/null 2>&1"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh delay --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-purple" :text "󰔛")
             (box :orientation "v" :space-evenly false :valign "center"
@@ -56,7 +56,7 @@
 
     (button :class "sink-btn shot-share-btn"
             :tooltip "Send latest screenshot to phone via KDE Connect"
-            :onclick "$EWW_CONFIG_DIR/scripts/screenshot.sh share-last"
+            :onclick "$HOME/.config/eww-wayland/scripts/screenshot.sh share-last"
       (box :space-evenly false :hexpand true :spacing 8
         (label :class "shot-cyan" :text "󰄜")
         (label :halign "start" :hexpand true :text "Share last to Phone")

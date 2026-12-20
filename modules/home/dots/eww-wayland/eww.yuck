@@ -40,7 +40,7 @@
   :interval "30s"
   :run-while poll_settings
   :initial '{"preset":"minimal","color_scheme":"editorial","ws_style":"numbers","show_tray":false,"show_cpu":true,"show_memory":true,"show_disk":true,"show_media":true,"telemetry_zones":{"cpu":"left","memory":"left","disk":"right","media":"right"},"telemetry_summary_left":"CPU · Memory","telemetry_summary_center":"None","telemetry_summary_right":"Disk · Media","telemetry_summary_hidden":"None","telemetry_items":[],"media_island":true,"font_family":"Fantasque Sans Mono","glass_opacity":99,"border_radius":14,"anim_duration":140,"clock_24h":false,"clock_seconds":true,"date_format":"ddd","cursor_theme":"Bibata-Modern-Classic","cursor_size":24,"available_cursors":[],"use_wallpaper_colors":false,"wallpaper_source":"","wallpaper_label":"Active theme","palette_accent":"#ded6cc","palette_blue":"#88a9d4","palette_cyan":"#8dc4c7","palette_green":"#98b88a","palette_purple":"#b39cd0","palette_alert":"#e2342a"}'
-  "$EWW_CONFIG_DIR/scripts/settings-ctl.sh get")
+  "$HOME/.config/eww-wayland/scripts/settings-ctl.sh get")
 
 ;; === Click-Outside Backdrop (Replaces X11 xinput watcher) ===
 ;; Sits on top layer below Waybar (y=48px) while popups sit strictly above on overlay layer
@@ -52,7 +52,12 @@
   :focusable false
   :namespace "arzon-backdrop"
   (eventbox :class "arzon-backdrop"
-            :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close"))
+            :hexpand true
+            :vexpand true
+            :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
+            :onrightclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
+            :onmiddleclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
+    (box :class "arzon-backdrop" :hexpand true :vexpand true)))
 
 ;; === Shared Widgets ===
 
@@ -61,7 +66,7 @@
   (button :class "popup-x-btn"
           :valign "center"
           :tooltip "Close (Super + Esc)"
-          :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close"
+          :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
     "×"))
 
 ;; === 1. Audio Mixer Popup ===
@@ -80,7 +85,7 @@
       (label :class "pill-title" :halign "start" :hexpand true :text "󰕾  Audio Mixer")
       (button :class "icon-chip"
               :tooltip "Open full mixer (pavucontrol)"
-              :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close && setsid -f pavucontrol -t 1 </dev/null >/dev/null 2>&1"
+              :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close && setsid -f pavucontrol -t 1 </dev/null >/dev/null 2>&1"
         "󰒓")
       (popup-close-btn))
 
@@ -156,12 +161,10 @@
       (label :class "section-kicker" :halign "start" :hexpand true :valign "center" :text "󰎈  ${media_data.player}")
       (popup-close-btn))
     (box :space-evenly false :spacing 14
-      (box :class "art-frame" :valign "center" :space-evenly false
-        (image :visible {media_data.art != ""}
-               :path {media_data.art}
-               :image-width 74
-               :image-height 74
-               :preserve-aspect-ratio true)
+      (box :class "art-frame"
+           :valign "center"
+           :space-evenly false
+           :style {media_data.art != "" ? "background-image: url('${media_data.art}'); background-size: cover; background-position: center;" : ""}
         (label :visible {media_data.art == ""}
                :class "art-fallback"
                :text "󰎈"))
@@ -223,7 +226,7 @@
       (label :class "pill-title" :halign "start" :hexpand true :text "  System Monitor")
       (button :class "icon-chip"
               :tooltip "Open btop in terminal"
-              :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close && setsid -f alacritty -e btop </dev/null >/dev/null 2>&1"
+              :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close && setsid -f alacritty -e btop </dev/null >/dev/null 2>&1"
         "btop")
       (popup-close-btn))
 
@@ -254,11 +257,11 @@
       (box :space-evenly false :halign "center" :spacing 6
         (label :class "net-down-icon" :text "󰇚")
         (label :class "metric-val"
-               :text "${formatbytes(jq(EWW_NET, 'to_entries | map(select(.key != \"lo\")) | map(.value.NET_DOWN // 0) | add // 0 | floor'), true, 'iec')}/s"))
+               :text "${formatbytes(replace(jq(EWW_NET, 'to_entries | map(select(.key != \"lo\")) | map(.value.NET_DOWN // 0) | add // 0 | floor'), '\\..*$', ''), true, 'iec')}/s"))
       (box :space-evenly false :halign "center" :spacing 6
         (label :class "net-up-icon" :text "󰕒")
         (label :class "metric-val"
-               :text "${formatbytes(jq(EWW_NET, 'to_entries | map(select(.key != \"lo\")) | map(.value.NET_UP // 0) | add // 0 | floor'), true, 'iec')}/s")))))
+               :text "${formatbytes(replace(jq(EWW_NET, 'to_entries | map(select(.key != \"lo\")) | map(.value.NET_UP // 0) | add // 0 | floor'), '\\..*$', ''), true, 'iec')}/s")))))
 
 ;; === 5. Session & Power Popup ===
 (defwindow arzon-power
@@ -280,27 +283,27 @@
 
     (box :orientation "v" :space-evenly false :spacing 6
       (button :class "power-row blue"
-              :onclick "$EWW_CONFIG_DIR/scripts/control-ctl.sh power lock"
+              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power lock"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰌾")
           (label :class "section-label" :halign "start" :text "Lock Screen")))
       (button :class "power-row purple"
-              :onclick "$EWW_CONFIG_DIR/scripts/control-ctl.sh power suspend"
+              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power suspend"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰤄")
           (label :class "section-label" :halign "start" :text "Suspend")))
       (button :class "power-row amber"
-              :onclick "$EWW_CONFIG_DIR/scripts/control-ctl.sh power logout"
+              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power logout"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰍃")
           (label :class "section-label" :halign "start" :text "Log Out (Hyprland)")))
       (button :class "power-row cyan"
-              :onclick "$EWW_CONFIG_DIR/scripts/control-ctl.sh power reboot"
+              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power reboot"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰜉")
           (label :class "section-label" :halign "start" :text "Reboot")))
       (button :class "power-row alert"
-              :onclick "$EWW_CONFIG_DIR/scripts/control-ctl.sh power shutdown"
+              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power shutdown"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "⏻")
           (label :class "section-label" :halign "start" :text "Shut Down"))))))

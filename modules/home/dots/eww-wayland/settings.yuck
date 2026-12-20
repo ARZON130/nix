@@ -28,7 +28,7 @@
 
 (defwidget settings-preset-card [id title desc active]
   (button :class {active ? "preset-card active" : "preset-card"}
-          :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set preset ${id} &"
+          :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set preset ${id} &"
     (box :orientation "v" :space-evenly false :spacing 4
       (box :space-evenly false :hexpand true
         (label :class "preset-title" :halign "start" :hexpand true :text title)
@@ -42,7 +42,7 @@
       (label :class "value-accent" :halign "end" :text value_label))
     (box :space-evenly false :spacing 8
       (button :class "step-btn"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh step ${key} ${step_down} &"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh step ${key} ${step_down} &"
         "-")
       (scale :class "arzon-scale"
              :hexpand true
@@ -50,9 +50,9 @@
              :max max
              :round-digits 0
              :value value
-             :onchange "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-debounced ${key} {} &")
+             :onchange "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-debounced ${key} {} &")
       (button :class "step-btn"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh step ${key} ${step_up} &"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh step ${key} ${step_up} &"
         "+"))))
 
 (defwidget settings-tab-header [title subtitle]
@@ -63,7 +63,7 @@
     (button :class "close-x-btn"
             :valign "start"
             :tooltip "Close (Super + Esc)"
-            :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close"
+            :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
       "×")))
 
 ;; === Tab 1: Bar & Islands ===
@@ -73,7 +73,7 @@
       :title "Bar & Islands"
       :subtitle "Bar layout preferences, workspaces, and telemetry zones (Waybar + shared state)")
 
-    ;; 4 Bar Layouts (2x2 grid)
+    ;; 2 distinct Waybar layouts (clean floating bar vs 3 floating capsules)
     (box :orientation "v" :space-evenly false :spacing 8
       (label :class "section-kicker" :halign "start" :text "BAR LAYOUT")
       (box :space-evenly true :spacing 8
@@ -81,48 +81,35 @@
           :id "minimal"
           :title "Minimal"
           :desc "Full-width clean floating bar"
-          :active {settings_data.preset == "minimal" || settings_data.preset == "editorial"})
-        (settings-preset-card
-          :id "warm"
-          :title "Warm"
-          :desc "Full-width classic balanced bar"
-          :active {settings_data.preset == "warm"}))
-      (box :space-evenly true :spacing 8
+          :active {settings_data.preset == "minimal" || settings_data.preset == "editorial" || settings_data.preset == "warm"})
         (settings-preset-card
           :id "islands"
           :title "Islands"
           :desc "3 floating glass capsules"
-          :active {settings_data.preset == "islands"})
-        (settings-preset-card
-          :id "hud"
-          :title "HUD"
-          :desc "Compact rounded HUD pills & center notch"
-          :active {settings_data.preset == "hud"})))
+          :active {settings_data.preset == "islands" || settings_data.preset == "hud"})))
 
     ;; Workspace Style selector
     (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "WORKSPACE STYLE")
       (box :space-evenly true :spacing 8
         (button :class {settings_data.ws_style == "numbers" ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set ws_style numbers &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set ws_style numbers &"
           "1 2 3  Numbers")
         (button :class {settings_data.ws_style == "dots" ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set ws_style dots &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set ws_style dots &"
           "● • •  Dots")
         (button :class {settings_data.ws_style == "pill" ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set ws_style pill &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set ws_style pill &"
           "━━ • •  Pill")))
 
-    ;; System Tray toggle
-    (box :orientation "v" :space-evenly false :spacing 6
-      (label :class "section-kicker" :halign "start" :text "SYSTEM TRAY")
-      (settings-toggle-row
-        :title "System Tray"
-        :subtitle "Show app tray icons (Steam, background apps) on the bar"
-        :active {settings_data.show_tray}
-        :on_label "ON"
-        :off_label "OFF"
-        :cmd "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set show_tray toggle &"))
+    ;; System Tray toggle (single clean row without duplicate section kicker)
+    (settings-toggle-row
+      :title "System Tray"
+      :subtitle "Show app tray icons (Steam, background apps) on the bar"
+      :active {settings_data.show_tray}
+      :on_label "ON"
+      :off_label "OFF"
+      :cmd "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set show_tray toggle &")
 
     ;; Bar Telemetry summary card + Bar Studio launcher
     (box :orientation "v" :space-evenly false :spacing 6
@@ -148,7 +135,7 @@
                    :text {settings_data.telemetry_summary_hidden})))
         (button :class "studio-launch-btn"
                 :hexpand true
-                :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close ; setsid -f $EWW_CONFIG_DIR/scripts/bar-studio-launch.sh </dev/null >>/tmp/arzon-bar-studio.log 2>&1"
+                :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close ; setsid -f $HOME/.config/eww-wayland/scripts/bar-studio-launch.sh </dev/null >>/tmp/arzon-bar-studio.log 2>&1"
           "󰘖  Open Bar Studio (Drag & Drop)")))))
 
 ;; === Tab 2: Appearance & Theme ===
@@ -173,15 +160,15 @@
       (box :space-evenly false :spacing 8
         (button :class "wall-btn"
                 :hexpand true
-                :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh arzon-themes"
+                :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-themes"
           "󰏘  Open Theme Picker")
         (button :class "bt-chip"
                 :tooltip "Extract colors from current awww wallpaper"
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh pull-wallpaper &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh pull-wallpaper &"
           "Wallpaper Sync")
         (button :class "bt-chip"
                 :tooltip "Open visual wallpaper picker (Super + W)"
-                :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close && setsid -f $EWW_CONFIG_DIR/scripts/wallpaper-picker.sh </dev/null >/dev/null 2>&1"
+                :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close && setsid -f $HOME/.config/eww-wayland/scripts/wallpaper-picker.sh </dev/null >/dev/null 2>&1"
           "󰸉  Wallpapers")))
 
     (box :orientation "v" :space-evenly false :spacing 6
@@ -189,17 +176,17 @@
       (box :orientation "v" :space-evenly false :spacing 6
         (box :space-evenly true :spacing 8
           (button :class {settings_data.font_family == "JetBrainsMono Nerd Font" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set font_family 'JetBrainsMono Nerd Font' &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set font_family 'JetBrainsMono Nerd Font' &"
             "JetBrainsMono NF")
           (button :class {settings_data.font_family == "Iosevka Nerd Font" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set font_family 'Iosevka Nerd Font' &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set font_family 'Iosevka Nerd Font' &"
             "Iosevka NF"))
         (box :space-evenly true :spacing 8
           (button :class {settings_data.font_family == "Fantasque Sans Mono" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set font_family 'Fantasque Sans Mono' &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set font_family 'Fantasque Sans Mono' &"
             "Fantasque Mono")
           (button :class {settings_data.font_family == "Adwaita Mono" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set font_family 'Adwaita Mono' &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set font_family 'Adwaita Mono' &"
             "Adwaita Mono"))))
 
     (box :orientation "v" :space-evenly false :spacing 8
@@ -252,41 +239,41 @@
         :active {settings_data.clock_24h}
         :on_label "24H"
         :off_label "12H"
-        :cmd "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set clock_24h toggle &")
+        :cmd "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set clock_24h toggle &")
       (settings-toggle-row
         :title "Show Seconds"
         :subtitle "Display live seconds using tabular numerals"
         :active {settings_data.clock_seconds}
         :on_label "ON"
         :off_label "OFF"
-        :cmd "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set clock_seconds toggle &")
+        :cmd "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set clock_seconds toggle &")
       (settings-toggle-row
         :title "Dynamic Media Island"
         :subtitle "Compact media title length when active on the bar"
         :active {settings_data.media_island}
         :on_label "DYNAMIC"
         :off_label "INLINE"
-        :cmd "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set media_island toggle &"))
+        :cmd "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set media_island toggle &"))
 
     (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "BAR DATE FORMAT")
       (box :orientation "v" :space-evenly false :spacing 6
         (box :space-evenly true :spacing 8
           (button :class {settings_data.date_format == "dd/mm" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set date_format dd/mm &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set date_format dd/mm &"
             "DD/MM")
           (button :class {settings_data.date_format == "dd/mm/yy" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set date_format dd/mm/yy &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set date_format dd/mm/yy &"
             "DD/MM/YY")
           (button :class {settings_data.date_format == "off" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set date_format off &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set date_format off &"
             "Time Only"))
         (box :space-evenly true :spacing 8
           (button :class {settings_data.date_format == "ddd" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set date_format ddd &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set date_format ddd &"
             "Day DD/MM")
           (button :class {settings_data.date_format == "iso" ? "choice-btn active" : "choice-btn"}
-                  :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set date_format iso &"
+                  :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set date_format iso &"
             "YYYY-MM-DD"))))))
 
 ;; === Tab 4: Cursor ===
@@ -300,23 +287,23 @@
       (label :class "section-kicker" :halign "start" :text "CURSOR SIZE")
       (box :space-evenly true :spacing 8
         (button :class {settings_data.cursor_size == 20 ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set cursor_size 20 &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_size 20 &"
           "20 px")
         (button :class {settings_data.cursor_size == 24 ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set cursor_size 24 &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_size 24 &"
           "24 px")
         (button :class {settings_data.cursor_size == 28 ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set cursor_size 28 &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_size 28 &"
           "28 px")
         (button :class {settings_data.cursor_size == 32 ? "choice-btn active" : "choice-btn"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set cursor_size 32 &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_size 32 &"
           "32 px")))
 
     (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "INSTALLED CURSOR THEMES")
       (for ctheme in {settings_data.available_cursors}
         (button :class {settings_data.cursor_theme == ctheme ? "toggle-row cursor-active" : "toggle-row"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set cursor_theme '${ctheme}' &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_theme '${ctheme}' &"
           (box :space-evenly false :hexpand true :spacing 10
             (label :class "bt-glyph" :text "󰇀")
             (label :class "section-label" :halign "start" :hexpand true :text ctheme)
@@ -342,11 +329,11 @@
         (label :class "brand-glyph" :halign "center" :valign "center" :text "")
         (box :visible {settings_sidebar_expanded}
              :orientation "v" :space-evenly false :hexpand true :valign "center"
-          (label :class "pill-title" :halign "start" :text "Arzon Hub")
+          (label :class "pill-title" :halign "start" :text "Hub")
           (label :class "tile-sub" :halign "start" :text "Wayland · Hyprland"))
         (button :class "sidebar-toggle-btn"
                 :tooltip {settings_sidebar_expanded ? "Collapse sidebar" : "Expand sidebar"}
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-sidebar ${!settings_sidebar_expanded}"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-sidebar ${!settings_sidebar_expanded}"
           {settings_sidebar_expanded ? "󰅁" : "󰅂"}))
 
       (label :visible {settings_sidebar_expanded}
@@ -354,35 +341,35 @@
 
       (button :class {settings_tab == "bar" ? "tab-btn active" : "tab-btn"}
               :tooltip "Bar & Islands"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-tab bar"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab bar"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰕮")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Bar & Islands")))
 
       (button :class {settings_tab == "appearance" ? "tab-btn active" : "tab-btn"}
               :tooltip "Appearance & Theme"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-tab appearance"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab appearance"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰏘")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Appearance & Theme")))
 
       (button :class {settings_tab == "clock" ? "tab-btn active" : "tab-btn"}
               :tooltip "Clock & Media"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-tab clock"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab clock"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰥔")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Clock & Media")))
 
       (button :class {settings_tab == "cursor" ? "tab-btn active" : "tab-btn"}
               :tooltip "Cursor"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-tab cursor"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab cursor"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰇀")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Cursor")))
 
       (button :class {settings_tab == "hardware" ? "tab-btn active" : "tab-btn"}
               :tooltip "Hardware & Huion"
-              :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh set-tab hardware"
+              :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab hardware"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰍹")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Hardware & Huion")))
@@ -392,18 +379,20 @@
       (box :class "sidebar-footer" :orientation "v" :space-evenly false :spacing 6
         (button :class "footer-btn"
                 :tooltip "Reset to defaults"
-                :onclick "$EWW_CONFIG_DIR/scripts/settings-ctl.sh reset &"
+                :onclick "$HOME/.config/eww-wayland/scripts/settings-ctl.sh reset &"
           {settings_sidebar_expanded ? "󰑓  Reset Defaults" : "󰑓"})
         (button :class "footer-btn close"
                 :tooltip "Close (Super + Esc)"
-                :onclick "$EWW_CONFIG_DIR/scripts/popup-toggle.sh close"
+                :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
           {settings_sidebar_expanded ? "×  Close" : "×"})))
 
-    ;; Scrollable right content pane (stays safely inside 660px height on 1080p)
+    ;; Scrollable right content pane using stack so only one tab is rendered at a time
     (scroll :vscroll true :hscroll false :hexpand true :vexpand true
       (box :class "settings-content" :orientation "v" :space-evenly false :hexpand true
-        (box :visible {settings_tab == "bar"} (settings-tab-bar))
-        (box :visible {settings_tab == "appearance"} (settings-tab-appearance))
-        (box :visible {settings_tab == "clock"} (settings-tab-clock))
-        (box :visible {settings_tab == "cursor"} (settings-tab-cursor))
-        (box :visible {settings_tab == "hardware"} (settings-tab-hardware))))))
+        (stack :selected {settings_tab == "bar" ? 0 : (settings_tab == "appearance" ? 1 : (settings_tab == "clock" ? 2 : (settings_tab == "cursor" ? 3 : 4)))}
+               :same-size false
+          (settings-tab-bar)
+          (settings-tab-appearance)
+          (settings-tab-clock)
+          (settings-tab-cursor)
+          (settings-tab-hardware))))))
