@@ -23,6 +23,8 @@ WAYBAR_OVR_CSS="$STATE_DIR/waybar-override.css"
 WAYBAR_MAIN_JSON="$STATE_DIR/waybar-main.jsonc"
 WAYBAR_HUION_JSON="$STATE_DIR/waybar-huion.jsonc"
 HYPR_OVR="$STATE_DIR/hypr-override.conf"
+HYPRLOCK_COLORS="$STATE_DIR/hyprlock-colors.conf"
+ALACRITTY_THEME="$STATE_DIR/alacritty-theme.toml"
 ROFI_COLORS="$STATE_DIR/rofi-colors.rasi"
 DUNST_THEME="$STATE_DIR/dunst-theme.conf"
 DUNST_DROPIN_DIR="$HOME/.config/dunst/dunstrc.d"
@@ -31,6 +33,7 @@ TAB_FILE="$STATE_DIR/settings-tab"
 SIDEBAR_FILE="$STATE_DIR/settings-sidebar"
 HUION_STATE_FILE="$STATE_DIR/huion-enabled"
 HUION_MAPPED_FILE="$STATE_DIR/huion-mapped"
+HUION_TABLET_OUT_FILE="$STATE_DIR/huion-tablet-output"
 GAMEMODE_FILE="/tmp/arzon-gamemode-active"
 SEQ_PREFIX="/tmp/arzon-wl-settings-seq"
 LOCK_FILE="/tmp/arzon-wl-settings.lock"
@@ -169,7 +172,7 @@ rgb_csv_to_hex() {
   }' <<< "$1"
 }
 
-# === State & Decoupled Palette Loader ===
+# === State & Decoupled Palette Loader (Single-jq Fast Path) ===
 load_vars() {
   local readonly_mode="${1:-false}"
   [ "$readonly_mode" != "true" ] && ensure_settings
@@ -177,34 +180,66 @@ load_vars() {
     ensure_settings
   fi
 
-  PRESET="$(jq -r '.preset // "minimal"' "$SETTINGS_FILE")"
-  [ "$PRESET" = "editorial" ] && PRESET="minimal"
-  COLOR_SCHEME="$(jq -r '.color_scheme // "editorial"' "$SETTINGS_FILE")"
-  WS_STYLE="$(jq -r '.ws_style // "numbers"' "$SETTINGS_FILE")"
-  SHOW_TRAY="$(jq -r 'if .show_tray == true then true else false end' "$SETTINGS_FILE")"
-  SHOW_CPU="$(jq -r 'if .show_cpu == null then true else .show_cpu end' "$SETTINGS_FILE")"
-  SHOW_MEM="$(jq -r 'if .show_memory == null then true else .show_memory end' "$SETTINGS_FILE")"
-  SHOW_DISK="$(jq -r 'if .show_disk == null then true else .show_disk end' "$SETTINGS_FILE")"
-  SHOW_MEDIA="$(jq -r 'if .show_media == null then true else .show_media end' "$SETTINGS_FILE")"
-  ZONE_CPU="$(jq -r '.telemetry_zones.cpu // "left"' "$SETTINGS_FILE")"
-  ZONE_MEM="$(jq -r '.telemetry_zones.memory // "left"' "$SETTINGS_FILE")"
-  ZONE_DISK="$(jq -r '.telemetry_zones.disk // "right"' "$SETTINGS_FILE")"
-  ZONE_MEDIA="$(jq -r '.telemetry_zones.media // "right"' "$SETTINGS_FILE")"
-  TELEMETRY_ORDER="$(jq -r '(.telemetry_order // ["cpu","memory","disk","media"]) | join(" ")' "$SETTINGS_FILE")"
-  MEDIA_ISLAND="$(jq -r 'if .media_island == null then true else .media_island end' "$SETTINGS_FILE")"
-  CLOCK_24H="$(jq -r 'if .clock_24h == null then false else .clock_24h end' "$SETTINGS_FILE")"
-  CLOCK_SECONDS="$(jq -r 'if .clock_seconds == null then true else .clock_seconds end' "$SETTINGS_FILE")"
-  DATE_FORMAT="$(jq -r '.date_format // "ddd"' "$SETTINGS_FILE")"
-  FONT_FAMILY="$(jq -r '.font_family // "Fantasque Sans Mono"' "$SETTINGS_FILE" | LC_ALL=C tr -cd ' -~')"
+  local eval_lines
+  eval_lines="$(jq -r '
+    def b($v; $def): if $v == null then $def else ($v == true) end;
+    "PRESET=" + ((.preset // "minimal") | @sh),
+    "COLOR_SCHEME=" + ((.color_scheme // "editorial") | @sh),
+    "WS_STYLE=" + ((.ws_style // "numbers") | @sh),
+    "SHOW_TRAY=" + (b(.show_tray; false) | tostring),
+    "SHOW_CPU=" + (b(.show_cpu; true) | tostring),
+    "SHOW_MEM=" + (b(.show_memory; true) | tostring),
+    "SHOW_DISK=" + (b(.show_disk; true) | tostring),
+    "SHOW_MEDIA=" + (b(.show_media; true) | tostring),
+    "ZONE_CPU=" + ((.telemetry_zones.cpu // "left") | @sh),
+    "ZONE_MEM=" + ((.telemetry_zones.memory // "left") | @sh),
+    "ZONE_DISK=" + ((.telemetry_zones.disk // "right") | @sh),
+    "ZONE_MEDIA=" + ((.telemetry_zones.media // "right") | @sh),
+    "TELEMETRY_ORDER=" + (((.telemetry_order // ["cpu","memory","disk","media"]) | join(" ")) | @sh),
+    "CLOCK_24H=" + (b(.clock_24h; false) | tostring),
+    "CLOCK_SECONDS=" + (b(.clock_seconds; true) | tostring),
+    "DATE_FORMAT=" + ((.date_format // "ddd") | @sh),
+    "FONT_FAMILY=" + ((.font_family // "Fantasque Sans Mono") | @sh),
+    "GLASS_OPACITY=" + ((.glass_opacity // 99) | tostring),
+    "BORDER_RADIUS=" + ((.border_radius // 14) | tostring),
+    "ANIM_DURATION=" + ((.anim_duration // 140) | tostring),
+    "CURSOR_THEME=" + ((.cursor_theme // "Bibata-Modern-Classic") | @sh),
+    "CURSOR_SIZE=" + ((.cursor_size // 24) | tostring),
+    "USE_WALL=" + (b(.use_wallpaper_colors; false) | tostring),
+    "WALL_SRC=" + ((.wallpaper_source // "") | @sh),
+    "HAS_WALL_PAL=" + ((.wallpaper_palette.bg_hex != null) | tostring),
+    (if .wallpaper_palette.bg_hex != null then
+      "WP_BG_RGB=" + ((.wallpaper_palette.bg_rgb // "") | @sh),
+      "WP_BG_HEX=" + ((.wallpaper_palette.bg_hex // "") | @sh),
+      "WP_SURF_RGB=" + ((.wallpaper_palette.surf_rgb // "") | @sh),
+      "WP_SURF_HOV_RGB=" + ((.wallpaper_palette.surf_hov_rgb // "") | @sh),
+      "WP_BORDER_RGB=" + ((.wallpaper_palette.border_rgb // "") | @sh),
+      "WP_SEP_HEX=" + ((.wallpaper_palette.sep_hex // "") | @sh),
+      "WP_FG_HEX=" + ((.wallpaper_palette.fg_hex // "") | @sh),
+      "WP_MUTED_HEX=" + ((.wallpaper_palette.muted_hex // "") | @sh),
+      "WP_ACCENT_HEX=" + ((.wallpaper_palette.accent_hex // "") | @sh),
+      "WP_ACCENT_RGB=" + ((.wallpaper_palette.accent_rgb // "") | @sh),
+      "WP_BLUE_HEX=" + ((.wallpaper_palette.blue_hex // "") | @sh),
+      "WP_CYAN_HEX=" + ((.wallpaper_palette.cyan_hex // "") | @sh),
+      "WP_GREEN_HEX=" + ((.wallpaper_palette.green_hex // "") | @sh),
+      "WP_PURPLE_HEX=" + ((.wallpaper_palette.purple_hex // "") | @sh),
+      "WP_ALERT_HEX=" + ((.wallpaper_palette.alert_hex // "") | @sh)
+    else empty end)
+  ' "$SETTINGS_FILE" 2>/dev/null || true)"
+  eval "$eval_lines"
+
+  case "$PRESET" in
+    islands|hud) PRESET="islands" ;;
+    *)           PRESET="minimal" ;;
+  esac
+  FONT_FAMILY="$(printf '%s' "$FONT_FAMILY" | LC_ALL=C tr -cd ' -~')"
   [ -z "$FONT_FAMILY" ] && FONT_FAMILY="Fantasque Sans Mono"
-  GLASS_OPACITY="$(clamp "$(jq -r '.glass_opacity // 99' "$SETTINGS_FILE")" 60 100)"
-  BORDER_RADIUS="$(clamp "$(jq -r '.border_radius // 14' "$SETTINGS_FILE")" 0 20)"
-  ANIM_DURATION="$(clamp "$(jq -r '.anim_duration // 140' "$SETTINGS_FILE")" 60 300)"
-  CURSOR_THEME="$(jq -r '.cursor_theme // "Bibata-Modern-Classic"' "$SETTINGS_FILE" | LC_ALL=C tr -cd 'A-Za-z0-9._-')"
+  GLASS_OPACITY="$(clamp "$GLASS_OPACITY" 60 100)"
+  BORDER_RADIUS="$(clamp "$BORDER_RADIUS" 0 20)"
+  ANIM_DURATION="$(clamp "$ANIM_DURATION" 60 300)"
+  CURSOR_THEME="$(printf '%s' "$CURSOR_THEME" | LC_ALL=C tr -cd 'A-Za-z0-9._-')"
   [ -z "$CURSOR_THEME" ] && CURSOR_THEME="Bibata-Modern-Classic"
-  CURSOR_SIZE="$(clamp "$(jq -r '.cursor_size // 24' "$SETTINGS_FILE")" 16 48)"
-  USE_WALL="$(jq -r 'if .use_wallpaper_colors == null then false else .use_wallpaper_colors end' "$SETTINGS_FILE")"
-  WALL_SRC="$(jq -r '.wallpaper_source // ""' "$SETTINGS_FILE")"
+  CURSOR_SIZE="$(clamp "$CURSOR_SIZE" 16 48)"
 
   case "$COLOR_SCHEME" in
     gruvbox)
@@ -268,23 +303,15 @@ load_vars() {
   ACCENT_RGB="$(hex_to_rgb_csv "$ACCENT_HEX")"
   SEP_HEX="44${BORDER_BASE}"
 
-  if { [ "$USE_WALL" = "true" ] || [ "$COLOR_SCHEME" = "wallpaper" ]; } && jq -e '.wallpaper_palette.bg_hex' "$SETTINGS_FILE" >/dev/null 2>&1; then
-    BG_RGB="$(jq -r '.wallpaper_palette.bg_rgb' "$SETTINGS_FILE")"
-    BG_HEX="$(jq -r '.wallpaper_palette.bg_hex' "$SETTINGS_FILE")"
-    SURF_RGB="$(jq -r '.wallpaper_palette.surf_rgb' "$SETTINGS_FILE")"
-    SURF_HOV_RGB="$(jq -r '.wallpaper_palette.surf_hov_rgb' "$SETTINGS_FILE")"
+  if { [ "$USE_WALL" = "true" ] || [ "$COLOR_SCHEME" = "wallpaper" ]; } && [ "${HAS_WALL_PAL:-false}" = "true" ]; then
+    BG_RGB="$WP_BG_RGB"; BG_HEX="$WP_BG_HEX"
+    SURF_RGB="$WP_SURF_RGB"; SURF_HOV_RGB="$WP_SURF_HOV_RGB"
     SURF_HOV_HEX="$(rgb_csv_to_hex "$SURF_HOV_RGB")"
-    BORDER_RGB="$(jq -r '.wallpaper_palette.border_rgb' "$SETTINGS_FILE")"
-    SEP_HEX="$(jq -r '.wallpaper_palette.sep_hex' "$SETTINGS_FILE")"
-    FG_HEX="$(jq -r '.wallpaper_palette.fg_hex' "$SETTINGS_FILE")"
-    MUTED_HEX="$(jq -r '.wallpaper_palette.muted_hex' "$SETTINGS_FILE")"
-    ACCENT_HEX="$(jq -r '.wallpaper_palette.accent_hex' "$SETTINGS_FILE")"
-    ACCENT_RGB="$(jq -r '.wallpaper_palette.accent_rgb' "$SETTINGS_FILE")"
-    BLUE_HEX="$(jq -r '.wallpaper_palette.blue_hex' "$SETTINGS_FILE")"
-    CYAN_HEX="$(jq -r '.wallpaper_palette.cyan_hex' "$SETTINGS_FILE")"
-    GREEN_HEX="$(jq -r '.wallpaper_palette.green_hex' "$SETTINGS_FILE")"
-    PURPLE_HEX="$(jq -r '.wallpaper_palette.purple_hex' "$SETTINGS_FILE")"
-    ALERT_HEX="$(jq -r '.wallpaper_palette.alert_hex' "$SETTINGS_FILE")"
+    BORDER_RGB="$WP_BORDER_RGB"; SEP_HEX="$WP_SEP_HEX"
+    FG_HEX="$WP_FG_HEX"; MUTED_HEX="$WP_MUTED_HEX"
+    ACCENT_HEX="$WP_ACCENT_HEX"; ACCENT_RGB="$WP_ACCENT_RGB"
+    BLUE_HEX="$WP_BLUE_HEX"; CYAN_HEX="$WP_CYAN_HEX"
+    GREEN_HEX="$WP_GREEN_HEX"; PURPLE_HEX="$WP_PURPLE_HEX"; ALERT_HEX="$WP_ALERT_HEX"
   fi
 
   ACCENT_FG="$(awk -v h="${ACCENT_HEX#\#}" 'BEGIN {
@@ -298,7 +325,7 @@ load_vars() {
 }
 
 list_installed_cursors() {
-  local seen="" dir name list="[]"
+  local seen="" dir name names=()
   for dir in \
     /etc/profiles/per-user/"$USER"/share/icons/*/cursors \
     /run/current-system/sw/share/icons/*/cursors \
@@ -309,9 +336,13 @@ list_installed_cursors() {
     case "$name" in *-Right|default|hicolor) continue ;; esac
     case " $seen " in *" $name "*) continue ;; esac
     seen="$seen $name"
-    list="$(jq -cn --argjson arr "$list" --arg n "$name" '$arr + [$n]')"
+    names+=("$name")
   done
-  printf '%s' "$list"
+  if [ "${#names[@]}" -eq 0 ]; then
+    printf '[]'
+  else
+    printf '%s\n' "${names[@]}" | jq -R . | jq -cs .
+  fi
 }
 
 emit_settings_json() {
@@ -447,9 +478,8 @@ EOF
 
 generate_waybar_override_css() {
   load_vars
-  local huion_r hud_r preset_css="" ws_css=""
+  local huion_r preset_css="" ws_css=""
   huion_r=$(( BORDER_RADIUS > 2 ? BORDER_RADIUS - 2 : BORDER_RADIUS ))
-  hud_r=$(( BORDER_RADIUS < 16 ? 18 : BORDER_RADIUS ))
 
   case "$PRESET" in
     islands)
@@ -479,43 +509,6 @@ window#waybar.huion .modules-right {
   padding: 0 8px;
   margin-left: 0;
   margin-right: 0;
-}"
-      ;;
-    hud)
-      preset_css="
-window#waybar.main,
-window#waybar.huion {
-  background-color: transparent;
-  border: none;
-  border-radius: 0;
-}
-window#waybar.main .modules-left,
-window#waybar.main .modules-center,
-window#waybar.main .modules-right,
-window#waybar.huion .modules-left,
-window#waybar.huion .modules-center,
-window#waybar.huion .modules-right {
-  background-color: @arzon-bg;
-  border: 1px solid @arzon-border;
-  border-radius: ${hud_r}px;
-  padding: 0 10px;
-  margin-left: 0;
-  margin-right: 0;
-}"
-      ;;
-    warm)
-      preset_css="
-window#waybar.main {
-  background-color: @arzon-bg;
-  border: 1px solid @arzon-border;
-  border-bottom: 2px solid @arzon-border;
-  border-radius: ${BORDER_RADIUS}px;
-}
-window#waybar.huion {
-  background-color: @arzon-bg;
-  border: 1px solid @arzon-border;
-  border-bottom: 2px solid @arzon-border;
-  border-radius: ${huion_r}px;
 }"
       ;;
     *)
@@ -572,7 +565,6 @@ generate_waybar_config() {
   local bar_h huion_h bar_mx
   case "$PRESET" in
     islands) bar_h=38; huion_h=32; bar_mx=15 ;;
-    hud)     bar_h=38; huion_h=32; bar_mx=18 ;;
     *)       bar_h=40; huion_h=34; bar_mx=15 ;;
   esac
 
@@ -789,7 +781,6 @@ ARZON_GREEN='${GREEN_HEX}'
 ARZON_PURPLE='${PURPLE_HEX}'
 ARZON_ALERT='${ALERT_HEX}'
 ARZON_SEP='#${SEP_HEX}'
-ARZON_MEDIA_ISLAND='${MEDIA_ISLAND}'
 ARZON_MEDIA_ZONE='${ZONE_MEDIA}'
 EOF
 }
@@ -811,11 +802,17 @@ generate_hypr_override() {
     if [ "$hs" = "disabled" ]; then
       huion_line="monitor = HDMI-A-1, disable"
     elif [ "$hs" = "active" ]; then
-      huion_line="monitor = HDMI-A-1, preferred, auto-right, 1"
+      huion_line="monitor = HDMI-A-1, 1920x1080@60, auto-right, 1"
     fi
   fi
 
-  if [ -r "$HUION_MAPPED_FILE" ]; then
+  if [ -r "$HUION_TABLET_OUT_FILE" ]; then
+    local hto
+    IFS= read -r hto < "$HUION_TABLET_OUT_FILE" || hto=""
+    case "$hto" in
+      HDMI-A-1|DP-2) tablet_line="input:tablet:output = ${hto}" ;;
+    esac
+  elif [ -r "$HUION_MAPPED_FILE" ]; then
     local hm
     IFS= read -r hm < "$HUION_MAPPED_FILE" || hm=""
     [ "$hm" = "true" ] && tablet_line="input:tablet:output = HDMI-A-1"
@@ -850,6 +847,67 @@ ${huion_line:+
 ${huion_line}}
 ${tablet_line:+
 ${tablet_line}}
+EOF
+}
+
+generate_alacritty_theme() {
+  local surf_hex_now border_hex_now surf_hov_now
+  surf_hex_now="$(rgb_csv_to_hex "$SURF_RGB")"
+  surf_hov_now="$(rgb_csv_to_hex "$SURF_HOV_RGB")"
+  border_hex_now="$(rgb_csv_to_hex "$BORDER_RGB")"
+
+  write_file_atomic "$ALACRITTY_THEME" <<EOF
+# Auto-generated by eww-wayland/scripts/settings-ctl.sh
+[colors.primary]
+background = "#${BG_HEX#\#}"
+foreground = "${FG_HEX}"
+
+[colors.cursor]
+text = "${ACCENT_FG}"
+cursor = "${ACCENT_HEX}"
+
+[colors.selection]
+text = "${FG_HEX}"
+background = "#${surf_hov_now#\#}"
+
+[colors.normal]
+black = "#${surf_hex_now#\#}"
+red = "${ALERT_HEX}"
+green = "${GREEN_HEX}"
+yellow = "${ACCENT_HEX}"
+blue = "${BLUE_HEX}"
+magenta = "${PURPLE_HEX}"
+cyan = "${CYAN_HEX}"
+white = "${FG_HEX}"
+
+[colors.bright]
+black = "${MUTED_HEX}"
+red = "${ALERT_HEX}"
+green = "${GREEN_HEX}"
+yellow = "${ACCENT_HEX}"
+blue = "${BLUE_HEX}"
+magenta = "${PURPLE_HEX}"
+cyan = "${CYAN_HEX}"
+white = "#${border_hex_now#\#}"
+EOF
+}
+
+generate_hyprlock_colors() {
+  local surf_alpha
+  surf_alpha="$(awk -v o="$GLASS_OPACITY" 'BEGIN { v=(o/100)-0.08; if(v<0.55) v=0.55; printf "%.2f", v }')"
+
+  write_file_atomic "$HYPRLOCK_COLORS" <<EOF
+# Auto-generated by eww-wayland/scripts/settings-ctl.sh
+\$arzon_bg = rgb(${BG_HEX#\#})
+\$arzon_surface = rgba(${SURF_RGB}, ${surf_alpha})
+\$arzon_border = rgba(${BORDER_RGB}, 0.28)
+\$arzon_fg = rgb(${FG_HEX#\#})
+\$arzon_muted = rgb(${MUTED_HEX#\#})
+\$arzon_accent = rgb(${ACCENT_HEX#\#})
+\$arzon_blue = rgb(${BLUE_HEX#\#})
+\$arzon_alert = rgb(${ALERT_HEX#\#})
+\$arzon_font = ${FONT_FAMILY}
+\$arzon_radius = ${BORDER_RADIUS}
 EOF
 }
 
@@ -893,6 +951,8 @@ EOF
     THEME_SCSS_CHANGED=false
   fi
   generate_rofi_colors
+  generate_alacritty_theme
+  generate_hyprlock_colors
   generate_waybar_colors
   generate_waybar_override_css
   generate_waybar_config
@@ -1030,16 +1090,19 @@ restore_settings_ui_state() {
 
 reload_eww() {
   local force="${1:-false}"
-  timeout 2 eww -c "$EWW_CFG" ping >/dev/null 2>&1 || return 0
+  local cnt
+  cnt="$(pgrep -xc ".eww-wrapped" 2>/dev/null || echo 0)"
+  [ "$cnt" -eq 1 ] || return 0
+  timeout 2 eww -c "$EWW_CFG" ping </dev/null >/dev/null 2>&1 || return 0
   if [ "$force" != "true" ] && [ "${THEME_SCSS_CHANGED:-false}" != "true" ]; then
     push_eww_state
     return 0
   fi
 
   local was_settings_open=false
-  timeout 2 eww -c "$EWW_CFG" active-windows 2>/dev/null | grep -q "^arzon-settings:" && was_settings_open=true
+  timeout 2 eww -c "$EWW_CFG" active-windows </dev/null 2>/dev/null | grep -q "^arzon-settings:" && was_settings_open=true
 
-  timeout 2 eww -c "$EWW_CFG" reload >/dev/null 2>&1 || true
+  timeout 2 eww -c "$EWW_CFG" reload </dev/null >/dev/null 2>&1 || true
   restore_settings_ui_state "$was_settings_open"
   push_eww_state
 }
@@ -1050,7 +1113,7 @@ update_json_key() {
   ensure_settings
   case "$key" in
     preset)
-      case "$val" in minimal|warm|islands|hud) ;; *) val="minimal" ;; esac
+      case "$val" in islands|hud) val="islands" ;; *) val="minimal" ;; esac
       updated="$(jq -c --arg v "$val" '.preset = $v' "$SETTINGS_FILE" 2>/dev/null || true)" ;;
     color_scheme)
       local uw="false"
@@ -1059,7 +1122,7 @@ update_json_key() {
     ws_style)
       case "$val" in numbers|dots|pill) ;; *) val="numbers" ;; esac
       updated="$(jq -c --arg v "$val" '.ws_style = $v' "$SETTINGS_FILE" 2>/dev/null || true)" ;;
-    show_tray|show_cpu|show_memory|show_disk|show_media|media_island|clock_24h|clock_seconds|use_wallpaper_colors)
+    show_tray|show_cpu|show_memory|show_disk|show_media|clock_24h|clock_seconds|use_wallpaper_colors)
       if [ "$val" = "toggle" ]; then
         updated="$(jq -c --arg k "$key" '.[$k] = ((if .[$k] == null then false else .[$k] end) | not)' "$SETTINGS_FILE" 2>/dev/null || true)"
       else
@@ -1079,7 +1142,7 @@ update_json_key() {
 apply_for_key() {
   local key="$1"
   case "$key" in
-    preset|ws_style|show_tray|show_cpu|show_memory|show_disk|show_media|telemetry_zones|telemetry_order|media_island|clock_24h|clock_seconds|date_format)
+    preset|ws_style|show_tray|show_cpu|show_memory|show_disk|show_media|telemetry_zones|telemetry_order|clock_24h|clock_seconds|date_format)
       generate_bar_colors_env
       generate_waybar_override_css
       generate_waybar_config

@@ -54,9 +54,9 @@
   (eventbox :class "arzon-backdrop"
             :hexpand true
             :vexpand true
-            :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
-            :onrightclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
-            :onmiddleclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
+            :onrightclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
+            :onmiddleclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
     (box :class "arzon-backdrop" :hexpand true :vexpand true)))
 
 ;; === Shared Widgets ===
@@ -66,7 +66,7 @@
   (button :class "popup-x-btn"
           :valign "center"
           :tooltip "Close (Super + Esc)"
-          :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close"
+          :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
     "×"))
 
 ;; === 1. Audio Mixer Popup ===
@@ -96,7 +96,7 @@
         (label :class "value-accent" :halign "end" :text {audio_data.master.vol_label}))
       (box :space-evenly false :spacing 10
         (button :class {audio_data.master.mute ? "mute-btn muted" : "mute-btn"}
-                :onclick "$HOME/.config/eww/scripts/audio-ctl.sh master-mute"
+                :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-mute </dev/null >/dev/null 2>&1"
           {audio_data.master.mute ? "󰝟" : "󰕾"})
         (scale :class {audio_data.master.mute ? "arzon-scale muted" : "arzon-scale"}
                :hexpand true
@@ -104,7 +104,7 @@
                :max 100
                :round-digits 0
                :value {audio_data.master.volume}
-               :onchange "$HOME/.config/eww/scripts/audio-ctl.sh master-vol {} &")))
+               :onchange "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")))
 
     ;; Per-application audio streams
     (box :orientation "v" :space-evenly false :spacing 8
@@ -124,7 +124,7 @@
               (label :class "app-vol" :halign "end" :text {app.vol_label}))
             (box :space-evenly false :spacing 10
               (button :class {app.mute ? "mute-btn small muted" : "mute-btn small"}
-                      :onclick "$HOME/.config/eww/scripts/audio-ctl.sh app-mute ${app.id}"
+                      :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh app-mute ${app.id} </dev/null >/dev/null 2>&1"
                 {app.mute ? "󰝟" : "󰖀"})
               (scale :class {app.mute ? "arzon-scale cyan muted" : "arzon-scale cyan"}
                      :hexpand true
@@ -132,7 +132,7 @@
                      :max 100
                      :round-digits 0
                      :value {app.volume}
-                     :onchange "$HOME/.config/eww/scripts/audio-ctl.sh app-vol ${app.id} {} &"))))))
+                     :onchange "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh app-vol ${app.id} {} </dev/null >/dev/null 2>&1"))))))
 
     ;; Output device selector
     (box :orientation "v" :space-evenly false :spacing 6
@@ -140,7 +140,7 @@
       (box :orientation "v" :space-evenly false :spacing 5
         (for sink in {audio_data.sinks}
           (button :class {sink.active ? "sink-btn active" : "sink-btn"}
-                  :onclick "$HOME/.config/eww/scripts/audio-ctl.sh set-sink '${sink.name}'"
+                  :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh set-sink '${sink.name}' </dev/null >/dev/null 2>&1"
             (box :space-evenly false :spacing 8
               (label :text {sink.active ? "●" : "○"})
               (label :halign "start" :hexpand true :limit-width 32 :text {sink.desc}))))))))
@@ -283,27 +283,27 @@
 
     (box :orientation "v" :space-evenly false :spacing 6
       (button :class "power-row blue"
-              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power lock"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power lock </dev/null >/dev/null 2>&1"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰌾")
           (label :class "section-label" :halign "start" :text "Lock Screen")))
       (button :class "power-row purple"
-              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power suspend"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power suspend </dev/null >/dev/null 2>&1"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰤄")
           (label :class "section-label" :halign "start" :text "Suspend")))
       (button :class "power-row amber"
-              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power logout"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power logout </dev/null >/dev/null 2>&1"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰍃")
           (label :class "section-label" :halign "start" :text "Log Out (Hyprland)")))
       (button :class "power-row cyan"
-              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power reboot"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power reboot </dev/null >/dev/null 2>&1"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "󰜉")
           (label :class "section-label" :halign "start" :text "Reboot")))
       (button :class "power-row alert"
-              :onclick "$HOME/.config/eww-wayland/scripts/control-ctl.sh power shutdown"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power shutdown </dev/null >/dev/null 2>&1"
         (box :space-evenly false :spacing 12
           (label :class "power-icon" :text "⏻")
           (label :class "section-label" :halign "start" :text "Shut Down"))))))

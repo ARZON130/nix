@@ -23,7 +23,7 @@
         (input :class "theme-search-input"
                :hexpand true
                :value theme_query
-               :onchange "$HOME/.config/eww-wayland/scripts/themes-ctl.sh filter '{}' &")
+               :onchange "setsid -f $HOME/.config/eww-wayland/scripts/themes-ctl.sh filter '{}' </dev/null >/dev/null 2>&1")
         (label :class "metric-val" :text "${themes_data.shown_count}/${themes_data.total_count}"))
       (popup-close-btn))
 
@@ -45,7 +45,7 @@
       (box :orientation "v" :space-evenly false :spacing 6
         (for t in {themes_data.items}
           (button :class {t.active ? "theme-row active" : "theme-row"}
-                  :onclick "$HOME/.config/eww-wayland/scripts/themes-ctl.sh apply '${t.id}' &"
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/themes-ctl.sh apply '${t.id}' </dev/null >/dev/null 2>&1"
             (box :space-evenly false :hexpand true :spacing 10 :valign "center"
               (box :class "theme-icon-dot"
                    :valign "center"

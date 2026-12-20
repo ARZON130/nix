@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Wayland/Hyprland popup manager for Arzon Eww (gtk-layer-shell).
-# Handles singleton daemon management, Hyprland focused-monitor & cursor-aware
-# placement, :run-while defpoll gating, and layer-shell click-outside backdrop.
+# Enforces a strict singleton .eww-wrapped daemon (preventing rogue daemons that
+# hijack the IPC socket and leave backdrops stuck), handles focused-monitor &
+# cursor-aware placement, :run-while defpoll gating, and multi-monitor backdrop.
 set -u
 export LC_NUMERIC=C
 export LC_TIME=en_US.UTF-8
@@ -42,19 +43,26 @@ spawn_detached() {
 }
 
 eww_ipc() {
-  timeout 2 eww -c "$EWW_CFG" "$@" 7>&- 8>&- 9>&-
+  timeout 3 eww -c "$EWW_CFG" "$@" </dev/null 7>&- 8>&- 9>&-
+}
+
+eww_daemon_count() {
+  local cnt
+  cnt="$(pgrep -xc ".eww-wrapped" 2>/dev/null || true)"
+  case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
+  printf '%s' "$cnt"
 }
 
 kill_eww_and_helpers() {
-  eww_ipc kill >/dev/null 2>&1 || true
+  timeout 1.5 eww -c "$EWW_CFG" kill </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- || true
   pkill -TERM -x ".eww-wrapped" 2>/dev/null || true
-  for _ in $(seq 1 20); do
-    pgrep -x ".eww-wrapped" >/dev/null 2>&1 || break
-    sleep 0.1
+  for _ in $(seq 1 15); do
+    [ "$(eww_daemon_count)" -eq 0 ] && break
+    sleep 0.08
   done
-  if pgrep -x ".eww-wrapped" >/dev/null 2>&1; then
+  if [ "$(eww_daemon_count)" -gt 0 ]; then
     pkill -9 -x ".eww-wrapped" 2>/dev/null || true
-    sleep 0.1
+    sleep 0.08
   fi
   rm -f "$OPEN_WIN_FILE"
 }
@@ -64,7 +72,9 @@ ensure_eww_daemon() {
   exec 8>"$DAEMON_LOCK"
   flock -w 3 8 || return 1
 
-  if [ "$force_restart" != "true" ] && eww_ipc ping >/dev/null 2>&1; then
+  local cnt
+  cnt="$(eww_daemon_count)"
+  if [ "$force_restart" != "true" ] && [ "$cnt" -eq 1 ] && eww_ipc ping >/dev/null 2>&1; then
     exec 8>&-
     return 0
   fi
@@ -72,13 +82,13 @@ ensure_eww_daemon() {
   kill_eww_and_helpers
 
   if [ ! -s "$STATE_DIR/settings.json" ] || [ ! -s "$STATE_DIR/theme.scss" ]; then
-    "$EWW_CFG/scripts/settings-ctl.sh" init >/dev/null 2>&1 7>&- 8>&- 9>&- || true
+    "$EWW_CFG/scripts/settings-ctl.sh" init </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- || true
   fi
 
   spawn_detached eww -c "$EWW_CFG" daemon
 
   for _ in $(seq 1 30); do
-    if eww_ipc ping >/dev/null 2>&1; then
+    if [ "$(eww_daemon_count)" -eq 1 ] && eww_ipc ping >/dev/null 2>&1; then
       exec 8>&-
       return 0
     fi
@@ -193,7 +203,6 @@ open_positioned() {
 
   if read -r cx cy < <(get_cursor_pos); then
     read -r mon_id mon_name mon_x mon_y mon_w mon_h < <(get_monitor_for_point "$mjson" "$cx" "$cy")
-    # If triggered from the top Waybar strip, center popup directly beneath the cursor X
     if [ "$cy" -ge "$mon_y" ] 2>/dev/null && [ "$cy" -le $(( mon_y + 72 )) ] 2>/dev/null; then
       local local_click_x=$(( cx - mon_x ))
       local_px=$(( local_click_x - (win_w / 2) ))
@@ -207,7 +216,6 @@ open_positioned() {
     fi
   fi
 
-  # Hotkey launch: place cleanly on the currently focused monitor
   read -r mon_id mon_name mon_x mon_y mon_w mon_h < <(get_focused_monitor_info "$mjson")
   max_x=$(( mon_w - win_w - margin ))
 
@@ -313,7 +321,6 @@ fi
 
 flock -n 9 || exit 0
 
-# 120ms burst debounce for rapid toggle clicks (never delays explicit close)
 if [ "$TARGET" != "close" ]; then
   now_ms="$(date +%s%3N 2>/dev/null || echo 0)"
   last_ms=0
@@ -326,9 +333,19 @@ if [ "$TARGET" != "close" ]; then
   printf '%s\n' "$now_ms" > "$COOLDOWN_FILE"
 fi
 
+# Strict singleton check: if multiple rogue .eww-wrapped daemons exist, heal immediately
+# so orphaned backdrops can NEVER lock input on screen.
+if [ "$(eww_daemon_count)" -ne 1 ]; then
+  ensure_eww_daemon true || exit 1
+  if [ "$TARGET" = "close" ]; then
+    exit 0
+  fi
+fi
+
 active_out=""
 if ! active_out="$(eww_ipc active-windows 2>/dev/null)"; then
   ensure_eww_daemon true || exit 1
+  [ "$TARGET" = "close" ] && exit 0
   active_out="$(eww_ipc active-windows 2>/dev/null || true)"
 fi
 
@@ -381,4 +398,9 @@ if ! apply_target_vars "$TARGET" "$SUBPAGE" || ! open_positioned "$TARGET" "$SUB
   rm -f "$OPEN_WIN_FILE"
   disable_all_polls
   exit 1
+fi
+
+# Post-open rogue guard: if eww open ever spawned a duplicate daemon, reset cleanly
+if [ "$(eww_daemon_count)" -gt 1 ]; then
+  ensure_eww_daemon true || true
 fi

@@ -10,6 +10,7 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 OPEN_WIN_FILE="/tmp/arzon-open-win"
 CACHE_FILE="/tmp/arzon-wl-cache-control.json"
 GAMEMODE_FILE="/tmp/arzon-gamemode-active"
+DRAWING_MODE_FILE="/tmp/arzon-drawing-mode"
 KEEPAWAKE_FILE="/tmp/arzon-keep-awake"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
 NIGHTLIGHT_FILE="$STATE_DIR/nightlight"
@@ -92,8 +93,18 @@ if [ -n "$tab_name" ]; then
 fi
 
 tab_out="$(timeout 1 hyprctl -j getoption input:tablet:output 2>/dev/null | jq -r '.str // ""' 2>/dev/null || true)"
+huion_tablet_output="FREE"
+case "$tab_out" in
+  ""|"[[EMPTY]]") huion_tablet_output="FREE" ;;
+  *)              huion_tablet_output="$tab_out" ;;
+esac
 if [ "$huion_on" = true ] && [ "$tab_out" = "HDMI-A-1" ]; then
   huion_mapped=true
+fi
+
+drawing_mode=false
+if [ -f "$DRAWING_MODE_FILE" ] && [ "$huion_on" = true ]; then
+  drawing_mode=true
 fi
 
 # === KDE Connect Phone Status ===
@@ -152,6 +163,8 @@ out="$(jq -cn \
   --argjson huion_tablet_found "$huion_tablet_found" \
   --arg huion_tablet_name "${huion_tablet_name:0:26}" \
   --argjson huion_mapped "$huion_mapped" \
+  --arg huion_tablet_output "$huion_tablet_output" \
+  --argjson drawing_mode "$drawing_mode" \
   --argjson phone_connected "$phone_connected" \
   --arg phone_name "${phone_name:0:22}" \
   --arg phone_status "${phone_status:0:28}" \
@@ -176,6 +189,8 @@ out="$(jq -cn \
     huion_tablet_found:$huion_tablet_found,
     huion_tablet_name:$huion_tablet_name,
     huion_mapped:$huion_mapped,
+    huion_tablet_output:$huion_tablet_output,
+    drawing_mode:$drawing_mode,
     phone_connected:$phone_connected,
     phone_name:$phone_name,
     phone_status:$phone_status,

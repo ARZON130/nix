@@ -8,4 +8,7 @@ decorations = "none"
 normal = { family = "Terminess Nerd Font Mono", style = "Regular" }
 
 [general]
-import = ["/home/arzon130/.cache/wal/colors-alacritty.toml"]
+import = [
+  "/home/arzon130/.cache/wal/colors-alacritty.toml",
+  "/home/arzon130/.local/state/arzon/alacritty-theme.toml"
+]

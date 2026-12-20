@@ -31,12 +31,12 @@
                :text "${notif_data.count}"))
       (button :class {notif_data.dnd ? "bt-chip active" : "bt-chip"}
               :tooltip "Toggle Do Not Disturb"
-              :onclick "$HOME/.config/eww-wayland/scripts/notif-ctl.sh dnd-toggle"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/notif-ctl.sh dnd-toggle </dev/null >/dev/null 2>&1"
         {notif_data.dnd ? "DND ON" : "DND"})
       (button :visible {notif_data.count > 0}
               :class "bt-chip"
               :tooltip "Clear all notifications"
-              :onclick "$HOME/.config/eww-wayland/scripts/notif-ctl.sh clear-all"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/notif-ctl.sh clear-all </dev/null >/dev/null 2>&1"
         "Clear All")
       (popup-close-btn))
 
@@ -70,7 +70,7 @@
               (label :class "notif-time" :halign "end" :text {n.time})
               (button :class "notif-dismiss"
                       :tooltip "Remove from history"
-                      :onclick "$HOME/.config/eww-wayland/scripts/notif-ctl.sh remove ${n.id}"
+                      :onclick "setsid -f $HOME/.config/eww-wayland/scripts/notif-ctl.sh remove ${n.id} </dev/null >/dev/null 2>&1"
                 "×"))
             (label :class "notif-summary"
                    :halign "start"

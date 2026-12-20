@@ -57,6 +57,7 @@
 
     # === Wayland / Hyprland ===
     wl-clipboard
+    cliphist
     grim
     slurp
     waybar
