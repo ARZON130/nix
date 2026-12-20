@@ -1,0 +1,213 @@
+/* === Arzon Waybar Stylesheet ===
+ * Faithfully mirrors the Polybar Editorial floating dark-glass theme (bspwm).
+ */
+
+@import "colors.css";
+
+/* Base typography matching Polybar font stack + CJK fallback */
+* {
+  font-family: "Fantasque Sans Mono", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+}
+
+/* Primary floating bar (DP-2: radius 14px, 1px subtle border) */
+window#waybar {
+  background-color: @arzon-bg;
+  color: @arzon-fg;
+  border: 1px solid @arzon-border;
+  border-radius: 14px;
+}
+
+/* Secondary floating bar (HDMI-A-1 Huion Kamvas 13: radius 12px) */
+window#waybar.huion {
+  border-radius: 12px;
+}
+
+/* Outer horizontal bar padding (mirrors Polybar padding-left/right = 2) */
+.modules-left {
+  margin-left: 10px;
+}
+
+.modules-right {
+  margin-right: 10px;
+}
+
+/* === Launcher === */
+#custom-launcher {
+  font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+  font-size: 17px;
+  font-weight: bold;
+  color: @arzon-launcher;
+  padding: 0 10px 0 6px;
+  margin: 4px 2px 4px 0;
+  border-radius: 8px;
+  transition: background-color 150ms ease;
+}
+
+#custom-launcher:hover {
+  background-color: @arzon-surface-hover;
+}
+
+/* === Workspaces (Numbers style with 2px active underline) === */
+#workspaces {
+  margin: 0 4px;
+}
+
+#workspaces button {
+  background-color: transparent;
+  color: @arzon-fg;
+  font-weight: 500;
+  padding: 0 8px;
+  margin: 0 1px;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+#workspaces button.empty {
+  color: @arzon-ws-empty;
+}
+
+#workspaces button.active {
+  color: @arzon-accent;
+  font-weight: bold;
+  background-color: transparent;
+  border-bottom: 2px solid @arzon-accent;
+}
+
+#workspaces button.urgent {
+  color: @arzon-alert;
+  font-weight: bold;
+  border-bottom: 2px solid @arzon-alert;
+}
+
+#workspaces button:hover {
+  background-color: @arzon-surface-hover;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+/* === Active Window Class === */
+#window {
+  color: @arzon-muted;
+  padding: 0 8px;
+  margin: 4px 0;
+}
+
+/* === Subtle Middle-Dot Separators === */
+#custom-sep-left,
+#custom-sep-right {
+  color: @arzon-sep;
+  padding: 0 6px;
+}
+
+/* === Telemetry, Clock & Audio (Tabular Numerals) === */
+#cpu,
+#memory,
+#disk,
+#pulseaudio,
+#clock {
+  color: @arzon-fg;
+  font-feature-settings: "tnum";
+  padding: 0 8px;
+  margin: 4px 2px;
+  border-radius: 8px;
+  transition: background-color 150ms ease;
+}
+
+#cpu:hover,
+#memory:hover,
+#disk:hover,
+#pulseaudio:hover,
+#clock:hover {
+  background-color: @arzon-surface-hover;
+}
+
+#pulseaudio.muted {
+  color: @arzon-alert;
+}
+
+/* === Media Controls === */
+#custom-media {
+  color: @arzon-fg;
+  padding: 0 8px;
+  margin: 4px 2px;
+  border-radius: 8px;
+  transition: background-color 150ms ease;
+}
+
+#custom-media:hover {
+  background-color: @arzon-surface-hover;
+}
+
+/* === System Tray === */
+#tray {
+  padding: 0 6px;
+  margin: 4px 2px;
+}
+
+#tray > .passive {
+  -gtk-icon-effect: dim;
+}
+
+#tray > .needs-attention {
+  -gtk-icon-effect: highlight;
+}
+
+/* === Notification Bell === */
+#custom-notif {
+  color: @arzon-fg;
+  font-feature-settings: "tnum";
+  padding: 0 8px;
+  margin: 4px 2px;
+  border-radius: 8px;
+  transition: background-color 150ms ease;
+}
+
+#custom-notif:hover {
+  background-color: @arzon-surface-hover;
+}
+
+/* === Control Center & Power Icons === */
+#custom-control,
+#custom-power {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 14px;
+  padding: 0 8px;
+  margin: 4px 2px;
+  border-radius: 8px;
+  transition: background-color 150ms ease;
+}
+
+#custom-control {
+  color: @arzon-accent;
+}
+
+#custom-power {
+  color: @arzon-alert;
+  padding: 0 6px 0 8px;
+}
+
+#custom-control:hover,
+#custom-power:hover {
+  background-color: @arzon-surface-hover;
+}
+
+/* === Tooltips (Dark Glass Card) === */
+tooltip {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: 12px;
+}
+
+tooltip label {
+  color: @arzon-fg;
+  padding: 6px 10px;
+}

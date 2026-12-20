@@ -1,0 +1,258 @@
+// === Arzon Waybar Configuration ===
+// Replicates the Polybar Editorial floating layout for DP-2 (primary) and HDMI-A-1 (Huion Kamvas 13).
+// Script paths prefer ~/.config/waybar/scripts with fallback to the repo checkout for live preview.
+[
+  // === Primary Monitor Bar (DP-2) ===
+  {
+    "name": "main",
+    "output": "DP-2",
+    "layer": "top",
+    "position": "top",
+    "height": 40,
+    "margin-top": 8,
+    "margin-left": 15,
+    "margin-right": 15,
+    "margin-bottom": 0,
+    "spacing": 2,
+    "fixed-center": true,
+
+    "modules-left": [
+      "custom/launcher",
+      "hyprland/workspaces",
+      "hyprland/window",
+      "custom/sep-left",
+      "cpu",
+      "memory"
+    ],
+    "modules-center": [
+      "clock"
+    ],
+    "modules-right": [
+      "custom/media",
+      "disk",
+      "custom/sep-right",
+      "pulseaudio",
+      "tray",
+      "custom/notif",
+      "custom/control",
+      "custom/power"
+    ],
+
+    // --- Left Modules ---
+    "custom/launcher": {
+      "format": "",
+      "tooltip-format": "App Launcher (Left) · Settings Hub (Right, Phase 2)",
+      "on-click": "rofi -show drun -theme \"$HOME/.config/rofi/launcher.rasi\"",
+      "on-click-right": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-settings || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-settings"
+    },
+
+    "hyprland/workspaces": {
+      "format": "{name}",
+      "all-outputs": false,
+      "active-only": false,
+      "sort-by": "number",
+      "on-click": "activate",
+      "on-scroll-up": "hyprctl dispatch workspace m+1",
+      "on-scroll-down": "hyprctl dispatch workspace m-1"
+    },
+
+    "hyprland/window": {
+      "format": "{class}",
+      "max-length": 15,
+      "separate-outputs": true,
+      "rewrite": {
+        "": "Desktop"
+      }
+    },
+
+    "custom/sep-left": {
+      "format": "·",
+      "tooltip": false
+    },
+
+    "cpu": {
+      "interval": 2,
+      "format": "<span font='JetBrainsMono Nerd Font 11' foreground='#88a9d4'></span> {usage:2}%",
+      "tooltip": true,
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-sys || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-sys"
+    },
+
+    "memory": {
+      "interval": 2,
+      "format": "<span font='JetBrainsMono Nerd Font 11' foreground='#98b88a'>󰍛</span> {percentage:2}%",
+      "tooltip-format": "RAM: {used:0.1f} GiB / {total:0.1f} GiB ({percentage}%)",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-sys || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-sys"
+    },
+
+    // --- Center Module ---
+    "clock": {
+      "interval": 1,
+      "locale": "en_US.UTF-8",
+      "format": "<span font='JetBrainsMono Nerd Font 11' foreground='#ded6cc'>󰥔</span>  {:%I:%M:%S %p  |  %a %d/%m}",
+      "tooltip-format": "<tt><small>{calendar}</small></tt>",
+      "calendar": {
+        "mode": "month",
+        "weeks-pos": "",
+        "on-scroll": 1,
+        "format": {
+          "months": "<span color='#ded6cc'><b>{}</b></span>",
+          "days": "<span color='#d7cfc5'>{}</span>",
+          "weekdays": "<span color='#9b948b'><b>{}</b></span>",
+          "today": "<span color='#0a0a0b' background='#ded6cc'><b> {} </b></span>"
+        }
+      },
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-cal || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-cal"
+    },
+
+    // --- Right Modules ---
+    "custom/media": {
+      "return-type": "json",
+      "exec": "[ -x \"$HOME/.config/waybar/scripts/bar-media.sh\" ] && exec \"$HOME/.config/waybar/scripts/bar-media.sh\" || exec \"$HOME/arzon130/modules/home/dots/waybar/scripts/bar-media.sh\"",
+      "on-click": "playerctl play-pause",
+      "on-click-right": "playerctl next",
+      "on-click-middle": "playerctl previous",
+      "on-scroll-up": "playerctl next",
+      "on-scroll-down": "playerctl previous"
+    },
+
+    "disk": {
+      "interval": 30,
+      "path": "/",
+      "format": "<span font='JetBrainsMono Nerd Font 11' foreground='#b39cd0'>󰋊</span> {percentage_used:2}%",
+      "tooltip-format": "Root (/): {used} / {total} ({percentage_used}%)\nLeft: System Monitor (Phase 2) · Right: Yazi",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-sys || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-sys",
+      "on-click-right": "alacritty -e yazi \"$HOME\""
+    },
+
+    "custom/sep-right": {
+      "format": "·",
+      "tooltip": false
+    },
+
+    "pulseaudio": {
+      "scroll-step": 5,
+      "format": "<span font='JetBrainsMono Nerd Font 11' foreground='#8dc4c7'>{icon}</span> {volume:3}%",
+      "format-muted": "<span font='JetBrainsMono Nerd Font 11' foreground='#e2342a'>󰝟</span> <span foreground='#e2342a'>MUTE</span>",
+      "format-icons": {
+        "default": ["󰕿", "󰖀", "󰕾"]
+      },
+      "tooltip-format": "{desc} ({volume}%)\nLeft: Audio Mixer (Phase 2) · Right: Mute · Scroll: Volume",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-audio || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-audio",
+      "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+    },
+
+    "tray": {
+      "icon-size": 16,
+      "spacing": 8
+    },
+
+    "custom/notif": {
+      "interval": 2,
+      "return-type": "json",
+      "exec": "[ -x \"$HOME/.config/waybar/scripts/bar-notif.sh\" ] && exec \"$HOME/.config/waybar/scripts/bar-notif.sh\" || exec \"$HOME/arzon130/modules/home/dots/waybar/scripts/bar-notif.sh\"",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-notif || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-notif",
+      "on-click-right": "dunstctl set-paused toggle"
+    },
+
+    "custom/control": {
+      "format": "󰕮",
+      "tooltip-format": "Control Center (Left) · Settings Hub (Right) — Phase 2",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-control || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-control",
+      "on-click-right": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-settings || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-settings"
+    },
+
+    "custom/power": {
+      "format": "⏻",
+      "tooltip-format": "Session & Power Menu — Phase 2",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-power || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-power"
+    }
+  },
+
+  // === Secondary Monitor Bar (Huion Kamvas 13 / HDMI-A-1) ===
+  {
+    "name": "huion",
+    "output": "HDMI-A-1",
+    "layer": "top",
+    "position": "top",
+    "height": 34,
+    "margin-top": 8,
+    "margin-left": 15,
+    "margin-right": 15,
+    "margin-bottom": 0,
+    "spacing": 2,
+    "fixed-center": true,
+
+    "modules-left": [
+      "custom/launcher",
+      "hyprland/workspaces",
+      "hyprland/window"
+    ],
+    "modules-center": [
+      "clock"
+    ],
+    "modules-right": [
+      "custom/notif",
+      "custom/control"
+    ],
+
+    "custom/launcher": {
+      "format": "",
+      "tooltip-format": "App Launcher (Left) · Settings Hub (Right, Phase 2)",
+      "on-click": "rofi -show drun -theme \"$HOME/.config/rofi/launcher.rasi\"",
+      "on-click-right": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-settings || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-settings"
+    },
+
+    "hyprland/workspaces": {
+      "format": "{name}",
+      "all-outputs": false,
+      "active-only": false,
+      "sort-by": "number",
+      "on-click": "activate",
+      "on-scroll-up": "hyprctl dispatch workspace m+1",
+      "on-scroll-down": "hyprctl dispatch workspace m-1"
+    },
+
+    "hyprland/window": {
+      "format": "{class}",
+      "max-length": 15,
+      "separate-outputs": true,
+      "rewrite": {
+        "": "Desktop"
+      }
+    },
+
+    "clock": {
+      "interval": 1,
+      "locale": "en_US.UTF-8",
+      "format": "<span font='JetBrainsMono Nerd Font 11' foreground='#ded6cc'>󰥔</span>  {:%I:%M:%S %p  |  %a %d/%m}",
+      "tooltip-format": "<tt><small>{calendar}</small></tt>",
+      "calendar": {
+        "mode": "month",
+        "weeks-pos": "",
+        "on-scroll": 1,
+        "format": {
+          "months": "<span color='#ded6cc'><b>{}</b></span>",
+          "days": "<span color='#d7cfc5'>{}</span>",
+          "weekdays": "<span color='#9b948b'><b>{}</b></span>",
+          "today": "<span color='#0a0a0b' background='#ded6cc'><b> {} </b></span>"
+        }
+      },
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-cal || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-cal"
+    },
+
+    "custom/notif": {
+      "interval": 2,
+      "return-type": "json",
+      "exec": "[ -x \"$HOME/.config/waybar/scripts/bar-notif.sh\" ] && exec \"$HOME/.config/waybar/scripts/bar-notif.sh\" || exec \"$HOME/arzon130/modules/home/dots/waybar/scripts/bar-notif.sh\"",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-notif || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-notif",
+      "on-click-right": "dunstctl set-paused toggle"
+    },
+
+    "custom/control": {
+      "format": "󰕮",
+      "tooltip-format": "Control Center (Left) · Settings Hub (Right) — Phase 2",
+      "on-click": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-control || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-control",
+      "on-click-right": "[ -x \"$HOME/.config/waybar/scripts/popup-stub.sh\" ] && \"$HOME/.config/waybar/scripts/popup-stub.sh\" arzon-settings || \"$HOME/arzon130/modules/home/dots/waybar/scripts/popup-stub.sh\" arzon-settings"
+    }
+  }
+]
