@@ -89,6 +89,9 @@
     ".config/fastfetch".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/fastfetch";
 
+    ".config/hypr".source =
+      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/hypr";
+
     ".config/picom".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/picom";
 

@@ -30,9 +30,8 @@
     xclip
     megacmd
     megasync
-    soundux
 
-    # === Window Manager & Desktop Shell ===
+    # === Window Manager & Desktop Shell (X11 / bspwm) ===
     bspwm
     sxhkd
     polybarFull
@@ -55,6 +54,13 @@
       ]}''${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
       exec "${python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3" "$@"
     '')
+
+    # === Wayland / Hyprland ===
+    wl-clipboard
+    grim
+    slurp
+    waybar
+    awww # Renamed from swww in nixpkgs-26.05 (provides awww & awww-daemon)
 
     # === X11 & Display Management ===
     xrandr

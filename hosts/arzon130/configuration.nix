@@ -119,6 +119,11 @@
 
   programs.kdeconnect.enable = true;
 
+  programs.hyprland = {
+    enable = true;
+    xwayland.enable = true;
+  };
+
   programs.gamescope = {
     enable = true;
     capSysNice = false;
