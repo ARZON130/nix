@@ -35,8 +35,8 @@
       ll = "eza -la --icons";
       lt = "eza --tree --level=2 --icons";
       cat = "bat --paging=never";
-      rebuild = "nh os switch";
-      nbuild = "nh os test";
+      rebuild = "nh os switch -H arzon130";
+      nbuild = "nh os test -H arzon130";
     };
 
     initContent = ''
