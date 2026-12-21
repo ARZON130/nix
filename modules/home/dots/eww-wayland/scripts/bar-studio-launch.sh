@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wayland/Hyprland singleton launcher for Arzon Bar Studio (reuses ~/.config/eww/scripts/bar-studio.py).
+# Wayland/Hyprland singleton launcher for Bar Studio (Waybar layout editor).
 set -u
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
@@ -47,7 +47,7 @@ run_studio() {
   "$@" "$STUDIO_PY" || rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '[%s] bar-studio exited with code %s (cmd: %s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$rc" "$1" >> "$LOG_FILE"
-    notify-send -u normal -a "Arzon Bar Studio" "Bar Studio Error" "Startup failed (see /tmp/arzon-bar-studio.log)" 2>/dev/null || true
+    notify-send -u normal -a "Bar Studio" "Bar Studio Error" "Startup failed (see /tmp/arzon-bar-studio.log)" 2>/dev/null || true
   fi
   return "$rc"
 }
@@ -58,5 +58,5 @@ if command -v arzon-python-gtk3 >/dev/null 2>&1; then
 fi
 
 printf '[%s] Missing arzon-python-gtk3\n' "$(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
-notify-send -u normal -a "Arzon Bar Studio" "Arzon Bar Studio" "arzon-python-gtk3 not found." 2>/dev/null || true
+notify-send -u normal -a "Bar Studio" "Bar Studio" "arzon-python-gtk3 not found." 2>/dev/null || true
 exit 1

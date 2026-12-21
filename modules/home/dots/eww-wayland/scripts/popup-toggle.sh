@@ -215,19 +215,31 @@ open_positioned() {
     return $?
   fi
 
-  local win_w margin=15 local_px=15 max_x zone="" y_off=8
+  local win_w margin=15 local_px=15 max_x zone="" y_off=8 bar_pos="top" anchor_v="top"
   win_w="$(popup_width "$win")"
+  if [ -r "$SETTINGS_FILE" ]; then
+    bar_pos="$(jq -r '.bar_position // "top"' "$SETTINGS_FILE" 2>/dev/null || echo top)"
+  fi
+  [ "$bar_pos" = "bottom" ] && anchor_v="bottom"
 
   # Cursor-anchored positioning when triggered from Waybar on either DP-2 or HDMI-A-1
-  if [ "$cx" -ge 0 ] 2>/dev/null && [ "$cy" -ge "$c_y" ] 2>/dev/null && [ "$cy" -le $(( c_y + 72 )) ] 2>/dev/null; then
+  local near_bar=false
+  if [ "$cx" -ge 0 ] 2>/dev/null && [ "$cy" -ge 0 ] 2>/dev/null; then
+    if [ "$bar_pos" = "top" ] && [ "$cy" -ge "$c_y" ] && [ "$cy" -le $(( c_y + 72 )) ]; then
+      near_bar=true
+    elif [ "$bar_pos" = "bottom" ] && [ "$cy" -ge $(( c_y + c_h - 72 )) ] && [ "$cy" -le $(( c_y + c_h )) ]; then
+      near_bar=true
+    fi
+  fi
+  if [ "$near_bar" = true ]; then
     local local_click_x=$(( cx - c_x ))
     local_px=$(( local_click_x - (win_w / 2) ))
     max_x=$(( c_w - win_w - margin ))
     [ "$local_px" -lt "$margin" ] && local_px="$margin"
     [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
     open_backdrops_fast "$active_mons" "$c_name" "$c_id"
-    eww_ipc open "$win" --screen "$c_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
-      eww_ipc open "$win" --screen "$c_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
+    eww_ipc open "$win" --screen "$c_name" --anchor "${anchor_v} left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
+      eww_ipc open "$win" --screen "$c_id" --anchor "${anchor_v} left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
     return $?
   fi
 
@@ -268,8 +280,8 @@ open_positioned() {
   [ "$local_px" -gt "$max_x" ] && local_px="$max_x"
 
   open_backdrops_fast "$active_mons" "$f_name" "$f_id"
-  eww_ipc open "$win" --screen "$f_name" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
-    eww_ipc open "$win" --screen "$f_id" --anchor "top left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
+  eww_ipc open "$win" --screen "$f_name" --anchor "${anchor_v} left" --pos "${local_px}x${y_off}" >/dev/null 2>&1 || \
+    eww_ipc open "$win" --screen "$f_id" --anchor "${anchor_v} left" --pos "${local_px}x${y_off}" >/dev/null 2>&1
 }
 
 apply_target_vars() {

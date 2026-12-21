@@ -9,6 +9,40 @@ window.arzon-backdrop,
   background-color: rgba(0, 0, 0, 0.005);
 }
 
+/* Enforce live Hub font across all Wayland Eww widgets with Nerd Font fallback */
+window,
+window * {
+  font-family: $arzon-font, "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+}
+
+.brand-glyph {
+  font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+}
+
+/* Extra bottom clearance in scrollable Hub content so bottom items never clip */
+.settings-content {
+  padding: 18px 20px 36px 20px;
+}
+
+.cursor-list-box {
+  padding-bottom: 18px;
+}
+
+.preset-card {
+  padding: 9px 11px;
+}
+
+.clock-bar-preview {
+  margin-top: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background-color: $arzon-surface;
+  border: 1px solid $arzon-border-soft;
+  font-size: 11px;
+  font-weight: 600;
+  color: $arzon-accent;
+}
+
 /* Wayland/GTK3 performance overrides:
  * Disable CPU-bound Cairo CSS transitions and redundant nested inset box-shadows
  * on interactive popup widgets so hover, tab switches, and slider drags stay fluid.

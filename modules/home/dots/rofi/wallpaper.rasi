@@ -65,7 +65,7 @@ message {
 
 textbox {
     text-color: @muted;
-    font: "JetBrainsMono Nerd Font Medium 9";
+    font: @arzon-font-sm;
 }
 
 /* === Thumbnail Card Grid === */
@@ -119,5 +119,5 @@ element-text {
     vertical-align: 0.5;
     background-color: transparent;
     text-color: inherit;
-    font: "JetBrainsMono Nerd Font Medium 9";
+    font: @arzon-font-sm;
 }

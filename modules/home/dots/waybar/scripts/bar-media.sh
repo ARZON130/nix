@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Streams cleanly formatted MPRIS playback status as Waybar JSON with Pango markup.
+# Cleans up child playerctl processes immediately on exit/SIGPIPE so reloads never leak processes.
 set -u
-trap 'exit 0' PIPE TERM INT
+
+PLAYERCTL_PID=""
+cleanup() {
+  [ -n "$PLAYERCTL_PID" ] && kill "$PLAYERCTL_PID" 2>/dev/null || true
+  exit 0
+}
+trap cleanup EXIT PIPE TERM INT HUP
 
 # === Paths & Constants ===
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
@@ -28,7 +35,7 @@ pango_escape() {
 
 # === Waybar JSON Formatter ===
 emit_empty() {
-  printf '{"text":"","tooltip":"","class":"stopped"}\n'
+  printf '{"text":"","tooltip":"","class":"stopped"}\n' || exit 0
 }
 
 print_bar() {
@@ -73,16 +80,33 @@ print_bar() {
   fi
 
   jq -cn --arg text "$text" --arg tooltip "$tooltip" --arg cls "$cls" \
-    '{text: $text, tooltip: $tooltip, class: $cls}'
+    '{text: $text, tooltip: $tooltip, class: $cls}' || exit 0
 }
 
 # === Event Loop ===
 while true; do
+  # Self-terminate if parent Waybar disappeared
+  [ "${PPID:-1}" -le 1 ] && exit 0
   if playerctl status >/dev/null 2>&1; then
-    playerctl --follow metadata --format "{{status}}${SEP}{{title}}${SEP}{{artist}}" 2>/dev/null | \
-    while IFS="$SEP" read -r st ti ar; do
-      print_bar "$st" "$ti" "$ar"
+    exec 3< <(playerctl --follow metadata --format "{{status}}${SEP}{{title}}${SEP}{{artist}}" 2>/dev/null)
+    PLAYERCTL_PID="$!"
+    while true; do
+      if IFS="$SEP" read -t 3 -r -u 3 st ti ar; then
+        print_bar "$st" "$ti" "$ar"
+      else
+        rc=$?
+        [ "${PPID:-1}" -le 1 ] && exit 0
+        # rc > 128 means timeout; keep waiting while playerctl is alive
+        if [ "$rc" -le 128 ]; then
+          break
+        fi
+        kill -0 "$PLAYERCTL_PID" 2>/dev/null || break
+      fi
     done
+    exec 3<&-
+    kill "$PLAYERCTL_PID" 2>/dev/null || true
+    wait "$PLAYERCTL_PID" 2>/dev/null || true
+    PLAYERCTL_PID=""
     emit_empty
   else
     emit_empty

@@ -9,7 +9,7 @@
 (defpoll control_data
   :interval "10s"
   :run-while poll_control
-  :initial '{"game_mode":false,"game_mode_sub":"Off (Normal)","keep_awake":false,"brightness":100,"nightlight_on":false,"nightlight_level":0,"nightlight_label":"Off","huion_on":false,"huion_connected":false,"huion_status":"...","huion_tablet_found":false,"huion_tablet_name":"No tablet","huion_mapped":false,"huion_tablet_output":"FREE","drawing_mode":false,"phone_connected":false,"phone_name":"Phone","phone_status":"No phone connected","dnd":false,"wifi_on":false,"wifi_label":"Off","net_online":false,"net_iface":"Network","net_ip":"Offline","uptime":"online"}'
+  :initial '{"game_mode":false,"game_mode_sub":"Off (Normal)","keep_awake":false,"brightness":100,"nightlight_on":false,"nightlight_level":0,"nightlight_label":"Off","huion_on":false,"huion_connected":false,"huion_status":"...","huion_tablet_found":false,"huion_tablet_name":"No tablet","huion_mapped":false,"huion_tablet_output":"FREE","huion_display_mode":"extend","huion_rotation":0,"drawing_mode":false,"phone_connected":false,"phone_name":"Phone","phone_status":"No phone connected","dnd":false,"wifi_on":false,"wifi_label":"Off","net_online":false,"net_iface":"Network","net_ip":"Offline","uptime":"online"}'
   "$HOME/.config/eww-wayland/scripts/control-info.sh")
 
 (defwindow arzon-control
@@ -121,13 +121,42 @@
                :text {control_data.drawing_mode ? "ON" : "OFF"})))
 
     (box :space-evenly true :spacing 8
-      (button :class "choice-btn"
+      (button :class {control_data.huion_tablet_output == "HDMI-A-1" ? "choice-btn active" : "choice-btn"}
               :tooltip "Toggle stylus output between HDMI-A-1 and DP-2 (Super + Shift + D)"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-toggle-output </dev/null >/dev/null 2>&1"
-        "󰏫  Toggle Stylus")
+        "󰏫  Stylus: ${control_data.huion_tablet_output}")
       (button :class "choice-btn"
-              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh dual-display </dev/null >/dev/null 2>&1"
-        "󰍺  Dual Display"))))
+              :tooltip "Map stylus directly to HDMI-A-1"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-map </dev/null >/dev/null 2>&1"
+        "󰍹  Lock to Huion"))
+
+    (box :orientation "v" :space-evenly false :spacing 5
+      (label :class "section-kicker" :halign "start" :text "DISPLAY LAYOUT")
+      (box :space-evenly true :spacing 6
+        (button :class {control_data.huion_display_mode == "extend" ? "choice-btn active" : "choice-btn"}
+                :tooltip "Extend HDMI-A-1 to the right of DP-2"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh display-mode extend </dev/null >/dev/null 2>&1"
+          "󰍺  Extend")
+        (button :class {control_data.huion_display_mode == "mirror" ? "choice-btn active" : "choice-btn"}
+                :tooltip "Mirror DP-2 onto HDMI-A-1"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh display-mode mirror </dev/null >/dev/null 2>&1"
+          "󰹑  Mirror")
+        (button :class {control_data.huion_display_mode == "huion-only" ? "choice-btn active" : "choice-btn"}
+                :tooltip "Use HDMI-A-1 only (disables DP-2)"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh display-mode huion-only </dev/null >/dev/null 2>&1"
+          "󰍹  Huion Only")))
+
+    (box :orientation "v" :space-evenly false :spacing 5
+      (label :class "section-kicker" :halign "start" :text "TABLET ORIENTATION")
+      (box :space-evenly true :spacing 6
+        (button :class {control_data.huion_rotation == 0 ? "choice-btn active" : "choice-btn"}
+                :tooltip "Normal right-handed orientation (0°)"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-rotation 0 </dev/null >/dev/null 2>&1"
+          "󰑥  0° Normal")
+        (button :class {control_data.huion_rotation == 180 ? "choice-btn active" : "choice-btn"}
+                :tooltip "Rotated 180° for left-handed drawing"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-rotation 180 </dev/null >/dev/null 2>&1"
+          "󰑧  180° Left-Handed")))))
 
 ;; === Share to Phone Subview (KDE Connect) ===
 (defwidget arzon-share-panel []

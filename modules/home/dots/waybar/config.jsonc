@@ -1,141 +1,25 @@
-// === Arzon Waybar Configuration ===
-// Static structure & click wiring for DP-2 (primary) and HDMI-A-1 (Huion Kamvas 13).
-// Dynamic layout, workspaces style, clock format, tray, and palette icon colors are
-// generated into ~/.local/state/arzon/waybar-{main,huion}.jsonc by Hub (settings-ctl.sh).
+// === Arzon Waybar Fallback Configuration ===
+// Primary runtime config is generated into ~/.local/state/arzon/waybar-config.jsonc
+// by Hub (settings-ctl.sh). This file remains a valid fallback if Waybar is launched directly.
 [
-  // === Primary Monitor Bar (DP-2) ===
   {
     "name": "main",
     "output": "DP-2",
     "layer": "top",
-    "position": "top",
-    "margin-top": 8,
-    "margin-bottom": 0,
     "spacing": 2,
     "fixed-center": true,
     "include": [
       "/home/arzon130/.local/state/arzon/waybar-main.jsonc"
-    ],
-
-    "custom/launcher": {
-      "format": "",
-      "tooltip-format": "App Launcher (Left) · Hub (Right)",
-      "on-click": "rofi -show drun -theme \"$HOME/.config/rofi/launcher.rasi\"",
-      "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
-    },
-
-    "hyprland/window": {
-      "format": "{class}",
-      "max-length": 15,
-      "separate-outputs": true,
-      "rewrite": {
-        "": "Desktop"
-      }
-    },
-
-    "custom/sep-left": {
-      "format": "·",
-      "tooltip": false
-    },
-
-    "custom/media": {
-      "return-type": "json",
-      "exec": "$HOME/.config/waybar/scripts/bar-media.sh",
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-media",
-      "on-click-right": "playerctl play-pause",
-      "on-click-middle": "playerctl previous",
-      "on-scroll-up": "playerctl next",
-      "on-scroll-down": "playerctl previous"
-    },
-
-    "custom/sep-right": {
-      "format": "·",
-      "tooltip": false
-    },
-
-    "tray": {
-      "icon-size": 16,
-      "spacing": 8
-    },
-
-    "custom/notif": {
-      "interval": 2,
-      "return-type": "json",
-      "exec": "$HOME/.config/waybar/scripts/bar-notif.sh",
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-notif",
-      "on-click-right": "dunstctl set-paused toggle"
-    },
-
-    "custom/control": {
-      "format": "󰕮",
-      "tooltip-format": "Control Center (Left) · Hub (Right)",
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control",
-      "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
-    },
-
-    "custom/power": {
-      "format": "⏻",
-      "tooltip-format": "Session & Power Menu",
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-power"
-    }
+    ]
   },
-
-  // === Secondary Monitor Bar (Huion Kamvas 13 / HDMI-A-1) ===
   {
     "name": "huion",
     "output": "HDMI-A-1",
     "layer": "top",
-    "position": "top",
-    "margin-top": 8,
-    "margin-bottom": 0,
     "spacing": 2,
     "fixed-center": true,
     "include": [
       "/home/arzon130/.local/state/arzon/waybar-huion.jsonc"
-    ],
-
-    "modules-left": [
-      "custom/launcher",
-      "hyprland/workspaces",
-      "hyprland/window"
-    ],
-    "modules-center": [
-      "clock"
-    ],
-    "modules-right": [
-      "custom/notif",
-      "custom/control"
-    ],
-
-    "custom/launcher": {
-      "format": "",
-      "tooltip-format": "App Launcher (Left) · Hub (Right)",
-      "on-click": "rofi -show drun -theme \"$HOME/.config/rofi/launcher.rasi\"",
-      "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
-    },
-
-    "hyprland/window": {
-      "format": "{class}",
-      "max-length": 15,
-      "separate-outputs": true,
-      "rewrite": {
-        "": "Desktop"
-      }
-    },
-
-    "custom/notif": {
-      "interval": 2,
-      "return-type": "json",
-      "exec": "$HOME/.config/waybar/scripts/bar-notif.sh",
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-notif",
-      "on-click-right": "dunstctl set-paused toggle"
-    },
-
-    "custom/control": {
-      "format": "󰕮",
-      "tooltip-format": "Control Center (Left) · Hub (Right)",
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control",
-      "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
-    }
+    ]
   }
 ]

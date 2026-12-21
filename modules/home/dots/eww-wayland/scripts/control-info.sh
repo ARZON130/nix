@@ -34,13 +34,17 @@ esac
 control_page="home"
 [ -r "$CONTROL_PAGE_FILE" ] && IFS= read -r control_page < "$CONTROL_PAGE_FILE"
 
-# === Single-Call Batched Hyprland Query (4 queries -> 1 IPC + 1 jq) ===
+# === Single-Call Batched Hyprland Query (6 queries -> 1 IPC + 1 jq) ===
 hdmi_state="missing"
+dp_state="active"
+hdmi_mirror=""
 anim_enabled="1"
 tab_out=""
+tab_transform="0"
+tab_left_handed="0"
 huion_tablet_name=""
 
-hypr_batch="$(timeout 1.5 hyprctl --batch "j/monitors all;j/getoption animations:enabled;j/getoption input:tablet:output;j/devices" 2>/dev/null || true)"
+hypr_batch="$(timeout 1.5 hyprctl --batch "j/monitors all;j/getoption animations:enabled;j/getoption input:tablet:output;j/devices;j/getoption input:tablet:transform;j/getoption input:tablet:left_handed" 2>/dev/null || true)"
 if [ -n "$hypr_batch" ]; then
   eval "$(
     printf '%s' "$hypr_batch" | jq -rs '
@@ -48,18 +52,31 @@ if [ -n "$hypr_batch" ]; then
       (.[1] // {}) as $anim |
       (.[2] // {}) as $tabopt |
       (.[3] // {}) as $devs |
+      (.[4] // {}) as $ttrans |
+      (.[5] // {}) as $tlh |
       ($mons | map(select(.name == "HDMI-A-1"))[0] |
         if . == null then "missing"
         elif .disabled == true then "disabled"
         else "active" end) as $hstate |
+      ($mons | map(select(.name == "DP-2"))[0] |
+        if . == null then "missing"
+        elif .disabled == true then "disabled"
+        else "active" end) as $dstate |
+      ($mons | map(select(.name == "HDMI-A-1"))[0].mirrorOf // "") as $hmir |
       ($anim.int // 1 | tostring) as $aen |
       ($tabopt.str // "") as $tout |
+      ($ttrans.int // 0 | tostring) as $ttr |
+      ($tlh.int // 0 | tostring) as $tlhv |
       (($devs.tablets // []) | map(.name // empty) |
         map(select(test("huion|kamvas|gs1331|stylus|pen"; "i")))[0] //
         ($devs.tablets // [])[0].name // "") as $tname |
       "hdmi_state=" + ($hstate | @sh),
+      "dp_state=" + ($dstate | @sh),
+      "hdmi_mirror=" + ($hmir | @sh),
       "anim_enabled=" + ($aen | @sh),
       "tab_out=" + ($tout | @sh),
+      "tab_transform=" + ($ttr | @sh),
+      "tab_left_handed=" + ($tlhv | @sh),
       "huion_tablet_name=" + ($tname | @sh)
     ' 2>/dev/null || true
   )"
@@ -126,6 +143,20 @@ case "$tab_out" in
 esac
 huion_mapped=false
 [ "$huion_on" = true ] && [ "$tab_out" = "HDMI-A-1" ] && huion_mapped=true
+
+huion_display_mode="single"
+if [ "$huion_on" = true ] && [ "$dp_state" = "disabled" ]; then
+  huion_display_mode="huion-only"
+elif [ "$huion_on" = true ] && [ -n "$hdmi_mirror" ] && [ "$hdmi_mirror" != "none" ]; then
+  huion_display_mode="mirror"
+elif [ "$huion_on" = true ]; then
+  huion_display_mode="extend"
+fi
+
+huion_rotation=0
+if [ "$tab_transform" = "2" ] || [ "$tab_left_handed" = "1" ]; then
+  huion_rotation=180
+fi
 
 drawing_mode=false
 [ -f "$DRAWING_MODE_FILE" ] && [ "$huion_on" = true ] && drawing_mode=true
@@ -230,6 +261,8 @@ out="$(jq -cn \
   --arg huion_tablet_name "${huion_tablet_name:0:26}" \
   --argjson huion_mapped "$huion_mapped" \
   --arg huion_tablet_output "$huion_tablet_output" \
+  --arg huion_display_mode "$huion_display_mode" \
+  --argjson huion_rotation "$huion_rotation" \
   --argjson drawing_mode "$drawing_mode" \
   --argjson phone_connected "$phone_connected" \
   --arg phone_name "${phone_name:0:22}" \
@@ -256,6 +289,8 @@ out="$(jq -cn \
     huion_tablet_name:$huion_tablet_name,
     huion_mapped:$huion_mapped,
     huion_tablet_output:$huion_tablet_output,
+    huion_display_mode:$huion_display_mode,
+    huion_rotation:$huion_rotation,
     drawing_mode:$drawing_mode,
     phone_connected:$phone_connected,
     phone_name:$phone_name,

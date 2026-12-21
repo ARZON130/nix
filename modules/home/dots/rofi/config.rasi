@@ -1,11 +1,14 @@
 /* === Base Rofi Configuration === */
 configuration {
     modi: "window,drun,combi";
-    font: "JetBrainsMono Nerd Font Medium 11";
     combi-modi: "window,drun";
     show-icons: true;
 }
 
-/* === Dynamic Arzon Color Palette === */
+/* === Dynamic Arzon Color Palette & Font === */
 /* Generated at runtime by settings-ctl.sh */
 @import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
+
+* {
+    font: @arzon-font;
+}

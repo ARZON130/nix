@@ -68,25 +68,53 @@
 
 ;; === Tab 1: Bar & Islands ===
 (defwidget settings-tab-bar []
-  (box :orientation "v" :space-evenly false :spacing 13
+  (box :orientation "v" :space-evenly false :spacing 12
     (settings-tab-header
       :title "Bar & Islands"
-      :subtitle "Bar layout preferences, workspaces, and telemetry zones (Waybar + shared state)")
+      :subtitle "Waybar layouts, position, workspaces, and unlocked module zones (DP-2 + HDMI-A-1)")
 
-    ;; 2 distinct Waybar layouts (clean floating bar vs 3 floating capsules)
-    (box :orientation "v" :space-evenly false :spacing 8
+    ;; 5 distinct live Waybar layouts
+    (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "BAR LAYOUT")
+      (box :orientation "v" :space-evenly false :spacing 7
+        (box :space-evenly true :spacing 8
+          (settings-preset-card
+            :id "minimal"
+            :title "Minimal"
+            :desc "Floating full-width glass bar"
+            :active {settings_data.preset == "minimal" || settings_data.preset == "editorial" || settings_data.preset == "warm"})
+          (settings-preset-card
+            :id "islands"
+            :title "Islands"
+            :desc "3 floating glass capsules"
+            :active {settings_data.preset == "islands" || settings_data.preset == "hud"})
+          (settings-preset-card
+            :id "docked"
+            :title "Docked"
+            :desc "100% edge-to-edge bar"
+            :active {settings_data.preset == "docked"}))
+        (box :space-evenly true :spacing 8
+          (settings-preset-card
+            :id "compact"
+            :title "Compact"
+            :desc "Slim low-padding floating bar"
+            :active {settings_data.preset == "compact"})
+          (settings-preset-card
+            :id "pills"
+            :title "Pills"
+            :desc "Each module in its own capsule"
+            :active {settings_data.preset == "pills"}))))
+
+    ;; Bar Position (Top / Bottom)
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "BAR POSITION")
       (box :space-evenly true :spacing 8
-        (settings-preset-card
-          :id "minimal"
-          :title "Minimal"
-          :desc "Full-width clean floating bar"
-          :active {settings_data.preset == "minimal" || settings_data.preset == "editorial" || settings_data.preset == "warm"})
-        (settings-preset-card
-          :id "islands"
-          :title "Islands"
-          :desc "3 floating glass capsules"
-          :active {settings_data.preset == "islands" || settings_data.preset == "hud"})))
+        (button :class {(settings_data.bar_position ?: "top") == "top" ? "choice-btn active" : "choice-btn"}
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set bar_position top </dev/null >/dev/null 2>&1"
+          "󰁝  Top Edge")
+        (button :class {(settings_data.bar_position ?: "top") == "bottom" ? "choice-btn active" : "choice-btn"}
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set bar_position bottom </dev/null >/dev/null 2>&1"
+          "󰁅  Bottom Edge")))
 
     ;; Workspace Style selector
     (box :orientation "v" :space-evenly false :spacing 6
@@ -102,7 +130,7 @@
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set ws_style pill </dev/null >/dev/null 2>&1"
           "━━ • •  Pill")))
 
-    ;; System Tray toggle (single clean row without duplicate section kicker)
+    ;; System Tray toggle
     (settings-toggle-row
       :title "System Tray"
       :subtitle "Show app tray icons (Steam, background apps) on the bar"
@@ -111,32 +139,32 @@
       :off_label "OFF"
       :cmd "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set show_tray toggle </dev/null >/dev/null 2>&1")
 
-    ;; Bar Telemetry summary card + Bar Studio launcher
+    ;; Bar Modules summary card + Bar Studio launcher
     (box :orientation "v" :space-evenly false :spacing 6
-      (label :class "section-kicker" :halign "start" :text "BAR TELEMETRY")
+      (label :class "section-kicker" :halign "start" :text "WAYBAR MODULES & ZONES")
       (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 10
         (box :orientation "v" :space-evenly false :spacing 4
           (box :space-evenly false :hexpand true :spacing 8
             (label :class "studio-zone-tag" :halign "start" :text "LEFT")
-            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 48
                    :text {settings_data.telemetry_summary_left}))
           (box :space-evenly false :hexpand true :spacing 8
             (label :class "studio-zone-tag" :halign "start" :text "CENTER")
-            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 48
                    :text {settings_data.telemetry_summary_center}))
           (box :space-evenly false :hexpand true :spacing 8
             (label :class "studio-zone-tag" :halign "start" :text "RIGHT")
-            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 48
                    :text {settings_data.telemetry_summary_right}))
           (box :visible {settings_data.telemetry_summary_hidden != "None"}
                :space-evenly false :hexpand true :spacing 8
             (label :class "studio-zone-tag muted" :halign "start" :text "HIDDEN")
-            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 42
+            (label :class "tile-sub" :halign "start" :hexpand true :limit-width 48
                    :text {settings_data.telemetry_summary_hidden})))
         (button :class "studio-launch-btn"
                 :hexpand true
                 :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close ; setsid -f $HOME/.config/eww-wayland/scripts/bar-studio-launch.sh </dev/null >>/tmp/arzon-bar-studio.log 2>&1"
-          "󰘖  Open Bar Studio (Drag & Drop)")))))
+          "󰘖  Open Bar Studio (Drag & Drop All Modules)")))))
 
 ;; === Tab 2: Appearance & Theme ===
 (defwidget settings-tab-appearance []
@@ -172,7 +200,7 @@
           "󰸉  Wallpapers")))
 
     (box :orientation "v" :space-evenly false :spacing 6
-      (label :class "section-kicker" :halign "start" :text "SYSTEM FONT")
+      (label :class "section-kicker" :halign "start" :text "SYSTEM FONT (WAYBAR · EWW · ALACRITTY · ROFI · DUNST · GTK)")
       (box :orientation "v" :space-evenly false :spacing 6
         (box :space-evenly true :spacing 8
           (button :class {settings_data.font_family == "JetBrainsMono Nerd Font" ? "choice-btn active" : "choice-btn"}
@@ -184,7 +212,7 @@
         (box :space-evenly true :spacing 8
           (button :class {settings_data.font_family == "Fantasque Sans Mono" ? "choice-btn active" : "choice-btn"}
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set font_family 'Fantasque Sans Mono' </dev/null >/dev/null 2>&1"
-            "Fantasque Mono")
+            "Fantasque Sans Mono")
           (button :class {settings_data.font_family == "Adwaita Mono" ? "choice-btn active" : "choice-btn"}
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set font_family 'Adwaita Mono' </dev/null >/dev/null 2>&1"
             "Adwaita Mono"))))
@@ -224,13 +252,17 @@
   (box :orientation "v" :space-evenly false :spacing 12
     (settings-tab-header
       :title "Clock"
-      :subtitle "12h/24h format, seconds, and Waybar date style")
+      :subtitle "12h/24h format, seconds, and Waybar date style (DP-2 + HDMI-A-1)")
 
-    (box :class "cal-clock-box" :orientation "v" :space-evenly false :spacing 2
+    (box :class "cal-clock-box" :orientation "v" :space-evenly false :spacing 4
       (label :class "cal-big-time" :halign "center"
              :text {formattime(EWW_TIME, settings_data.clock_24h ? (settings_data.clock_seconds ? "%H:%M:%S" : "%H:%M") : (settings_data.clock_seconds ? "%I:%M:%S %p" : "%I:%M %p"))})
       (label :class "cal-full-date" :halign "center"
-             :text {formattime(EWW_TIME, "%A, %d/%m/%Y")}))
+             :text {formattime(EWW_TIME, "%A, %d/%m/%Y")})
+      (label :class "clock-bar-preview" :halign "center"
+             :text {settings_data.date_format == "off"
+                    ? "󰥔  ${formattime(EWW_TIME, settings_data.clock_24h ? (settings_data.clock_seconds ? '%H:%M:%S' : '%H:%M') : (settings_data.clock_seconds ? '%I:%M:%S %p' : '%I:%M %p'))}"
+                    : "󰥔  ${formattime(EWW_TIME, settings_data.clock_24h ? (settings_data.clock_seconds ? '%H:%M:%S' : '%H:%M') : (settings_data.clock_seconds ? '%I:%M:%S %p' : '%I:%M %p'))}  |  ${formattime(EWW_TIME, settings_data.date_format == 'dd/mm/yy' ? '%d/%m/%y' : (settings_data.date_format == 'ddd' ? '%a %d/%m' : (settings_data.date_format == 'iso' ? '%Y-%m-%d' : '%d/%m')))}"}))
 
     (box :orientation "v" :space-evenly false :spacing 6
       (settings-toggle-row
@@ -294,21 +326,22 @@
 
     (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "INSTALLED CURSOR THEMES")
-      (for ctheme in {settings_data.available_cursors}
-        (button :class {settings_data.cursor_theme == ctheme ? "toggle-row cursor-active" : "toggle-row"}
-                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_theme '${ctheme}' </dev/null >/dev/null 2>&1"
-          (box :space-evenly false :hexpand true :spacing 10
-            (label :class "bt-glyph" :text "󰇀")
-            (label :class "section-label" :halign "start" :hexpand true :text ctheme)
-            (label :class {settings_data.cursor_theme == ctheme ? "switch-pill on" : "switch-pill"}
-                   :text {settings_data.cursor_theme == ctheme ? "ACTIVE" : "SELECT"})))))))
+      (box :class "cursor-list-box" :orientation "v" :space-evenly false :spacing 6
+        (for ctheme in {settings_data.available_cursors}
+          (button :class {settings_data.cursor_theme == ctheme ? "toggle-row cursor-active" : "toggle-row"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set cursor_theme '${ctheme}' </dev/null >/dev/null 2>&1"
+            (box :space-evenly false :hexpand true :spacing 10
+              (label :class "bt-glyph" :text "󰇀")
+              (label :class "section-label" :halign "start" :hexpand true :text ctheme)
+              (label :class {settings_data.cursor_theme == ctheme ? "switch-pill on" : "switch-pill"}
+                     :text {settings_data.cursor_theme == ctheme ? "ACTIVE" : "SELECT"}))))))))
 
 ;; === Tab 5: Hardware & Huion ===
 (defwidget settings-tab-hardware []
   (box :orientation "v" :space-evenly false :spacing 12
     (settings-tab-header
       :title "Hardware & Huion"
-      :subtitle "Bluetooth management (bluetoothctl + Blueman) and Huion Kamvas 13 mode")
+      :subtitle "Huion Kamvas 13 display, stylus mapping, rotation, and Bluetooth management")
 
     (arzon-huion-panel)
     (arzon-bluetooth-panel)))

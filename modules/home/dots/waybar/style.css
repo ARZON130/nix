@@ -1,12 +1,11 @@
 /* === Arzon Waybar Stylesheet ===
- * Faithfully mirrors the Polybar Editorial floating dark-glass theme (bspwm).
+ * Base dark-glass theme with dynamic palette and layout/font overrides.
  */
 
 @import "colors.css";
 @import "/home/arzon130/.local/state/arzon/waybar-colors.css";
-@import "/home/arzon130/.local/state/arzon/waybar-override.css";
 
-/* Base typography matching Polybar font stack + CJK fallback */
+/* Base typography (overridden dynamically at the end via waybar-override.css) */
 * {
   font-family: "Fantasque Sans Mono", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
   font-size: 13px;
@@ -29,7 +28,7 @@ window#waybar.huion {
   border-radius: 12px;
 }
 
-/* Outer horizontal bar padding (mirrors Polybar padding-left/right = 2) */
+/* Outer horizontal bar padding */
 .modules-left {
   margin-left: 10px;
 }
@@ -110,10 +109,15 @@ window#waybar.huion {
   padding: 0 6px;
 }
 
-/* === Telemetry, Clock & Audio (Tabular Numerals) === */
+/* === Telemetry, Clock, Connectivity, Brightness & Audio === */
 #cpu,
 #memory,
 #disk,
+#custom-gpu,
+#temperature,
+#network,
+#bluetooth,
+#custom-brightness,
 #pulseaudio,
 #clock {
   color: @arzon-fg;
@@ -127,13 +131,26 @@ window#waybar.huion {
 #cpu:hover,
 #memory:hover,
 #disk:hover,
+#custom-gpu:hover,
+#temperature:hover,
+#network:hover,
+#bluetooth:hover,
+#custom-brightness:hover,
 #pulseaudio:hover,
 #clock:hover {
   background-color: @arzon-surface-hover;
 }
 
-#pulseaudio.muted {
+#pulseaudio.muted,
+#temperature.critical,
+#custom-gpu.high,
+#network.disconnected {
   color: @arzon-alert;
+}
+
+#bluetooth.disabled,
+#bluetooth.off {
+  color: @arzon-muted;
 }
 
 /* === Media Controls === */
@@ -153,6 +170,7 @@ window#waybar.huion {
 #tray {
   padding: 0 6px;
   margin: 4px 2px;
+  border-radius: 8px;
 }
 
 #tray > .passive {
@@ -213,3 +231,6 @@ tooltip label {
   color: @arzon-fg;
   padding: 6px 10px;
 }
+
+/* Dynamic runtime overrides (font family, bar layout, position, workspaces) MUST load last */
+@import "/home/arzon130/.local/state/arzon/waybar-override.css";

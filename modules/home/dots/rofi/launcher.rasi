@@ -8,23 +8,15 @@ configuration {
     sorting-method: "fzf";
 }
 
+/* Live theme & font override managed by Hub (settings-ctl.sh) */
+@import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
+
 /* === Theme Tokens === */
 * {
-    bg: #12141acc;
-    bg-input: #1d202be6;
-    bg-selected: #2a2e3fe6;
-    border-col: #32374a;
-    fg: #e6e9f2;
-    muted: #7c849b;
-    accent: #e0af68;
-
     background-color: transparent;
     text-color: @fg;
-    font: "JetBrainsMono Nerd Font Medium 10";
+    font: @arzon-font;
 }
-
-/* Live theme override managed by Hub (settings-ctl.sh) */
-@import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
 
 /* === Window & Main Layout === */
 window {
@@ -56,7 +48,7 @@ inputbar {
 
 prompt {
     text-color: @accent;
-    font: "JetBrainsMono Nerd Font Bold 11";
+    font: @arzon-font-bold;
 }
 
 entry {

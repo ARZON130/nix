@@ -1,12 +1,29 @@
 #!/usr/bin/env bash
 # Wayland/Hyprland settings manager for Hub:
 # Persists JSON state under ~/.local/state/arzon, generates runtime overrides for
-# Eww, Waybar (colors + override CSS + dynamic main/huion JSONC), Rofi, Dunst, and
-# Hyprland (hypr-override.conf), applies live changes, and syncs Eww UI state.
+# Eww, Waybar (colors + override CSS + dynamic main/huion JSONC + unified config),
+# Alacritty, Rofi, Dunst, GTK (gsettings), and Hyprland (hypr-override.conf),
+# applies live changes, and syncs Eww UI state.
 set -u
 export LC_NUMERIC=C
 export LC_TIME=en_US.UTF-8
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
+
+# Ensure gsettings finds NixOS desktop schemas even in stripped environments
+ensure_gsettings_env() {
+  local extra="" d
+  for d in \
+    /nix/store/*-gsettings-desktop-schemas-*/share/gsettings-schemas/* \
+    /nix/store/*-gtk+3-*/share/gsettings-schemas/* \
+    /run/current-system/sw/share \
+    "/etc/profiles/per-user/$USER/share"; do
+    [ -d "$d" ] || continue
+    case ":${XDG_DATA_DIRS:-}:${extra}:" in *":${d}:"*) continue ;; esac
+    extra="${extra:+${extra}:}${d}"
+  done
+  [ -n "$extra" ] && export XDG_DATA_DIRS="${XDG_DATA_DIRS:+${XDG_DATA_DIRS}:}${extra}"
+}
+ensure_gsettings_env
 
 # === Paths & Defaults ===
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +37,7 @@ SETTINGS_FILE="$STATE_DIR/settings.json"
 THEME_SCSS="$STATE_DIR/theme.scss"
 WAYBAR_COLORS="$STATE_DIR/waybar-colors.css"
 WAYBAR_OVR_CSS="$STATE_DIR/waybar-override.css"
+WAYBAR_CONFIG_JSON="$STATE_DIR/waybar-config.jsonc"
 WAYBAR_MAIN_JSON="$STATE_DIR/waybar-main.jsonc"
 WAYBAR_HUION_JSON="$STATE_DIR/waybar-huion.jsonc"
 HYPR_OVR="$STATE_DIR/hypr-override.conf"
@@ -34,6 +52,8 @@ SIDEBAR_FILE="$STATE_DIR/settings-sidebar"
 HUION_STATE_FILE="$STATE_DIR/huion-enabled"
 HUION_MAPPED_FILE="$STATE_DIR/huion-mapped"
 HUION_TABLET_OUT_FILE="$STATE_DIR/huion-tablet-output"
+HUION_DISPLAY_MODE_FILE="$STATE_DIR/huion-display-mode"
+HUION_ROTATION_FILE="$STATE_DIR/huion-rotation"
 GAMEMODE_FILE="/tmp/arzon-gamemode-active"
 SEQ_PREFIX="/tmp/arzon-wl-settings-seq"
 LOCK_FILE="/tmp/arzon-wl-settings.lock"
@@ -44,6 +64,7 @@ mkdir -p "$STATE_DIR"
 
 DEFAULTS_JSON='{
   "preset": "minimal",
+  "bar_position": "top",
   "color_scheme": "editorial",
   "ws_style": "numbers",
   "show_tray": false,
@@ -51,6 +72,12 @@ DEFAULTS_JSON='{
   "show_memory": true,
   "show_disk": true,
   "show_media": true,
+  "bar_layout": {
+    "left": ["launcher", "workspaces", "window", "cpu", "memory"],
+    "center": ["clock"],
+    "right": ["media", "disk", "volume", "notif", "control", "power"],
+    "hidden": ["tray", "gpu", "temperature", "network", "bluetooth", "brightness"]
+  },
   "telemetry_zones": {
     "cpu": "left",
     "memory": "left",
@@ -101,6 +128,7 @@ write_settings_atomic() {
 
 write_file_atomic() {
   local target="$1" tmp
+  mkdir -p "$(dirname "$target")"
   tmp="$(mktemp "${target}.tmp.XXXXXX")" || return 1
   if cat > "$tmp" && [ -s "$tmp" ]; then
     mv -f "$tmp" "$target"
@@ -125,19 +153,71 @@ ensure_settings() {
     merged="$(jq -cn --argjson def "$DEFAULTS_JSON" --slurpfile cur "$SETTINGS_FILE" '
       ($cur[0] // {}) as $c |
       ($def * $c)
-      | if .preset == "editorial" then .preset = "minimal" else . end
+      | if .preset == "editorial" or .preset == "warm" then .preset = "minimal"
+        elif .preset == "hud" then .preset = "islands"
+        elif (.preset | IN("minimal","islands","docked","compact","pills") | not) then .preset = "minimal"
+        else . end
+      | if ((.bar_position // "top") | IN("top","bottom") | not) then .bar_position = "top" else . end
       | if ($c.color_scheme == null) then
           .color_scheme = (if ($c.use_wallpaper_colors == true) then "wallpaper" else ($c.preset // "editorial") end)
         else . end
-      | if (.telemetry_order | type) != "array" or (.telemetry_order | length) != 4 then
-          .telemetry_order = ["cpu", "memory", "disk", "media"]
-        else . end
-      | .telemetry_zones = {
-          cpu: (if (($c.telemetry_zones.cpu // "") | IN("left","center","right")) then $c.telemetry_zones.cpu else "left" end),
-          memory: (if (($c.telemetry_zones.memory // "") | IN("left","center","right")) then $c.telemetry_zones.memory else "left" end),
-          disk: (if (($c.telemetry_zones.disk // "") | IN("left","center","right")) then $c.telemetry_zones.disk else "right" end),
-          media: (if (($c.telemetry_zones.media // "") | IN("left","center","right")) then $c.telemetry_zones.media else "right" end)
-        }
+      | (["launcher","workspaces","window","clock","media","cpu","memory","disk","gpu","temperature","network","bluetooth","brightness","volume","tray","notif","control","power"]) as $all |
+        (if ($c.bar_layout | type) == "object" then
+          ($c.bar_layout) as $bl |
+          reduce (["left","center","right","hidden"][]) as $z ({seen:[], out:{left:[],center:[],right:[],hidden:[]}};
+            reduce (($bl[$z] // [])[]) as $m (.;
+              if ($m | IN($all[])) and ((.seen | index($m)) == null) then
+                .seen += [$m] | .out[$z] += [$m]
+              else . end
+            )
+          ) |
+          (reduce $all[] as $m (.;
+            if (.seen | index($m)) == null then
+              .seen += [$m] |
+              .out[(if ($m | IN("tray","gpu","temperature","network","bluetooth","brightness")) then "hidden"
+                    elif ($m | IN("launcher","workspaces","window","cpu","memory")) then "left"
+                    elif $m == "clock" then "center"
+                    else "right" end)] += [$m]
+            else . end
+          )).out
+        else
+          # Migrate legacy telemetry_zones/show_* cleanly into bar_layout
+          ($c.telemetry_zones // {}) as $tz |
+          ($c.telemetry_order // ["cpu","memory","disk","media"]) as $to |
+          (["cpu","memory","disk","media"]) as $tset |
+          (reduce ($to + $tset)[] as $x ([]; if (. | index($x)) == null and ($x | IN($tset[])) then . + [$x] else . end)) as $ord |
+          {left: ["launcher","workspaces","window"], center: ["clock"], right: [], hidden: []} |
+          (reduce $ord[] as $k (.;
+            (if $k == "cpu" then ($c.show_cpu != false)
+             elif $k == "memory" then ($c.show_memory != false)
+             elif $k == "disk" then ($c.show_disk != false)
+             else ($c.show_media != false) end) as $on |
+            if $on then
+              (if (($tz[$k] // "") | IN("left","center","right")) then $tz[$k]
+               elif ($k == "cpu" or $k == "memory") then "left" else "right" end) as $z |
+              .[$z] += [$k]
+            else
+              .hidden += [$k]
+            end
+          )) |
+          .right += ["volume"] |
+          (if ($c.show_tray == true) then .right += ["tray"] else .hidden += ["tray"] end) |
+          .right += ["notif","control","power"] |
+          .hidden += ["gpu","temperature","network","bluetooth","brightness"]
+        end) as $layout |
+        .bar_layout = $layout |
+        .show_tray = (($layout.hidden | index("tray")) == null) |
+        .show_cpu = (($layout.hidden | index("cpu")) == null) |
+        .show_memory = (($layout.hidden | index("memory")) == null) |
+        .show_disk = (($layout.hidden | index("disk")) == null) |
+        .show_media = (($layout.hidden | index("media")) == null) |
+        .telemetry_zones = {
+          cpu: (if ($layout.left | index("cpu")) != null then "left" elif ($layout.center | index("cpu")) != null then "center" elif ($layout.right | index("cpu")) != null then "right" else ($c.telemetry_zones.cpu // "left") end),
+          memory: (if ($layout.left | index("memory")) != null then "left" elif ($layout.center | index("memory")) != null then "center" elif ($layout.right | index("memory")) != null then "right" else ($c.telemetry_zones.memory // "left") end),
+          disk: (if ($layout.left | index("disk")) != null then "left" elif ($layout.center | index("disk")) != null then "center" elif ($layout.right | index("disk")) != null then "right" else ($c.telemetry_zones.disk // "right") end),
+          media: (if ($layout.left | index("media")) != null then "left" elif ($layout.center | index("media")) != null then "center" elif ($layout.right | index("media")) != null then "right" else ($c.telemetry_zones.media // "right") end)
+        } |
+        .telemetry_order = ([($layout.left + $layout.center + $layout.right + $layout.hidden)[] | select(IN("cpu","memory","disk","media"))])
     ' 2>/dev/null || true)"
     if [ -n "$merged" ] && [ "$merged" != "$cur_norm" ]; then
       write_settings_atomic "$merged"
@@ -172,6 +252,30 @@ rgb_csv_to_hex() {
   }' <<< "$1"
 }
 
+detect_huion_tablet_name() {
+  local name=""
+  name="$(timeout 1.5 hyprctl -j devices 2>/dev/null | jq -r '
+    (.tablets // []) | map(.name // empty) |
+    map(select(test("huion|kamvas|gs1331|stylus|pen"; "i")))[0] //
+    (.tablets // [])[0].name // empty
+  ' 2>/dev/null || true)"
+  [ -n "$name" ] && printf '%s' "$name" || printf 'huion-huion-tablet_gs1331-pen'
+}
+
+cursor_has_hyprcursor() {
+  local theme="$1" d
+  for d in \
+    "$HOME/.icons/$theme" \
+    "$HOME/.local/share/icons/$theme" \
+    "/etc/profiles/per-user/$USER/share/icons/$theme" \
+    "/run/current-system/sw/share/icons/$theme"; do
+    if [ -d "$d/hyprcursors" ] && [ -f "$d/manifest.hl" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # === State & Decoupled Palette Loader (Single-jq Fast Path) ===
 load_vars() {
   local readonly_mode="${1:-false}"
@@ -184,6 +288,7 @@ load_vars() {
   eval_lines="$(jq -r '
     def b($v; $def): if $v == null then $def else ($v == true) end;
     "PRESET=" + ((.preset // "minimal") | @sh),
+    "BAR_POSITION=" + ((.bar_position // "top") | @sh),
     "COLOR_SCHEME=" + ((.color_scheme // "editorial") | @sh),
     "WS_STYLE=" + ((.ws_style // "numbers") | @sh),
     "SHOW_TRAY=" + (b(.show_tray; false) | tostring),
@@ -229,8 +334,13 @@ load_vars() {
   eval "$eval_lines"
 
   case "$PRESET" in
-    islands|hud) PRESET="islands" ;;
-    *)           PRESET="minimal" ;;
+    minimal|islands|docked|compact|pills) ;;
+    hud) PRESET="islands" ;;
+    *)   PRESET="minimal" ;;
+  esac
+  case "$BAR_POSITION" in
+    top|bottom) ;;
+    *) BAR_POSITION="top" ;;
   esac
   FONT_FAMILY="$(printf '%s' "$FONT_FAMILY" | LC_ALL=C tr -cd ' -~')"
   [ -z "$FONT_FAMILY" ] && FONT_FAMILY="Fantasque Sans Mono"
@@ -367,29 +477,38 @@ emit_settings_json() {
     --argjson cursors "$cursors_json" \
     '($cur[0] // {}) as $s |
     {
-      cpu: (if (($s.telemetry_zones.cpu // "") | IN("left","center","right")) then $s.telemetry_zones.cpu else "left" end),
-      memory: (if (($s.telemetry_zones.memory // "") | IN("left","center","right")) then $s.telemetry_zones.memory else "left" end),
-      disk: (if (($s.telemetry_zones.disk // "") | IN("left","center","right")) then $s.telemetry_zones.disk else "right" end),
-      media: (if (($s.telemetry_zones.media // "") | IN("left","center","right")) then $s.telemetry_zones.media else "right" end)
-    } as $zones |
-    ($s.telemetry_order // ["cpu","memory","disk","media"]) as $raw_ord |
-    (reduce ($raw_ord + ["cpu","memory","disk","media"])[] as $x ([]; if (. | index($x)) == null and ($x == "cpu" or $x == "memory" or $x == "disk" or $x == "media") then . + [$x] else . end)) as $keys |
-    [
-      $keys[] as $k |
-      {
-        key: $k,
-        zone: $zones[$k],
-        toggle_key: (if $k == "cpu" then "show_cpu" elif $k == "memory" then "show_memory" elif $k == "disk" then "show_disk" else "show_media" end),
-        short: (if $k == "cpu" then "CPU" elif $k == "memory" then "Memory" elif $k == "disk" then "Disk" else "Media" end),
-        active: (if $k == "cpu" then (if $s.show_cpu == null then true else $s.show_cpu end) elif $k == "memory" then (if $s.show_memory == null then true else $s.show_memory end) elif $k == "disk" then (if $s.show_disk == null then true else $s.show_disk end) else (if $s.show_media == null then true else $s.show_media end) end)
-      }
-    ] as $titems |
-    ($titems | map(select(.active and .zone == "left") | .short) | if length > 0 then join(" · ") else "None" end) as $sum_l |
-    ($titems | map(select(.active and .zone == "center") | .short) | if length > 0 then join(" · ") else "None" end) as $sum_c |
-    ($titems | map(select(.active and .zone == "right") | .short) | if length > 0 then join(" · ") else "None" end) as $sum_r |
-    ($titems | map(select(.active | not) | .short) | if length > 0 then join(" · ") else "None" end) as $sum_h |
+      launcher: "Launcher",
+      workspaces: "Workspaces",
+      window: "Window",
+      clock: "Clock",
+      media: "Media",
+      cpu: "CPU",
+      memory: "RAM",
+      disk: "Disk",
+      gpu: "GPU",
+      temperature: "Temp",
+      network: "Net",
+      bluetooth: "BT",
+      brightness: "Bright",
+      volume: "Vol",
+      tray: "Tray",
+      notif: "Notif",
+      control: "Control",
+      power: "Power"
+    } as $labels |
+    ($s.bar_layout // {
+      left: ["launcher","workspaces","window","cpu","memory"],
+      center: ["clock"],
+      right: ["media","disk","volume","notif","control","power"],
+      hidden: ["tray","gpu","temperature","network","bluetooth","brightness"]
+    }) as $bl |
+    (($bl.left // []) | map($labels[.] // .) | if length > 0 then join(" · ") else "None" end) as $sum_l |
+    (($bl.center // []) | map($labels[.] // .) | if length > 0 then join(" · ") else "None" end) as $sum_c |
+    (($bl.right // []) | map($labels[.] // .) | if length > 0 then join(" · ") else "None" end) as $sum_r |
+    (($bl.hidden // []) | map($labels[.] // .) | if length > 0 then join(" · ") else "None" end) as $sum_h |
     $s + {
-      telemetry_zones: $zones,
+      bar_position: ($s.bar_position // "top"),
+      bar_layout: $bl,
       telemetry_summary_left: $sum_l,
       telemetry_summary_center: $sum_c,
       telemetry_summary_right: $sum_r,
@@ -401,7 +520,6 @@ emit_settings_json() {
       palette_purple: $purple,
       palette_alert: $alert,
       wallpaper_label: $wall_label,
-      telemetry_items: $titems,
       available_cursors: $cursors
     }'
 }
@@ -442,8 +560,9 @@ generate_rofi_colors() {
     arzon-radius: ${BORDER_RADIUS}px;
     arzon-tile-radius: ${tile_radius}px;
     arzon-inner-radius: ${inner_radius}px;
-    arzon-font: "${FONT_FAMILY} Medium 10";
+    arzon-font: "${FONT_FAMILY} 10";
     arzon-font-bold: "${FONT_FAMILY} Bold 11";
+    arzon-font-sm: "${FONT_FAMILY} 9";
 }
 EOF
 }
@@ -478,8 +597,14 @@ EOF
 
 generate_waybar_override_css() {
   load_vars
-  local huion_r preset_css="" ws_css=""
+  local huion_r compact_r docked_edge preset_css="" ws_css="" font_size_css=""
   huion_r=$(( BORDER_RADIUS > 2 ? BORDER_RADIUS - 2 : BORDER_RADIUS ))
+  compact_r=$(( BORDER_RADIUS > 10 ? 10 : BORDER_RADIUS ))
+  if [ "$BAR_POSITION" = "bottom" ]; then
+    docked_edge="border-top: 1px solid @arzon-border;"
+  else
+    docked_edge="border-bottom: 1px solid @arzon-border;"
+  fi
 
   case "$PRESET" in
     islands)
@@ -509,6 +634,123 @@ window#waybar.huion .modules-right {
   padding: 0 8px;
   margin-left: 0;
   margin-right: 0;
+}"
+      ;;
+    docked)
+      preset_css="
+window#waybar.main,
+window#waybar.huion {
+  background-color: @arzon-bg;
+  border: none;
+  ${docked_edge}
+  border-radius: 0px;
+}
+window#waybar .modules-left {
+  margin-left: 8px;
+}
+window#waybar .modules-right {
+  margin-right: 8px;
+}"
+      ;;
+    compact)
+      font_size_css="font-size: 12px;"
+      preset_css="
+window#waybar.main,
+window#waybar.huion {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: ${compact_r}px;
+}
+window#waybar .modules-left {
+  margin-left: 6px;
+}
+window#waybar .modules-right {
+  margin-right: 6px;
+}
+window#waybar #custom-launcher,
+window#waybar #window,
+window#waybar #cpu,
+window#waybar #memory,
+window#waybar #disk,
+window#waybar #custom-gpu,
+window#waybar #temperature,
+window#waybar #network,
+window#waybar #bluetooth,
+window#waybar #custom-brightness,
+window#waybar #pulseaudio,
+window#waybar #clock,
+window#waybar #custom-media,
+window#waybar #tray,
+window#waybar #custom-notif,
+window#waybar #custom-control,
+window#waybar #custom-power {
+  padding: 0 5px;
+  margin: 2px 1px;
+  border-radius: 6px;
+}
+window#waybar #custom-launcher {
+  font-size: 15px;
+}"
+      ;;
+    pills)
+      preset_css="
+window#waybar.main,
+window#waybar.huion {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+}
+window#waybar .modules-left,
+window#waybar .modules-center,
+window#waybar .modules-right {
+  background-color: transparent;
+  border: none;
+  margin-left: 0;
+  margin-right: 0;
+}
+window#waybar #custom-launcher,
+window#waybar #workspaces,
+window#waybar #window,
+window#waybar #clock,
+window#waybar #cpu,
+window#waybar #memory,
+window#waybar #disk,
+window#waybar #custom-gpu,
+window#waybar #temperature,
+window#waybar #network,
+window#waybar #bluetooth,
+window#waybar #custom-brightness,
+window#waybar #pulseaudio,
+window#waybar #custom-media,
+window#waybar #tray,
+window#waybar #custom-notif,
+window#waybar #custom-control,
+window#waybar #custom-power {
+  background-color: @arzon-bg;
+  border: 1px solid @arzon-border;
+  border-radius: 999px;
+  padding: 0 11px;
+  margin: 2px 3px;
+}
+window#waybar #workspaces {
+  padding: 0 6px;
+}
+window#waybar #custom-launcher:hover,
+window#waybar #clock:hover,
+window#waybar #cpu:hover,
+window#waybar #memory:hover,
+window#waybar #disk:hover,
+window#waybar #custom-gpu:hover,
+window#waybar #temperature:hover,
+window#waybar #network:hover,
+window#waybar #bluetooth:hover,
+window#waybar #custom-brightness:hover,
+window#waybar #pulseaudio:hover,
+window#waybar #custom-media:hover,
+window#waybar #custom-notif:hover,
+window#waybar #custom-control:hover,
+window#waybar #custom-power:hover {
+  background-color: @arzon-surface-hover;
 }"
       ;;
     *)
@@ -552,21 +794,57 @@ window#waybar #workspaces button.active {
 
   write_file_atomic "$WAYBAR_OVR_CSS" <<EOF
 /* Auto-generated by eww-wayland/scripts/settings-ctl.sh */
-window#waybar * {
+* {
   font-family: "${FONT_FAMILY}", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+  ${font_size_css}
+}
+window#waybar,
+window#waybar *,
+tooltip,
+tooltip * {
+  font-family: "${FONT_FAMILY}", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+}
+window#waybar #custom-launcher {
+  font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+}
+window#waybar #custom-control,
+window#waybar #custom-power {
+  font-family: "JetBrainsMono Nerd Font", monospace;
 }
 ${preset_css}
 ${ws_css}
 EOF
 }
 
+detect_cpu_hwmon_path() {
+  local h hname
+  for h in /sys/class/hwmon/hwmon*; do
+    [ -r "$h/name" ] || continue
+    IFS= read -r hname < "$h/name" || continue
+    case "$hname" in
+      k10temp|coretemp|zenpower)
+        [ -r "$h/temp1_input" ] && { printf '%s' "$h/temp1_input"; return 0; }
+        ;;
+    esac
+  done
+  printf '%s' "/sys/class/hwmon/hwmon1/temp1_input"
+}
+
 generate_waybar_config() {
   load_vars
-  local bar_h huion_h bar_mx
+  local bar_h huion_h bar_mx bar_mt bar_mb bar_spacing
   case "$PRESET" in
-    islands) bar_h=38; huion_h=32; bar_mx=15 ;;
-    *)       bar_h=40; huion_h=34; bar_mx=15 ;;
+    islands) bar_h=38; huion_h=34; bar_mx=15; bar_mt=8; bar_mb=0; bar_spacing=4 ;;
+    docked)  bar_h=36; huion_h=32; bar_mx=0;  bar_mt=0; bar_mb=0; bar_spacing=2 ;;
+    compact) bar_h=30; huion_h=28; bar_mx=10; bar_mt=4; bar_mb=0; bar_spacing=1 ;;
+    pills)   bar_h=38; huion_h=34; bar_mx=12; bar_mt=8; bar_mb=0; bar_spacing=4 ;;
+    *)       bar_h=40; huion_h=34; bar_mx=15; bar_mt=8; bar_mb=0; bar_spacing=2 ;;
   esac
+
+  if [ "$BAR_POSITION" = "bottom" ]; then
+    bar_mb="$bar_mt"
+    bar_mt=0
+  fi
 
   # Build dynamic clock format from Hub Clock settings
   local time_fmt date_part full_date
@@ -588,68 +866,46 @@ generate_waybar_config() {
     full_date="${time_fmt}"
   fi
 
-  # Route telemetry modules into Left / Center / Right zones
-  local left_arr='["custom/launcher","hyprland/workspaces","hyprland/window"]'
-  local center_arr='["clock"]'
-  local right_pre='[]'
-  local left_tel='[]' center_tel='[]' right_tel='[]'
-  local mod wb_mod
-  for mod in $TELEMETRY_ORDER; do
-    case "$mod" in
-      cpu)
-        [ "$SHOW_CPU" = "true" ] || continue
-        wb_mod="cpu"
-        case "$ZONE_CPU" in
-          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-        esac
-        ;;
-      memory)
-        [ "$SHOW_MEM" = "true" ] || continue
-        wb_mod="memory"
-        case "$ZONE_MEM" in
-          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-        esac
-        ;;
-      disk)
-        [ "$SHOW_DISK" = "true" ] || continue
-        wb_mod="disk"
-        case "$ZONE_DISK" in
-          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-        esac
-        ;;
-      media)
-        [ "$SHOW_MEDIA" = "true" ] || continue
-        wb_mod="custom/media"
-        case "$ZONE_MEDIA" in
-          left)   left_tel="$(jq -cn --argjson a "$left_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          center) center_tel="$(jq -cn --argjson a "$center_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-          *)      right_tel="$(jq -cn --argjson a "$right_tel" --arg m "$wb_mod" '$a + [$m]')" ;;
-        esac
-        ;;
-    esac
-  done
+  # Map Bar Studio module IDs directly to Waybar module names across Left / Center / Right
+  local zones_json
+  zones_json="$(jq -c '
+    def wb_name($k):
+      if $k == "launcher" then "custom/launcher"
+      elif $k == "workspaces" then "hyprland/workspaces"
+      elif $k == "window" then "hyprland/window"
+      elif $k == "clock" then "clock"
+      elif $k == "media" then "custom/media"
+      elif $k == "cpu" then "cpu"
+      elif $k == "memory" then "memory"
+      elif $k == "disk" then "disk"
+      elif $k == "gpu" then "custom/gpu"
+      elif $k == "temperature" then "temperature"
+      elif $k == "network" then "network"
+      elif $k == "bluetooth" then "bluetooth"
+      elif $k == "brightness" then "custom/brightness"
+      elif $k == "volume" then "pulseaudio"
+      elif $k == "tray" then "tray"
+      elif $k == "notif" then "custom/notif"
+      elif $k == "control" then "custom/control"
+      elif $k == "power" then "custom/power"
+      else empty end;
+    (.bar_layout // {
+      left: ["launcher","workspaces","window","cpu","memory"],
+      center: ["clock"],
+      right: ["media","disk","volume","notif","control","power"],
+      hidden: ["tray","gpu","temperature","network","bluetooth","brightness"]
+    }) as $bl |
+    {
+      left: [($bl.left // [])[] | wb_name(.)],
+      center: [($bl.center // [])[] | wb_name(.)],
+      right: [($bl.right // [])[] | wb_name(.)]
+    }
+  ' "$SETTINGS_FILE" 2>/dev/null || echo '{"left":["custom/launcher","hyprland/workspaces","hyprland/window"],"center":["clock"],"right":["pulseaudio","custom/notif","custom/control","custom/power"]}')"
 
-  if [ "$(jq 'length' <<< "$left_tel")" -gt 0 ]; then
-    left_arr="$(jq -cn --argjson a "$left_arr" --argjson t "$left_tel" '$a + ["custom/sep-left"] + $t')"
-  fi
-  if [ "$(jq 'length' <<< "$center_tel")" -gt 0 ]; then
-    center_arr="$(jq -cn --argjson a "$center_arr" --argjson t "$center_tel" '$a + $t')"
-  fi
-  local sys_right='["pulseaudio","custom/notif","custom/control","custom/power"]'
-  if [ "$SHOW_TRAY" = "true" ]; then
-    sys_right='["pulseaudio","tray","custom/notif","custom/control","custom/power"]'
-  fi
-  if [ "$(jq 'length' <<< "$right_tel")" -gt 0 ]; then
-    right_pre="$(jq -cn --argjson t "$right_tel" --argjson s "$sys_right" '$t + ["custom/sep-right"] + $s')"
-  else
-    right_pre="$sys_right"
-  fi
+  local left_arr center_arr right_arr
+  left_arr="$(jq -c '.left' <<< "$zones_json")"
+  center_arr="$(jq -c '.center' <<< "$zones_json")"
+  right_arr="$(jq -c '.right' <<< "$zones_json")"
 
   # Workspace widget style
   local ws_obj
@@ -665,6 +921,9 @@ generate_waybar_config() {
       ;;
   esac
 
+  local cpu_hwmon
+  cpu_hwmon="$(detect_cpu_hwmon_path)"
+
   local clock_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ACCENT_HEX}'>󰥔</span>  {:${full_date}}"
   local cal_months="<span color='${ACCENT_HEX}'><b>{}</b></span>"
   local cal_days="<span color='${FG_HEX}'>{}</span>"
@@ -675,55 +934,78 @@ generate_waybar_config() {
   local disk_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${PURPLE_HEX}'>󰋊</span> {percentage_used:2}%"
   local vol_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>{icon}</span> {volume:3}%"
   local mute_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'>󰝟</span> <span foreground='${ALERT_HEX}'>MUTE</span>"
+  local temp_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ACCENT_HEX}'></span> {temperatureC}°C"
+  local temp_crit_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'></span> {temperatureC}°C"
+  local net_wifi_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${BLUE_HEX}'>󰖩</span> {essid}"
+  local net_eth_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${BLUE_HEX}'>󰈀</span> Eth"
+  local net_disc_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'>󰖪</span> Off"
+  local bt_on_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>󰂯</span> {status}"
+  local bt_conn_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>󰂱</span> {device_alias}"
+  local bt_off_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${MUTED_HEX}'>󰂲</span> Off"
 
-  local clock_obj
-  clock_obj="$(jq -cn \
-    --arg fmt "$clock_fmt" \
+  local shared_modules
+  shared_modules="$(jq -cn \
+    --argjson ws "$ws_obj" \
+    --arg clock_fmt "$clock_fmt" \
     --arg months "$cal_months" \
     --arg days "$cal_days" \
     --arg weekdays "$cal_weekdays" \
     --arg today "$cal_today" \
-    '{
-      interval: 1,
-      locale: "en_US.UTF-8",
-      format: $fmt,
-      "tooltip-format": "<tt><small>{calendar}</small></tt>",
-      calendar: {
-        mode: "month",
-        "weeks-pos": "",
-        "on-scroll": 1,
-        format: {
-          months: $months,
-          days: $days,
-          weekdays: $weekdays,
-          today: $today
-        }
-      },
-      "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-cal"
-    }')"
-
-  jq -cn \
-    --argjson h "$bar_h" \
-    --argjson mx "$bar_mx" \
-    --argjson ml "$left_arr" \
-    --argjson mc "$center_arr" \
-    --argjson mr "$right_pre" \
-    --argjson ws "$ws_obj" \
-    --argjson clk "$clock_obj" \
     --arg cpu_fmt "$cpu_fmt" \
     --arg mem_fmt "$mem_fmt" \
     --arg disk_fmt "$disk_fmt" \
     --arg vol_fmt "$vol_fmt" \
     --arg mute_fmt "$mute_fmt" \
+    --arg cpu_hwmon "$cpu_hwmon" \
+    --arg temp_fmt "$temp_fmt" \
+    --arg temp_crit_fmt "$temp_crit_fmt" \
+    --arg net_wifi_fmt "$net_wifi_fmt" \
+    --arg net_eth_fmt "$net_eth_fmt" \
+    --arg net_disc_fmt "$net_disc_fmt" \
+    --arg bt_on_fmt "$bt_on_fmt" \
+    --arg bt_conn_fmt "$bt_conn_fmt" \
+    --arg bt_off_fmt "$bt_off_fmt" \
     '{
-      height: $h,
-      "margin-left": $mx,
-      "margin-right": $mx,
-      "modules-left": $ml,
-      "modules-center": $mc,
-      "modules-right": $mr,
+      "custom/launcher": {
+        format: "",
+        "tooltip-format": "App Launcher (Left) · Hub (Right)",
+        "on-click": "rofi -show drun -theme \"$HOME/.config/rofi/launcher.rasi\"",
+        "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
+      },
       "hyprland/workspaces": $ws,
-      clock: $clk,
+      "hyprland/window": {
+        format: "{class}",
+        "max-length": 18,
+        "separate-outputs": true,
+        rewrite: { "": "Desktop" }
+      },
+      clock: {
+        interval: 1,
+        locale: "en_US.UTF-8",
+        format: $clock_fmt,
+        "tooltip-format": "<tt><small>{calendar}</small></tt>",
+        calendar: {
+          mode: "month",
+          "weeks-pos": "",
+          "on-scroll": 1,
+          format: {
+            months: $months,
+            days: $days,
+            weekdays: $weekdays,
+            today: $today
+          }
+        },
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-cal"
+      },
+      "custom/media": {
+        "return-type": "json",
+        exec: "$HOME/.config/waybar/scripts/bar-media.sh",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-media",
+        "on-click-right": "playerctl play-pause",
+        "on-click-middle": "playerctl previous",
+        "on-scroll-up": "playerctl next",
+        "on-scroll-down": "playerctl previous"
+      },
       cpu: {
         interval: 2,
         format: $cpu_fmt,
@@ -744,6 +1026,47 @@ generate_waybar_config() {
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys disk",
         "on-click-right": "alacritty -e yazi \"$HOME\""
       },
+      "custom/gpu": {
+        interval: 3,
+        "return-type": "json",
+        exec: "$HOME/.config/waybar/scripts/bar-gpu.sh",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys"
+      },
+      temperature: {
+        interval: 3,
+        "hwmon-path": $cpu_hwmon,
+        "critical-threshold": 82,
+        format: $temp_fmt,
+        "format-critical": $temp_crit_fmt,
+        "tooltip-format": "CPU Temperature: {temperatureC}°C",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys"
+      },
+      network: {
+        interval: 5,
+        "format-wifi": $net_wifi_fmt,
+        "format-ethernet": $net_eth_fmt,
+        "format-disconnected": $net_disc_fmt,
+        "tooltip-format": "{ifname}: {ipaddr}/{cidr}\nDown: {bandwidthDownBytes} · Up: {bandwidthUpBytes}",
+        "on-click": "$HOME/.config/eww-wayland/scripts/control-ctl.sh net-config"
+      },
+      bluetooth: {
+        format: $bt_on_fmt,
+        "format-connected": $bt_conn_fmt,
+        "format-disabled": $bt_off_fmt,
+        "format-off": $bt_off_fmt,
+        "tooltip-format": "{controller_alias}\t{controller_address}\n{num_connections} connected",
+        "tooltip-format-connected": "{controller_alias}\n{device_enumerate}",
+        "tooltip-format-enumerate-connected": "{device_alias} ({device_address})",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control bt"
+      },
+      "custom/brightness": {
+        interval: 2,
+        "return-type": "json",
+        exec: "$HOME/.config/waybar/scripts/bar-brightness.sh",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control",
+        "on-scroll-up": "$HOME/.config/eww-wayland/scripts/osd.sh bright-up",
+        "on-scroll-down": "$HOME/.config/eww-wayland/scripts/osd.sh bright-down"
+      },
       pulseaudio: {
         "scroll-step": 5,
         format: $vol_fmt,
@@ -752,21 +1075,91 @@ generate_waybar_config() {
         "tooltip-format": "{desc} ({volume}%)\nLeft: Audio Mixer · Right: Mute · Scroll: Volume",
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-audio",
         "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+      },
+      tray: {
+        "icon-size": 16,
+        spacing: 8
+      },
+      "custom/notif": {
+        interval: 2,
+        "return-type": "json",
+        exec: "$HOME/.config/waybar/scripts/bar-notif.sh",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-notif",
+        "on-click-right": "dunstctl set-paused toggle"
+      },
+      "custom/control": {
+        format: "󰕮",
+        "tooltip-format": "Control Center (Left) · Hub (Right)",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control",
+        "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
+      },
+      "custom/power": {
+        format: "⏻",
+        "tooltip-format": "Session & Power Menu",
+        "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-power"
       }
-    }' | write_file_atomic "$WAYBAR_MAIN_JSON"
+    }')"
 
-  jq -cn \
-    --argjson h "$huion_h" \
+  local main_bar huion_bar
+  main_bar="$(jq -cn \
+    --arg pos "$BAR_POSITION" \
+    --argjson h "$bar_h" \
     --argjson mx "$bar_mx" \
-    --argjson ws "$ws_obj" \
-    --argjson clk "$clock_obj" \
+    --argjson mt "$bar_mt" \
+    --argjson mb "$bar_mb" \
+    --argjson sp "$bar_spacing" \
+    --argjson ml "$left_arr" \
+    --argjson mc "$center_arr" \
+    --argjson mr "$right_arr" \
+    --argjson mods "$shared_modules" \
     '{
+      name: "main",
+      output: "DP-2",
+      layer: "top",
+      position: $pos,
       height: $h,
+      "margin-top": $mt,
+      "margin-bottom": $mb,
       "margin-left": $mx,
       "margin-right": $mx,
-      "hyprland/workspaces": $ws,
-      clock: $clk
-    }' | write_file_atomic "$WAYBAR_HUION_JSON"
+      spacing: $sp,
+      "fixed-center": true,
+      "modules-left": $ml,
+      "modules-center": $mc,
+      "modules-right": $mr
+    } + $mods')"
+
+  huion_bar="$(jq -cn \
+    --arg pos "$BAR_POSITION" \
+    --argjson h "$huion_h" \
+    --argjson mx "$bar_mx" \
+    --argjson mt "$bar_mt" \
+    --argjson mb "$bar_mb" \
+    --argjson sp "$bar_spacing" \
+    --argjson ml "$left_arr" \
+    --argjson mc "$center_arr" \
+    --argjson mr "$right_arr" \
+    --argjson mods "$shared_modules" \
+    '{
+      name: "huion",
+      output: "HDMI-A-1",
+      layer: "top",
+      position: $pos,
+      height: $h,
+      "margin-top": $mt,
+      "margin-bottom": $mb,
+      "margin-left": $mx,
+      "margin-right": $mx,
+      spacing: $sp,
+      "fixed-center": true,
+      "modules-left": $ml,
+      "modules-center": $mc,
+      "modules-right": $mr
+    } + $mods')"
+
+  printf '%s\n' "$main_bar" | write_file_atomic "$WAYBAR_MAIN_JSON"
+  printf '%s\n' "$huion_bar" | write_file_atomic "$WAYBAR_HUION_JSON"
+  jq -cn --argjson m "$main_bar" --argjson h "$huion_bar" '[$m, $h]' | write_file_atomic "$WAYBAR_CONFIG_JSON"
 }
 
 generate_bar_colors_env() {
@@ -787,7 +1180,11 @@ EOF
 
 generate_hypr_override() {
   load_vars
-  local anim_speed anim_out active_hex inactive_hex huion_line="" tablet_line=""
+  local anim_speed anim_out active_hex inactive_hex
+  local monitor_block="" tablet_block="" cursor_env_block=""
+  local tablet_name
+  tablet_name="$(detect_huion_tablet_name)"
+
   # Map anim_duration (60..300ms) -> Hyprland decisecond speed (1.2..6.0)
   anim_speed="$(awk -v ms="$ANIM_DURATION" 'BEGIN { v = ms / 50.0; if (v < 1.0) v = 1.0; if (v > 6.0) v = 6.0; printf "%.1f", v }')"
   anim_out="$(awk -v ms="$ANIM_DURATION" 'BEGIN { v = (ms / 50.0) * 0.85; if (v < 0.8) v = 0.8; if (v > 5.0) v = 5.0; printf "%.1f", v }')"
@@ -796,36 +1193,89 @@ generate_hypr_override() {
   [ "${#active_hex}" -ne 6 ] && active_hex="ded6cc"
   [ "${#inactive_hex}" -ne 6 ] && inactive_hex="262424"
 
-  if [ -r "$HUION_STATE_FILE" ]; then
-    local hs
-    IFS= read -r hs < "$HUION_STATE_FILE" || hs=""
-    if [ "$hs" = "disabled" ]; then
-      huion_line="monitor = HDMI-A-1, disable"
-    elif [ "$hs" = "active" ]; then
-      huion_line="monitor = HDMI-A-1, 1920x1080@60, auto-right, 1"
-    fi
+  # Only export HYPRCURSOR_THEME when the selected theme actually ships hyprcursors/
+  if cursor_has_hyprcursor "$CURSOR_THEME"; then
+    cursor_env_block="env = XCURSOR_THEME,${CURSOR_THEME}
+env = XCURSOR_SIZE,${CURSOR_SIZE}
+env = HYPRCURSOR_THEME,${CURSOR_THEME}
+env = HYPRCURSOR_SIZE,${CURSOR_SIZE}"
+  else
+    cursor_env_block="env = XCURSOR_THEME,${CURSOR_THEME}
+env = XCURSOR_SIZE,${CURSOR_SIZE}
+env = HYPRCURSOR_SIZE,${CURSOR_SIZE}
+exec-once = hyprctl setcursor ${CURSOR_THEME} ${CURSOR_SIZE}"
   fi
 
-  if [ -r "$HUION_TABLET_OUT_FILE" ]; then
-    local hto
-    IFS= read -r hto < "$HUION_TABLET_OUT_FILE" || hto=""
-    case "$hto" in
-      HDMI-A-1|DP-2) tablet_line="input:tablet:output = ${hto}" ;;
+  local disp_mode="" hs=""
+  [ -r "$HUION_DISPLAY_MODE_FILE" ] && IFS= read -r disp_mode < "$HUION_DISPLAY_MODE_FILE" || disp_mode=""
+  [ -r "$HUION_STATE_FILE" ] && IFS= read -r hs < "$HUION_STATE_FILE" || hs=""
+
+  if [ "$hs" = "disabled" ]; then
+    monitor_block="monitor = DP-2, 1920x1080@179.96, 0x0, 1
+monitor = HDMI-A-1, disable"
+  else
+    case "$disp_mode" in
+      mirror)
+        monitor_block="monitor = DP-2, 1920x1080@179.96, 0x0, 1
+monitor = HDMI-A-1, 1920x1080@60, auto, 1, mirror, DP-2"
+        ;;
+      huion-only)
+        monitor_block="monitor = HDMI-A-1, 1920x1080@60, 0x0, 1
+monitor = DP-2, disable"
+        ;;
+      extend|"")
+        if [ "$hs" = "active" ] || [ "$disp_mode" = "extend" ]; then
+          monitor_block="monitor = DP-2, 1920x1080@179.96, 0x0, 1
+monitor = HDMI-A-1, 1920x1080@60, 1920x0, 1"
+        fi
+        ;;
     esac
-  elif [ -r "$HUION_MAPPED_FILE" ]; then
-    local hm
-    IFS= read -r hm < "$HUION_MAPPED_FILE" || hm=""
-    [ "$hm" = "true" ] && tablet_line="input:tablet:output = HDMI-A-1"
   fi
+
+  local hto="" hrot="0" tab_transform=0 tab_lh="false"
+  if [ -r "$HUION_TABLET_OUT_FILE" ]; then
+    IFS= read -r hto < "$HUION_TABLET_OUT_FILE" || hto=""
+  elif [ -r "$HUION_MAPPED_FILE" ]; then
+    local hm=""
+    IFS= read -r hm < "$HUION_MAPPED_FILE" || hm=""
+    [ "$hm" = "true" ] && hto="HDMI-A-1"
+  fi
+  if [ -r "$HUION_ROTATION_FILE" ]; then
+    IFS= read -r hrot < "$HUION_ROTATION_FILE" || hrot="0"
+  fi
+  if [ "$hrot" = "180" ]; then
+    tab_transform=2
+    tab_lh="true"
+  fi
+
+  case "$hto" in
+    HDMI-A-1|DP-2)
+      tablet_block="input:tablet:output = ${hto}
+input:tablet:transform = ${tab_transform}
+input:tablet:left_handed = ${tab_lh}
+device {
+    name = ${tablet_name}
+    output = ${hto}
+    transform = ${tab_transform}
+    left_handed = ${tab_lh}
+}"
+      ;;
+    *)
+      tablet_block="input:tablet:transform = ${tab_transform}
+input:tablet:left_handed = ${tab_lh}
+device {
+    name = ${tablet_name}
+    transform = ${tab_transform}
+    left_handed = ${tab_lh}
+}"
+      ;;
+  esac
 
   write_file_atomic "$HYPR_OVR" <<EOF
 # Auto-generated by eww-wayland/scripts/settings-ctl.sh
 # Sourced at the end of hyprland.conf to persist Hub settings across reloads/reboots.
 
-env = XCURSOR_THEME,${CURSOR_THEME}
-env = XCURSOR_SIZE,${CURSOR_SIZE}
-env = HYPRCURSOR_THEME,${CURSOR_THEME}
-env = HYPRCURSOR_SIZE,${CURSOR_SIZE}
+${cursor_env_block}
 
 general {
     col.active_border = rgba(${active_hex}ff)
@@ -843,10 +1293,10 @@ animations {
     animation = fade, 1, ${anim_speed}, arzonEase
     animation = workspaces, 1, ${anim_speed}, arzonEase, slide
 }
-${huion_line:+
-${huion_line}}
-${tablet_line:+
-${tablet_line}}
+${monitor_block:+
+${monitor_block}}
+${tablet_block:+
+${tablet_block}}
 EOF
 }
 
@@ -858,6 +1308,9 @@ generate_alacritty_theme() {
 
   write_file_atomic "$ALACRITTY_THEME" <<EOF
 # Auto-generated by eww-wayland/scripts/settings-ctl.sh
+[font]
+normal = { family = "${FONT_FAMILY}" }
+
 [colors.primary]
 background = "#${BG_HEX#\#}"
 foreground = "${FG_HEX}"
@@ -1008,13 +1461,25 @@ reload_dunst() {
   command -v dunstctl >/dev/null 2>&1 && timeout 2 dunstctl reload >/dev/null 2>&1 || true
 }
 
+apply_gtk_font() {
+  load_vars
+  if command -v gsettings >/dev/null 2>&1; then
+    timeout 2 gsettings set org.gnome.desktop.interface font-name "${FONT_FAMILY} 10" 2>/dev/null || true
+    timeout 2 gsettings set org.gnome.desktop.interface monospace-font-name "${FONT_FAMILY} 10" 2>/dev/null || true
+  fi
+}
+
 reload_waybar() {
   exec 8>"$WAYBAR_LOCK"
   flock -w 4 8 || return 0
 
-  # Clean fast restart guarantees included JSONC + imported CSS files always reload
+  # Ensure dynamically generated unified config exists before spawning
+  [ -s "$WAYBAR_CONFIG_JSON" ] || generate_waybar_config
+
+  # Clean fast restart guarantees structural JSON + CSS + module changes always reload
   pkill -TERM -x ".waybar-wrapped" 2>/dev/null || true
   pkill -TERM -x "waybar" 2>/dev/null || true
+  pkill -TERM -f "waybar/scripts/bar-media\.sh" 2>/dev/null || true
   for _ in $(seq 1 15); do
     pgrep -x ".waybar-wrapped" >/dev/null 2>&1 || pgrep -x "waybar" >/dev/null 2>&1 || break
     sleep 0.08
@@ -1024,7 +1489,10 @@ reload_waybar() {
     pkill -9 -x "waybar" 2>/dev/null || true
     sleep 0.05
   fi
-  spawn_detached waybar -c "$WAYBAR_DIR/config.jsonc" -s "$WAYBAR_DIR/style.css"
+  if pgrep -f "waybar/scripts/bar-media\.sh" >/dev/null 2>&1; then
+    pkill -9 -f "waybar/scripts/bar-media\.sh" 2>/dev/null || true
+  fi
+  spawn_detached waybar -c "$WAYBAR_CONFIG_JSON" -s "$WAYBAR_DIR/style.css"
   exec 8>&-
 }
 
@@ -1057,14 +1525,21 @@ apply_cursor() {
   load_vars
   generate_hypr_override
 
-  local icons_def="$HOME/.icons/default/index.theme"
-  mkdir -p "$HOME/.icons/default"
-  write_file_atomic "$icons_def" <<EOF
+  # Update both XCursor default index files atomically (replaces Nix store symlinks cleanly)
+  local icons_def
+  for icons_def in "$HOME/.icons/default/index.theme" "$HOME/.local/share/icons/default/index.theme"; do
+    write_file_atomic "$icons_def" <<EOF
 [Icon Theme]
+Name=Default
+Comment=Default Cursor Theme
 Inherits=${CURSOR_THEME}
 EOF
+  done
 
+  # Apply live in Hyprland compositor (supports both XCursor and Hyprcursor themes)
   timeout 2 hyprctl setcursor "$CURSOR_THEME" "$CURSOR_SIZE" >/dev/null 2>&1 || true
+
+  # Apply live for GTK3/GTK4/portal clients via GSettings
   if command -v gsettings >/dev/null 2>&1; then
     timeout 2 gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME" 2>/dev/null || true
     timeout 2 gsettings set org.gnome.desktop.interface cursor-size "$CURSOR_SIZE" 2>/dev/null || true
@@ -1113,8 +1588,15 @@ update_json_key() {
   ensure_settings
   case "$key" in
     preset)
-      case "$val" in islands|hud) val="islands" ;; *) val="minimal" ;; esac
+      case "$val" in
+        minimal|islands|docked|compact|pills) ;;
+        hud) val="islands" ;;
+        *)   val="minimal" ;;
+      esac
       updated="$(jq -c --arg v "$val" '.preset = $v' "$SETTINGS_FILE" 2>/dev/null || true)" ;;
+    bar_position)
+      case "$val" in top|bottom) ;; *) val="top" ;; esac
+      updated="$(jq -c --arg v "$val" '.bar_position = $v' "$SETTINGS_FILE" 2>/dev/null || true)" ;;
     color_scheme)
       local uw="false"
       [ "$val" = "wallpaper" ] && uw="true"
@@ -1122,7 +1604,21 @@ update_json_key() {
     ws_style)
       case "$val" in numbers|dots|pill) ;; *) val="numbers" ;; esac
       updated="$(jq -c --arg v "$val" '.ws_style = $v' "$SETTINGS_FILE" 2>/dev/null || true)" ;;
-    show_tray|show_cpu|show_memory|show_disk|show_media|clock_24h|clock_seconds|use_wallpaper_colors)
+    show_tray)
+      updated="$(jq -c --arg val "$val" '
+        (if $val == "toggle" then ((.show_tray // false) | not) else ($val == "true") end) as $next |
+        .show_tray = $next |
+        .bar_layout.left   = ((.bar_layout.left   // []) | map(select(. != "tray"))) |
+        .bar_layout.center = ((.bar_layout.center // []) | map(select(. != "tray"))) |
+        .bar_layout.right  = ((.bar_layout.right  // []) | map(select(. != "tray"))) |
+        .bar_layout.hidden = ((.bar_layout.hidden // []) | map(select(. != "tray"))) |
+        if $next then
+          .bar_layout.right += ["tray"]
+        else
+          .bar_layout.hidden += ["tray"]
+        end
+      ' "$SETTINGS_FILE" 2>/dev/null || true)" ;;
+    show_cpu|show_memory|show_disk|show_media|clock_24h|clock_seconds|use_wallpaper_colors)
       if [ "$val" = "toggle" ]; then
         updated="$(jq -c --arg k "$key" '.[$k] = ((if .[$k] == null then false else .[$k] end) | not)' "$SETTINGS_FILE" 2>/dev/null || true)"
       else
@@ -1142,14 +1638,22 @@ update_json_key() {
 apply_for_key() {
   local key="$1"
   case "$key" in
-    preset|ws_style|show_tray|show_cpu|show_memory|show_disk|show_media|telemetry_zones|telemetry_order|clock_24h|clock_seconds|date_format)
+    preset|bar_position|ws_style|show_tray|show_cpu|show_memory|show_disk|show_media|bar_layout|telemetry_zones|telemetry_order|clock_24h|clock_seconds|date_format)
       generate_bar_colors_env
       generate_waybar_override_css
       generate_waybar_config
       reload_waybar
       push_eww_state
       ;;
-    color_scheme|glass_opacity|font_family|use_wallpaper_colors)
+    font_family)
+      generate_theme_scss
+      generate_dunst_override
+      apply_gtk_font
+      reload_waybar
+      reload_dunst
+      reload_eww true
+      ;;
+    color_scheme|glass_opacity|use_wallpaper_colors)
       generate_theme_scss
       generate_dunst_override
       apply_hyprland_overrides
@@ -1176,6 +1680,7 @@ apply_for_key() {
     *)
       generate_theme_scss
       generate_dunst_override
+      apply_gtk_font
       apply_hyprland_overrides
       reload_waybar
       reload_dunst
@@ -1357,9 +1862,11 @@ case "$cmd" in
       hypr)   apply_hyprland_overrides ;;
       dunst)  generate_dunst_override; reload_dunst ;;
       cursor) apply_cursor ;;
+      font)   generate_theme_scss; generate_dunst_override; apply_gtk_font; reload_waybar; reload_dunst; reload_eww true ;;
       *)
         generate_theme_scss
         generate_dunst_override
+        apply_gtk_font
         apply_hyprland_overrides
         apply_cursor
         reload_waybar
@@ -1373,10 +1880,11 @@ case "$cmd" in
     write_settings_atomic "$(jq -cn --argjson def "$DEFAULTS_JSON" '$def')"
     generate_theme_scss
     generate_dunst_override
+    apply_gtk_font
     apply_hyprland_overrides
     apply_cursor
     reload_waybar
     reload_dunst
-    reload_eww
+    reload_eww true
     ;;
 esac
