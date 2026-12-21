@@ -178,15 +178,27 @@
   (box :class "bt-row music-row" :space-evenly false :hexpand true :spacing 6
     (button :class "music-play-hit"
             :hexpand true
-            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh play '${track.url}' '${track.title}' '${track.artist}' '${track.thumb}' </dev/null >/dev/null 2>&1"
-      (box :orientation "v" :space-evenly false :hexpand true :valign "center"
-        (label :class "bt-name" :halign "start" :limit-width 28 :text {track.title})
-        (label :class "tile-sub" :halign "start" :limit-width 28 :text {track.artist})))
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh play-id '${track.id}' </dev/null >/dev/null 2>&1"
+      (box :space-evenly false :hexpand true :spacing 8 :valign "center"
+        (box :class "music-thumb"
+             :valign "center"
+             :space-evenly false
+             :style {track.art != "" ? "background-image: url('${track.art}'); background-size: cover; background-position: center;" : ""}
+          (label :visible {track.art == ""}
+                 :class "music-thumb-fallback"
+                 :halign "center"
+                 :valign "center"
+                 :hexpand true
+                 :vexpand true
+                 :text "󰎈"))
+        (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+          (label :class "bt-name" :halign "start" :limit-width 23 :text {track.title})
+          (label :class "tile-sub" :halign "start" :limit-width 23 :text {track.artist}))))
     (button :class "music-mini-btn"
-            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh queue '${track.url}' '${track.title}' </dev/null >/dev/null 2>&1"
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh queue-id '${track.id}' </dev/null >/dev/null 2>&1"
       "+")
     (button :class {track.fav ? "music-mini-btn active" : "music-mini-btn"}
-            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh fav-toggle '${track.id}' '${track.title}' '${track.artist}' '${track.url}' '${track.thumb}' </dev/null >/dev/null 2>&1"
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh fav-id '${track.id}' </dev/null >/dev/null 2>&1"
       {track.fav ? "★" : "☆"})))
 
 (defwidget media-pill []

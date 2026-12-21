@@ -52,8 +52,32 @@ window * {
   color: $arzon-alert;
 }
 
+.art-frame {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
 .music-row {
   padding: 5px 8px;
+}
+
+.music-thumb {
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 7px;
+  background-color: $arzon-surface;
+  border: 1px solid $arzon-border-soft;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.music-thumb-fallback {
+  min-width: 38px;
+  min-height: 38px;
+  font-size: 15px;
+  color: $arzon-muted;
 }
 
 .music-play-hit {

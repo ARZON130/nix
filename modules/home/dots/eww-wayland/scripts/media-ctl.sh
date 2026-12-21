@@ -3,6 +3,7 @@
 # - MPRIS player selector & playback controls (mpv, firefox, kdeconnect, etc.)
 # - Inline YouTube Music search (yt-dlp ytsearch8)
 # - Liked Music sync (yt-dlp + Firefox cookies copied to /tmp to avoid DB lock) + ~/Music fallback
+# - Async square-cropped 160x160 local cover cache (~/.cache/arzon/music-thumbs/)
 # - Background mpv playback (--no-video + mpv-mpris + IPC socket for queue/shuffle/next)
 set -u
 export LC_NUMERIC=C
@@ -13,19 +14,21 @@ EWW_CFG="${ARZON_EWW_WL_CFG:-$HOME/.config/eww-wayland}"
 [ -d "$EWW_CFG" ] || EWW_CFG="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
+THUMB_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon/music-thumbs"
 PLAYER_FILE="$STATE_DIR/media-player"
+CURRENT_ART_FILE="$STATE_DIR/media-current-art"
 LIB_FILE="$STATE_DIR/music-library.json"
 FAV_FILE="$STATE_DIR/music-favorites.json"
 SEARCH_FILE="/tmp/arzon-wl-music-search.json"
 FILTER_FILE="/tmp/arzon-wl-music-filter"
 STATUS_FILE="/tmp/arzon-wl-music-status"
 BUSY_FILE="/tmp/arzon-wl-music-busy"
+PREFETCH_LOCK="/tmp/arzon-wl-thumb-prefetch.lock"
+PREFETCH_AGAIN="/tmp/arzon-wl-thumb-prefetch.again"
 MPV_PID_FILE="/tmp/arzon-wl-mpv.pid"
 MPV_SOCK="/tmp/arzon-mpv.sock"
-MPV_ART_FILE="/tmp/arzon-mpv-art"
-ART_DIR="/tmp/arzon-eww-art"
 
-mkdir -p "$STATE_DIR" "$ART_DIR" "$HOME/Music"
+mkdir -p "$STATE_DIR" "$THUMB_CACHE_DIR" "$HOME/Music"
 
 spawn_detached() {
   if command -v setsid >/dev/null 2>&1; then
@@ -46,6 +49,128 @@ ensure_files() {
   [ -s "$SEARCH_FILE" ] || printf '[]\n' > "$SEARCH_FILE"
 }
 
+# Derive a safe, deterministic cache key (<id>.jpg) from a track id or URL.
+thumb_key_for() {
+  local tid="${1:-}" url="${2:-}" vid=""
+  case "$tid" in
+    yt:*)
+      vid="${tid#yt:}"
+      vid="$(printf '%s' "$vid" | tr -cd 'A-Za-z0-9_-')"
+      [ -n "$vid" ] && { printf '%s' "$vid"; return 0; }
+      ;;
+    local:*)
+      local rest="${tid#local:}"
+      # If already a hashed local id (16 hex chars), reuse it directly; else hash the path
+      if [[ "$rest" =~ ^[0-9a-f]{16}$ ]]; then
+        printf 'local-%s' "$rest"
+      else
+        printf 'local-%s' "$(printf '%s' "$rest" | sha256sum | cut -c1-16)"
+      fi
+      return 0
+      ;;
+  esac
+
+  # Extract YouTube video ID from URL if present
+  if [[ "$url" =~ [\?\&]v=([A-Za-z0-9_-]{6,}) ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+  elif [[ "$url" =~ youtu\.be/([A-Za-z0-9_-]{6,}) ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+
+  local seed="${url:-$tid}"
+  [ -n "$seed" ] || return 1
+  printf 'local-%s' "$(printf '%s' "$seed" | sha256sum | cut -c1-16)"
+}
+
+thumb_path_for() {
+  local key
+  key="$(thumb_key_for "${1:-}" "${2:-}")" || return 1
+  printf '%s/%s.jpg' "$THUMB_CACHE_DIR" "$key"
+}
+
+# Crop any aspect ratio (including 4:3 letterboxed 480x360/640x480 YT thumbs) to a crisp 160x160 square JPEG.
+crop_square_jpg() {
+  local src="$1" dst="$2" tmp_jpg
+  [ -s "$src" ] || return 1
+  tmp_jpg="${dst}.tmp.$$.jpg"
+  if command -v ffmpeg >/dev/null 2>&1; then
+    if timeout 8 ffmpeg -v error -nostdin -y -i "$src" \
+      -vf "crop=if(eq(iw\,480)*eq(ih\,360)\,270\,if(eq(iw\,640)*eq(ih\,480)\,360\,min(iw\,ih))):if(eq(iw\,480)*eq(ih\,360)\,270\,if(eq(iw\,640)*eq(ih\,480)\,360\,min(iw\,ih))),scale=160:160:flags=lanczos" \
+      -frames:v 1 -q:v 3 "$tmp_jpg" </dev/null >/dev/null 2>&1 && [ -s "$tmp_jpg" ]; then
+      mv -f "$tmp_jpg" "$dst"
+      return 0
+    fi
+    rm -f "$tmp_jpg"
+  fi
+  # Fallback: copy raw image if ffmpeg failed on an exotic format
+  cp -f "$src" "$tmp_jpg" 2>/dev/null && [ -s "$tmp_jpg" ] && mv -f "$tmp_jpg" "$dst" && return 0
+  rm -f "$tmp_jpg"
+  return 1
+}
+
+fetch_one_thumb() {
+  local tid="${1:-}" url="${2:-}" thumb_url="${3:-}"
+  local key dst noart
+  key="$(thumb_key_for "$tid" "$url")" || return 1
+  dst="${THUMB_CACHE_DIR}/${key}.jpg"
+  noart="${THUMB_CACHE_DIR}/${key}.noart"
+
+  [ -s "$dst" ] && return 0
+
+  # Local audio file: extract embedded cover art via ffmpeg (if present)
+  if [[ "$tid" == local:* ]] || [ -f "$url" ]; then
+    [ -f "$noart" ] && return 1
+    local src_file="$url"
+    [ -f "$src_file" ] || src_file="${tid#local:}"
+    [ -f "$src_file" ] || { touch "$noart"; return 1; }
+    if command -v ffmpeg >/dev/null 2>&1; then
+      local tmp_jpg="${dst}.tmp.$$.jpg"
+      if timeout 8 ffmpeg -v error -nostdin -y -i "$src_file" \
+        -an -map 0:v:0 \
+        -vf "crop=min(iw\,ih):min(iw\,ih),scale=160:160:flags=lanczos" \
+        -frames:v 1 -q:v 3 "$tmp_jpg" </dev/null >/dev/null 2>&1 && [ -s "$tmp_jpg" ]; then
+        mv -f "$tmp_jpg" "$dst"
+        return 0
+      fi
+      rm -f "$tmp_jpg"
+    fi
+    touch "$noart"
+    return 1
+  fi
+
+  # Remote YouTube / YouTube Music thumbnail: try provided URL first, then hqdefault fallback
+  local tmp_raw="/tmp/arzon-thumb-raw-${key}-$$.img"
+  local ok=false
+  if [ -n "$thumb_url" ]; then
+    if timeout 6 curl -fsSL --max-time 6 "$thumb_url" -o "$tmp_raw" 2>/dev/null && [ -s "$tmp_raw" ]; then
+      ok=true
+    else
+      rm -f "$tmp_raw"
+    fi
+  fi
+  if [ "$ok" != true ] && [[ "$key" != local-* ]]; then
+    local fallback_url="https://i.ytimg.com/vi/${key}/hqdefault.jpg"
+    if [ "$fallback_url" != "$thumb_url" ]; then
+      if timeout 6 curl -fsSL --max-time 6 "$fallback_url" -o "$tmp_raw" 2>/dev/null && [ -s "$tmp_raw" ]; then
+        ok=true
+      else
+        rm -f "$tmp_raw"
+      fi
+    fi
+  fi
+
+  if [ "$ok" = true ]; then
+    if crop_square_jpg "$tmp_raw" "$dst"; then
+      rm -f "$tmp_raw" "$noart"
+      return 0
+    fi
+    rm -f "$tmp_raw"
+  fi
+  return 1
+}
+
 active_player() {
   local pref="" players=() p
   mapfile -t players < <(timeout 1.5 playerctl -l 2>/dev/null || true)
@@ -62,22 +187,33 @@ active_player() {
 }
 
 scan_local_music_json() {
-  find "$HOME/Music" -maxdepth 3 -type f \
+  local items=() f h name tp
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    h="$(printf '%s' "$f" | sha256sum | cut -c1-16)"
+    name="$(basename "$f")"
+    name="${name%.*}"
+    tp="${THUMB_CACHE_DIR}/local-${h}.jpg"
+    items+=("$(jq -cn \
+      --arg id "local:${h}" \
+      --arg title "$name" \
+      --arg url "$f" \
+      --arg tp "$tp" \
+      '{id:$id, title:$title, artist:"Local Music", url:$url, thumb:"", thumb_path:$tp, source:"local"}')")
+  done < <(find "$HOME/Music" -maxdepth 3 -type f \
     \( -iname '*.mp3' -o -iname '*.flac' -o -iname '*.ogg' -o -iname '*.opus' -o -iname '*.m4a' -o -iname '*.wav' \) \
-    2>/dev/null | sort | head -n 120 | jq -R . | jq -cs '
-      map(
-        . as $p |
-        ($p | split("/") | last | sub("\\.[^.]+$"; "")) as $name |
-        {
-          id: ("local:" + $p),
-          title: $name,
-          artist: "Local Music",
-          url: $p,
-          thumb: "",
-          source: "local"
-        }
-      )
-    '
+    2>/dev/null | sort | head -n 120)
+
+  if [ "${#items[@]}" -eq 0 ]; then
+    printf '[]'
+  else
+    printf '%s\n' "${items[@]}" | jq -cs '.'
+  fi
+}
+
+cached_thumbs_map_json() {
+  find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' -printf '%f\n' 2>/dev/null \
+    | jq -R . | jq -cs 'map({key: ., value: true}) | from_entries'
 }
 
 emit_music_json() {
@@ -86,31 +222,51 @@ emit_music_json() {
   [ -f "$BUSY_FILE" ] && busy=true
   [ -r "$STATUS_FILE" ] && IFS= read -r status_msg < "$STATUS_FILE" || status_msg=""
   [ -r "$FILTER_FILE" ] && IFS= read -r filter_q < "$FILTER_FILE" || filter_q=""
-  local local_json
+  local local_json cached_map
   local_json="$(scan_local_music_json)"
+  cached_map="$(cached_thumbs_map_json)"
 
   jq -cn \
     --argjson busy "$busy" \
     --arg status_msg "$status_msg" \
     --arg filter_q "$filter_q" \
+    --arg tdir "$THUMB_CACHE_DIR" \
+    --argjson cached "$cached_map" \
     --slurpfile lib "$LIB_FILE" \
     --slurpfile fav "$FAV_FILE" \
     --slurpfile srch "$SEARCH_FILE" \
     --argjson loc "$local_json" '
+    def thumb_fname:
+      if (.thumb_path // "") != "" then
+        (.thumb_path | split("/") | last)
+      elif ((.id // "") | startswith("yt:")) then
+        ((.id | sub("^yt:"; "")) + ".jpg")
+      elif ((.id // "") | startswith("local:")) then
+        ("local-" + (.id | sub("^local:"; "")) + ".jpg")
+      else
+        ""
+      end;
+    def with_art:
+      (thumb_fname) as $fn |
+      (if $fn != "" then ($tdir + "/" + $fn) else "" end) as $tp |
+      . + {
+        thumb_path: $tp,
+        art: (if ($fn != "" and ($cached[$fn] == true)) then $tp else "" end)
+      };
     ($fav[0] // []) as $favs |
     ($favs | map(.id)) as $fav_ids |
     (($lib[0].tracks // []) + $loc) as $raw_lib |
     (reduce ($favs + $raw_lib)[] as $t ({seen:[], out:[]};
       if (.seen | index($t.id)) == null then
         .seen += [$t.id] |
-        .out += [$t + {fav: (($fav_ids | index($t.id)) != null)}]
+        .out += [($t | with_art) + {fav: (($fav_ids | index($t.id)) != null)}]
       else . end
     )).out as $merged |
     ($filter_q | ascii_downcase) as $fq |
     (if ($fq | length) > 0 then
       [$merged[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
      else $merged end) as $filtered |
-    [($srch[0] // [])[] | . + {fav: (($fav_ids | index(.id)) != null)}] as $sres |
+    [($srch[0] // [])[] | (with_art + {fav: (($fav_ids | index(.id)) != null)})] as $sres |
     {
       busy: $busy,
       status_msg: (if ($status_msg | length) > 0 then $status_msg
@@ -131,6 +287,115 @@ push_music_ui() {
   timeout 2 eww -c "$EWW_CFG" update "music_data=${payload}" >/dev/null 2>&1 || true
 }
 
+# Backfill thumb_path in music-library.json if any existing entries lack it.
+ensure_library_thumb_paths() {
+  [ -s "$LIB_FILE" ] || return 0
+  if jq -e '(.tracks // []) | any((.thumb_path // "") == "")' "$LIB_FILE" >/dev/null 2>&1; then
+    local tmp_lib
+    tmp_lib="$(mktemp "${LIB_FILE}.tmp.XXXXXX")"
+    if jq -c --arg tdir "$THUMB_CACHE_DIR" '
+      .tracks = [(.tracks // [])[] |
+        if (.thumb_path // "") != "" then .
+        elif ((.id // "") | startswith("yt:")) then
+          . + {thumb_path: ($tdir + "/" + (.id | sub("^yt:"; "")) + ".jpg")}
+        else . end
+      ]
+    ' "$LIB_FILE" > "$tmp_lib" 2>/dev/null && [ -s "$tmp_lib" ]; then
+      mv -f "$tmp_lib" "$LIB_FILE"
+    else
+      rm -f "$tmp_lib"
+    fi
+  fi
+}
+
+run_prefetch_worker() {
+  ensure_files
+  ensure_library_thumb_paths
+
+  if command -v flock >/dev/null 2>&1; then
+    exec 8>"$PREFETCH_LOCK"
+    if ! flock -n 8; then
+      touch "$PREFETCH_AGAIN"
+      exit 0
+    fi
+  fi
+
+  while true; do
+    rm -f "$PREFETCH_AGAIN"
+    local local_json missing_file
+    local_json="$(scan_local_music_json)"
+    missing_file="$(mktemp /tmp/arzon-thumbs-queue-XXXXXX)"
+
+    # Priority order: search results -> favorites -> synced library -> local ~/Music
+    jq -r \
+      --slurpfile srch "$SEARCH_FILE" \
+      --slurpfile fav "$FAV_FILE" \
+      --slurpfile lib "$LIB_FILE" \
+      --argjson loc "$local_json" '
+      (($srch[0] // []) + ($fav[0] // []) + ($lib[0].tracks // []) + $loc) |
+      reduce .[] as $t ({seen:[], out:[]};
+        if ($t.id // "") != "" and (.seen | index($t.id)) == null then
+          .seen += [$t.id] | .out += [$t]
+        else . end
+      ) | .out[] |
+      [(.id // ""), (.url // ""), (.thumb // "")] | @tsv
+    ' -n 2>/dev/null | while IFS=$'\t' read -r tid url thumb; do
+      [ -n "$tid" ] || continue
+      local key dst noart
+      key="$(thumb_key_for "$tid" "$url" || true)"
+      [ -n "$key" ] || continue
+      dst="${THUMB_CACHE_DIR}/${key}.jpg"
+      noart="${THUMB_CACHE_DIR}/${key}.noart"
+      [ -s "$dst" ] && continue
+      [[ "$tid" == local:* ]] && [ -f "$noart" ] && continue
+      printf '%s\0%s\0%s\0' "$tid" "$url" "$thumb"
+    done > "$missing_file"
+
+    if [ -s "$missing_file" ]; then
+      # Process in small batches (12 items, 6 in parallel) and refresh Eww UI after each batch
+      local batch_dir
+      batch_dir="$(mktemp -d /tmp/arzon-thumbs-batch-XXXXXX)"
+      local idx=0 bnum=0 bfile=""
+      while IFS= read -r -d '' tid && IFS= read -r -d '' url && IFS= read -r -d '' thumb; do
+        if [ $(( idx % 12 )) -eq 0 ]; then
+          bnum=$(( bnum + 1 ))
+          bfile="$(printf '%s/batch-%04d' "$batch_dir" "$bnum")"
+        fi
+        printf '%s\0%s\0%s\0' "$tid" "$url" "$thumb" >> "$bfile"
+        idx=$(( idx + 1 ))
+      done < "$missing_file"
+
+      for bfile in "$batch_dir"/batch-*; do
+        [ -s "$bfile" ] || continue
+        local before_cnt after_cnt
+        before_cnt="$(find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' 2>/dev/null | wc -l)"
+        xargs -0 -P 6 -n 3 "$SCRIPT_DIR/media-ctl.sh" _fetch-one < "$bfile" >/dev/null 2>&1 || true
+        after_cnt="$(find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' 2>/dev/null | wc -l)"
+        [ "$after_cnt" -gt "$before_cnt" ] && push_music_ui
+      done
+      rm -rf "$batch_dir"
+    fi
+    rm -f "$missing_file"
+
+    [ -f "$PREFETCH_AGAIN" ] || break
+  done
+}
+
+lookup_track_by_id() {
+  local tid="$1" local_json
+  ensure_files
+  local_json="$(scan_local_music_json)"
+  jq -cn \
+    --arg id "$tid" \
+    --slurpfile srch "$SEARCH_FILE" \
+    --slurpfile fav "$FAV_FILE" \
+    --slurpfile lib "$LIB_FILE" \
+    --argjson loc "$local_json" '
+    (($srch[0] // []) + ($fav[0] // []) + ($lib[0].tracks // []) + $loc) |
+    map(select(.id == $id))[0] // empty
+  '
+}
+
 stop_mpv() {
   if [ -r "$MPV_PID_FILE" ]; then
     local pid=""
@@ -141,20 +406,24 @@ stop_mpv() {
   rm -f "$MPV_SOCK"
 }
 
-cache_thumb_async() {
-  local thumb="$1"
-  [ -n "$thumb" ] || { rm -f "$MPV_ART_FILE"; return 0; }
-  local hash file
-  hash="$(printf '%s' "$thumb" | sha256sum | cut -d' ' -f1)"
-  file="${ART_DIR}/${hash}.img"
-  spawn_detached bash -c '
-    [ -s "'"$file"'" ] || timeout 4 curl -fsSL --max-time 4 "'"$thumb"'" -o "'"$file"'" 2>/dev/null || rm -f "'"$file"'"
-    [ -s "'"$file"'" ] && printf "%s\n" "'"$file"'" > "'"$MPV_ART_FILE"'"
-  '
+ensure_current_art_async() {
+  local tid="${1:-}" url="${2:-}" thumb="${3:-}"
+  local dst
+  dst="$(thumb_path_for "$tid" "$url" || true)"
+  if [ -z "$dst" ]; then
+    rm -f "$CURRENT_ART_FILE"
+    return 0
+  fi
+  if [ -s "$dst" ]; then
+    printf '%s\n' "$dst" > "$CURRENT_ART_FILE"
+    return 0
+  fi
+  rm -f "$CURRENT_ART_FILE"
+  spawn_detached "$SCRIPT_DIR/media-ctl.sh" _fetch-current "$tid" "$url" "$thumb"
 }
 
 play_track() {
-  local url="$1" title="${2:-Music}" artist="${3:-YouTube Music}" thumb="${4:-}"
+  local url="$1" title="${2:-Music}" artist="${3:-YouTube Music}" thumb="${4:-}" tid="${5:-}"
   if ! command -v mpv >/dev/null 2>&1; then
     printf 'mpv not installed yet — run nh os switch\n' > "$STATUS_FILE"
     notify_low "Music" "mpv is not installed yet — run nh os switch first."
@@ -162,7 +431,7 @@ play_track() {
     return 1
   fi
   stop_mpv
-  cache_thumb_async "$thumb"
+  ensure_current_art_async "$tid" "$url" "$thumb"
   local display_title="$title"
   [ -n "$artist" ] && [ "$artist" != "YouTube Music" ] && display_title="${title} — ${artist}"
 
@@ -181,8 +450,8 @@ play_track() {
 }
 
 queue_track() {
-  local url="$1" title="${2:-Track}"
-  if [ -S "$MPV_SOCK" ] && command -v python3 >/dev/null 2>&1 || command -v arzon-python-gtk3 >/dev/null 2>&1; then
+  local url="$1" title="${2:-Track}" artist="${3:-YouTube Music}" thumb="${4:-}" tid="${5:-}"
+  if [ -S "$MPV_SOCK" ] && { command -v arzon-python-gtk3 >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; }; then
     local pybin
     pybin="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3)"
     if "$pybin" - "$MPV_SOCK" "$url" <<'PY' 2>/dev/null
@@ -201,7 +470,7 @@ PY
       return 0
     fi
   fi
-  play_track "$url" "$title"
+  play_track "$url" "$title" "$artist" "$thumb" "$tid"
 }
 
 play_library_list() {
@@ -222,6 +491,7 @@ play_library_list() {
     return 0
   fi
   stop_mpv
+  rm -f "$CURRENT_ART_FILE"
   local extra_arg=()
   [ "$do_shuffle" = "true" ] && extra_arg=(--shuffle)
   spawn_detached bash -c '
@@ -262,6 +532,30 @@ find_firefox_profile_dir() {
   dirname "$best"
 }
 
+toggle_favorite() {
+  ensure_files
+  local tid="${1:-}" title="${2:-Untitled}" artist="${3:-Music}" url="${4:-}" thumb="${5:-}"
+  [ -z "$tid" ] && return 0
+  local tp
+  tp="$(thumb_path_for "$tid" "$url" || true)"
+  local tmp_f
+  tmp_f="$(mktemp "${FAV_FILE}.tmp.XXXXXX")"
+  jq -c \
+    --arg id "$tid" \
+    --arg title "$title" \
+    --arg artist "$artist" \
+    --arg url "$url" \
+    --arg thumb "$thumb" \
+    --arg tp "$tp" '
+    if any(.[]; .id == $id) then
+      map(select(.id != $id))
+    else
+      [{id:$id, title:$title, artist:$artist, url:$url, thumb:$thumb, thumb_path:$tp, source:"favorite"}] + .
+    end
+  ' "$FAV_FILE" > "$tmp_f" && mv -f "$tmp_f" "$FAV_FILE"
+  push_music_ui
+}
+
 # === Command Dispatch ===
 cmd="${1:-get}"
 case "$cmd" in
@@ -273,7 +567,33 @@ case "$cmd" in
     tab="${2:-now}"
     case "$tab" in now|music) ;; *) tab="now" ;; esac
     timeout 2 eww -c "$EWW_CFG" update "media_tab=${tab}" >/dev/null 2>&1 || true
-    [ "$tab" = "music" ] && push_music_ui
+    if [ "$tab" = "music" ]; then
+      push_music_ui
+      spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
+    fi
+    ;;
+
+  prefetch)
+    spawn_detached "$SCRIPT_DIR/media-ctl.sh" _prefetch-worker
+    ;;
+
+  _prefetch-worker)
+    run_prefetch_worker
+    ;;
+
+  _fetch-one)
+    fetch_one_thumb "${2:-}" "${3:-}" "${4:-}" || true
+    ;;
+
+  _fetch-current)
+    tid="${2:-}"; url="${3:-}"; thumb="${4:-}"
+    if fetch_one_thumb "$tid" "$url" "$thumb"; then
+      dst="$(thumb_path_for "$tid" "$url" || true)"
+      if [ -n "$dst" ] && [ -s "$dst" ]; then
+        printf '%s\n' "$dst" > "$CURRENT_ART_FILE"
+        push_music_ui
+      fi
+    fi
     ;;
 
   play-pause)
@@ -349,18 +669,25 @@ case "$cmd" in
     query="${2:-}"
     raw="$(timeout 25 yt-dlp --flat-playlist --dump-single-json --no-warnings "ytsearch8:${query}" 2>/dev/null || true)"
     if [ -n "$raw" ] && printf '%s' "$raw" | jq -e '.entries' >/dev/null 2>&1; then
-      printf '%s' "$raw" | jq -c '
+      printf '%s' "$raw" | jq -c --arg tdir "$THUMB_CACHE_DIR" '
+        def best_thumb:
+          ((.thumbnails // []) | map(select(.url != null and (.url | test("googleusercontent\\.com")))) | max_by((.width // 0) * (.height // 0)) | .url) //
+          ((.thumbnails // []) | map(select(.url != null and (.width // 0) > 0 and (.width == .height))) | max_by(.width) | .url) //
+          ((.thumbnails // []) | map(select(.url != null)) | last | .url) //
+          ("https://i.ytimg.com/vi/" + .id + "/hqdefault.jpg");
         [(.entries // [])[] | select(.id != null) | {
           id: ("yt:" + .id),
           title: ((.title // "Untitled") | .[0:44]),
           artist: ((.uploader // .channel // "YouTube") | .[0:28]),
           url: ("https://music.youtube.com/watch?v=" + .id),
-          thumb: ((.thumbnails // [])[-1].url // ("https://i.ytimg.com/vi/" + .id + "/hqdefault.jpg")),
+          thumb: best_thumb,
+          thumb_path: ($tdir + "/" + .id + ".jpg"),
           source: "search"
         }]
       ' > "$SEARCH_FILE"
       cnt="$(jq 'length' "$SEARCH_FILE" 2>/dev/null || echo 0)"
       printf 'Found %s tracks for "%s"\n' "$cnt" "$query" > "$STATUS_FILE"
+      spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
     else
       printf '[]\n' > "$SEARCH_FILE"
       printf 'No results for "%s"\n' "$query" > "$STATUS_FILE"
@@ -406,20 +733,29 @@ case "$cmd" in
     if [ -n "$raw" ] && printf '%s' "$raw" | jq -e '.entries | length > 0' >/dev/null 2>&1; then
       now_str="$(date '+%d/%m %H:%M')"
       tmp_lib="$(mktemp "${LIB_FILE}.tmp.XXXXXX")"
-      printf '%s' "$raw" | jq -c --arg ts "$now_str" '{
-        synced_at: $ts,
-        tracks: [(.entries // [])[] | select(.id != null) | {
-          id: ("yt:" + .id),
-          title: ((.title // "Untitled") | .[0:44]),
-          artist: ((.uploader // .channel // "YouTube Music") | .[0:28]),
-          url: ("https://music.youtube.com/watch?v=" + .id),
-          thumb: ((.thumbnails // [])[-1].url // ("https://i.ytimg.com/vi/" + .id + "/hqdefault.jpg")),
-          source: "liked"
-        }]
-      }' > "$tmp_lib" && mv -f "$tmp_lib" "$LIB_FILE"
+      printf '%s' "$raw" | jq -c --arg ts "$now_str" --arg tdir "$THUMB_CACHE_DIR" '
+        def best_thumb:
+          ((.thumbnails // []) | map(select(.url != null and (.url | test("googleusercontent\\.com")))) | max_by((.width // 0) * (.height // 0)) | .url) //
+          ((.thumbnails // []) | map(select(.url != null and (.width // 0) > 0 and (.width == .height))) | max_by(.width) | .url) //
+          ((.thumbnails // []) | map(select(.url != null)) | last | .url) //
+          ("https://i.ytimg.com/vi/" + .id + "/hqdefault.jpg");
+        {
+          synced_at: $ts,
+          tracks: [(.entries // [])[] | select(.id != null) | {
+            id: ("yt:" + .id),
+            title: ((.title // "Untitled") | .[0:44]),
+            artist: ((.uploader // .channel // "YouTube Music") | .[0:28]),
+            url: ("https://music.youtube.com/watch?v=" + .id),
+            thumb: best_thumb,
+            thumb_path: ($tdir + "/" + .id + ".jpg"),
+            source: "liked"
+          }]
+        }
+      ' > "$tmp_lib" && mv -f "$tmp_lib" "$LIB_FILE"
       cnt="$(jq '.tracks | length' "$LIB_FILE" 2>/dev/null || echo 0)"
       printf 'Synced %s Liked Music tracks (%s)\n' "$cnt" "$now_str" > "$STATUS_FILE"
       notify_low "YouTube Music Synced" "${cnt} Liked Music tracks cached locally"
+      spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
     else
       printf 'Sync failed (sign into music.youtube.com in Firefox)\n' > "$STATUS_FILE"
       notify_low "Music Sync" "Could not read Liked Music — ensure you are signed in to YouTube Music in Firefox."
@@ -429,11 +765,29 @@ case "$cmd" in
     ;;
 
   play)
-    play_track "${2:-}" "${3:-Music}" "${4:-YouTube Music}" "${5:-}"
+    play_track "${2:-}" "${3:-Music}" "${4:-YouTube Music}" "${5:-}" "${6:-}"
+    ;;
+
+  play-id)
+    tid="${2:-}"
+    [ -z "$tid" ] && exit 0
+    tr_json="$(lookup_track_by_id "$tid")"
+    [ -n "$tr_json" ] || exit 0
+    IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
+    play_track "$url" "$title" "$artist" "$thumb" "$tid"
     ;;
 
   queue)
-    queue_track "${2:-}" "${3:-Track}"
+    queue_track "${2:-}" "${3:-Track}" "${4:-YouTube Music}" "${5:-}" "${6:-}"
+    ;;
+
+  queue-id)
+    tid="${2:-}"
+    [ -z "$tid" ] && exit 0
+    tr_json="$(lookup_track_by_id "$tid")"
+    [ -n "$tr_json" ] || exit 0
+    IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Track", .artist // "YouTube Music", .thumb // ""] | @tsv')
+    queue_track "$url" "$title" "$artist" "$thumb" "$tid"
     ;;
 
   play-all)
@@ -445,22 +799,15 @@ case "$cmd" in
     ;;
 
   fav-toggle)
-    ensure_files
-    tid="${2:-}"; title="${3:-Untitled}"; artist="${4:-Music}"; url="${5:-}"; thumb="${6:-}"
+    toggle_favorite "${2:-}" "${3:-Untitled}" "${4:-Music}" "${5:-}" "${6:-}"
+    ;;
+
+  fav-id)
+    tid="${2:-}"
     [ -z "$tid" ] && exit 0
-    tmp_f="$(mktemp "${FAV_FILE}.tmp.XXXXXX")"
-    jq -c \
-      --arg id "$tid" \
-      --arg title "$title" \
-      --arg artist "$artist" \
-      --arg url "$url" \
-      --arg thumb "$thumb" '
-      if any(.[]; .id == $id) then
-        map(select(.id != $id))
-      else
-        [{id:$id, title:$title, artist:$artist, url:$url, thumb:$thumb, source:"favorite"}] + .
-      end
-    ' "$FAV_FILE" > "$tmp_f" && mv -f "$tmp_f" "$FAV_FILE"
-    push_music_ui
+    tr_json="$(lookup_track_by_id "$tid")"
+    [ -n "$tr_json" ] || exit 0
+    IFS=$'\t' read -r title artist url thumb < <(printf '%s' "$tr_json" | jq -r '[.title // "Untitled", .artist // "Music", .url // "", .thumb // ""] | @tsv')
+    toggle_favorite "$tid" "$title" "$artist" "$url" "$thumb"
     ;;
 esac
