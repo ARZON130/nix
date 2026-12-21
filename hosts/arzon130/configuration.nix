@@ -181,7 +181,10 @@
   xdg.portal = {
     enable = true;
     extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
-    config.common.default = pkgs.lib.mkDefault "*";
+    config = {
+      common.default = pkgs.lib.mkDefault "*";
+      hyprland.default = [ "hyprland" "gtk" ];
+    };
   };
 programs.obs-studio = {
     enable = true;

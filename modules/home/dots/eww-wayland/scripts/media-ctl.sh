@@ -243,16 +243,23 @@ play_library_list() {
 }
 
 find_firefox_profile_dir() {
-  local c
+  local c best="" best_ts=0 ts wal_ts
   for c in \
     "$HOME"/.config/mozilla/firefox/*/cookies.sqlite \
     "$HOME"/.mozilla/firefox/*/cookies.sqlite; do
-    if [ -r "$c" ]; then
-      dirname "$c"
-      return 0
+    [ -r "$c" ] || continue
+    ts="$(stat -c '%Y' "$c" 2>/dev/null || echo 0)"
+    if [ -r "${c}-wal" ]; then
+      wal_ts="$(stat -c '%Y' "${c}-wal" 2>/dev/null || echo 0)"
+      [ "$wal_ts" -gt "$ts" ] && ts="$wal_ts"
+    fi
+    if [ "$ts" -ge "$best_ts" ]; then
+      best_ts="$ts"
+      best="$c"
     fi
   done
-  return 1
+  [ -n "$best" ] || return 1
+  dirname "$best"
 }
 
 # === Command Dispatch ===

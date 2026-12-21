@@ -32,7 +32,7 @@ get_pid() {
     fi
     rm -f "$PID_FILE"
   fi
-  pid="$(pgrep -xo gpu-screen-recorder 2>/dev/null || true)"
+  pid="$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true)"
   if [ -n "$pid" ]; then
     printf '%s\n' "$pid" > "$PID_FILE"
     printf '%s' "$pid"

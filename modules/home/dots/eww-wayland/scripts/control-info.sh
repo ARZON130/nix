@@ -94,7 +94,7 @@ keep_awake=false
 [ -f "$KEEPAWAKE_FILE" ] && keep_awake=true
 
 replay_on=false
-pgrep -xo gpu-screen-recorder >/dev/null 2>&1 && replay_on=true
+pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1 && replay_on=true
 
 # === Brightness (Instant cache file; never blocks on I2C getvcp) ===
 brightness=100
