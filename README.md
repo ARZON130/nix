@@ -1,47 +1,32 @@
 # nix
 
-My personal NixOS configuration, managed with **Flakes** and **Home Manager**.
+My NixOS config using Flakes and Home Manager.
 
-This repo is where I keep my daily-driver desktop setup, dotfiles, and custom scripts versioned so I can experiment freely without breaking things permanently.
+I'm currently running **Hyprland** as my main setup. The old X11 config (`bspwm` + `polybar`) is still around on the `bspwm` branch as a backup.
 
-## Branches
+## What's in here
 
-- **`bspwm`** — Stable X11 daily-driver setup (current backup).
-- **`hyprland`** — Work-in-progress Wayland migration.
+- **WM:** Hyprland
+- **Bar & widgets:** Waybar + custom Eww popups (control center, settings hub, media player, notifications, screenshot menu)
+- **Launcher & notifications:** Rofi, Dunst
+- **Terminal & shell:** Alacritty, Zsh + Starship
+- **Capture:** `grim` + `slurp` + `satty`, `gpu-screen-recorder` (recording & 45s replay buffer)
+- **Rebuild tool:** `nh`
 
-## Desktop Stack (`bspwm`)
+## Layout
 
-| Component | Tool |
-| :--- | :--- |
-| **OS** | NixOS (Flakes + Home Manager) |
-| **Window Manager** | `bspwm` + `sxhkd` |
-| **Compositor** | `picom` |
-| **Bar & Widgets** | `polybar` + `eww` (custom control center, themes, notifications & screenshot menu) |
-| **Launcher & Notifications** | `rofi` + `dunst` |
-| **Terminal** | `alacritty` |
-| **Theming** | `pywal` dynamic color schemes |
+- `flake.nix`: flake inputs and `arzon130` host config
+- `hosts/arzon130/`: system-level NixOS and hardware config
+- `modules/home/`: Home Manager setup, packages, and raw dotfiles inside `dots/`
 
-## Repository Structure
+## Rebuilding
 
-```text
-.
-├── flake.nix                  # Flake entry point and inputs
-├── flake.lock                 # Pinned dependency versions
-├── hosts/
-│   └── arzon130/              # System-level NixOS & hardware config
-└── modules/
-    └── home/                  # Home Manager config, packages & dotfiles
-        ├── home.nix
-        ├── packages.nix
-        └── dots/              # bspwm, eww, polybar, picom, rofi, dunst, alacritty, wal
+```bash
+nh os switch ~/arzon130 -H arzon130
 ```
 
-## Applying the Configuration
-
-Clone the repository and rebuild the system using the `arzon130` host target:
+Or without `nh`:
 
 ```bash
 sudo nixos-rebuild switch --flake ~/arzon130#arzon130
 ```
-
-> **Note:** Since this is a Git-backed flake, remember to run `git add .` before rebuilding whenever you create new files.
