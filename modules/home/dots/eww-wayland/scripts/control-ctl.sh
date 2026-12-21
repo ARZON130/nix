@@ -749,6 +749,10 @@ for line in sys.stdin.read().splitlines():
     spawn_detached "$SCRIPT_DIR/replay-ctl.sh" save
     ;;
 
+  rec-toggle)
+    spawn_detached "$SCRIPT_DIR/replay-ctl.sh" rec-toggle
+    ;;
+
   screenshot)
     spawn_detached "$EWW_CFG/scripts/popup-toggle.sh" arzon-screenshot
     ;;

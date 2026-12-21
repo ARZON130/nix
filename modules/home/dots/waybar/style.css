@@ -7,7 +7,7 @@
 
 /* Base typography (overridden dynamically at the end via waybar-override.css) */
 * {
-  font-family: "Fantasque Sans Mono", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+  font-family: "Fantasque Sans Mono", "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
   font-size: 13px;
   font-weight: 500;
   min-height: 0;
@@ -198,7 +198,7 @@ window#waybar.huion {
 /* === Control Center & Power Icons === */
 #custom-control,
 #custom-power {
-  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
   font-size: 14px;
   padding: 0 8px;
   margin: 4px 2px;
@@ -212,7 +212,7 @@ window#waybar.huion {
 
 #custom-power {
   color: @arzon-alert;
-  padding: 0 6px 0 8px;
+  padding: 0 8px;
 }
 
 #custom-control:hover,
@@ -220,11 +220,12 @@ window#waybar.huion {
   background-color: @arzon-surface-hover;
 }
 
-/* === Replay Buffer Indicator (discreet; hidden when inactive) === */
+/* === Recording / Replay Indicator (discreet; hidden when inactive) === */
 #custom-replay {
+  font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
   color: @arzon-alert;
   font-weight: 700;
-  padding: 0 6px;
+  padding: 0 7px;
   margin: 4px 2px;
   border-radius: 8px;
 }

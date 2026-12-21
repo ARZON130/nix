@@ -9,14 +9,206 @@ window.arzon-backdrop,
   background-color: rgba(0, 0, 0, 0.005);
 }
 
-/* Enforce live Hub font across all Wayland Eww widgets with Nerd Font fallback */
+/* Enforce live Hub font across all Wayland Eww widgets with proportional Nerd Font fallback */
 window,
 window * {
-  font-family: $arzon-font, "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
+  font-family: $arzon-font, "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", "Noto Sans CJK JP", monospace;
 }
 
-.brand-glyph {
+/* Unified proportional Nerd Font & crisp centering across all icon selectors */
+.brand-glyph,
+.cp-icon-btn,
+.cp-icon-glyph,
+.cp-slider-icon,
+.cp-power-btn,
+.cp-tool-icon,
+.cp-output-icon,
+.cp-share-icon,
+.ctrl-btn,
+.mute-btn,
+.popup-x-btn,
+.icon-chip,
+.tile-icon,
+.bt-glyph,
+.tab-icon,
+.nav-chevron,
+.power-icon,
+.theme-search-icon,
+.notif-empty-icon,
+.art-fallback,
+.music-thumb-fallback,
+.replay-dot,
+.net-down-icon,
+.net-up-icon,
+.sidebar-toggle-btn {
   font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+}
+
+.cp-icon-btn,
+.cp-icon-circle,
+.cp-slider-icon,
+.cp-power-btn,
+.ctrl-btn,
+.mute-btn,
+.popup-x-btn,
+.sidebar-toggle-btn {
+  padding: 0;
+}
+
+.cp-icon-btn {
+  min-width: 26px;
+  min-height: 26px;
+  font-size: 13px;
+}
+
+.cp-icon-circle {
+  min-width: 30px;
+  min-height: 30px;
+}
+
+.cp-icon-glyph {
+  font-size: 14px;
+}
+
+.cp-slider-icon {
+  min-width: 28px;
+  min-height: 28px;
+  font-size: 13.5px;
+}
+
+.cp-power-btn {
+  min-width: 28px;
+  min-height: 28px;
+  font-size: 13px;
+}
+
+.cp-tool-icon {
+  min-width: 14px;
+  font-size: 13px;
+}
+
+.tile-icon {
+  min-width: 24px;
+  min-height: 24px;
+  font-size: 17px;
+}
+
+.bt-glyph {
+  min-width: 18px;
+  font-size: 15px;
+}
+
+.tab-icon {
+  min-width: 18px;
+  font-size: 15px;
+}
+
+.power-icon {
+  min-width: 20px;
+  font-size: 15px;
+}
+
+.ctrl-btn {
+  min-width: 30px;
+  min-height: 30px;
+  font-size: 14px;
+}
+
+.mute-btn {
+  min-width: 28px;
+  min-height: 28px;
+  font-size: 13.5px;
+}
+
+.popup-x-btn {
+  min-width: 26px;
+  min-height: 26px;
+  font-size: 15px;
+}
+
+/* Polished slim sliders: 6px trough + vertically centered 14px circular thumb */
+.cp-thick-scale,
+.arzon-scale {
+  padding: 6px 0;
+}
+
+.cp-thick-scale trough,
+.arzon-scale trough {
+  background-color: rgba(158, 150, 141, 0.24);
+  border-radius: 999px;
+  min-height: 6px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.cp-thick-scale trough highlight,
+.arzon-scale trough highlight {
+  background-color: $arzon-accent;
+  border-radius: 999px;
+  min-height: 6px;
+}
+
+.arzon-scale.cyan trough highlight {
+  background-color: $arzon-cyan;
+}
+
+.cp-thick-scale.muted trough highlight,
+.arzon-scale.muted trough highlight {
+  background-color: $arzon-muted;
+}
+
+.cp-thick-scale.boost trough highlight,
+.arzon-scale.boost trough highlight {
+  background-color: $arzon-alert;
+}
+
+.cp-thick-scale trough slider,
+.arzon-scale trough slider {
+  background-color: $arzon-fg;
+  border: 2px solid $arzon-bg;
+  border-radius: 999px;
+  min-width: 14px;
+  min-height: 14px;
+  margin: -4px 0;
+  padding: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.cp-thick-scale trough slider:hover,
+.arzon-scale trough slider:hover {
+  background-color: #ffffff;
+  border-color: $arzon-accent;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+.cp-thick-scale.boost trough slider,
+.arzon-scale.boost trough slider {
+  border-color: $arzon-alert;
+}
+
+.metric-val.boost,
+.value-accent.boost {
+  color: $arzon-alert;
+  font-weight: 700;
+}
+
+.boost-chip {
+  padding: 2px 7px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.boost-chip.active {
+  background-color: rgba(226, 52, 42, 0.20);
+  border-color: rgba(226, 52, 42, 0.65);
+  color: $arzon-alert;
+}
+
+.bt-chip.rec-active {
+  background-color: rgba(226, 52, 42, 0.22);
+  border-color: rgba(226, 52, 42, 0.75);
+  color: $arzon-alert;
 }
 
 /* Extra bottom clearance in scrollable Hub content so bottom items never clip */
@@ -44,7 +236,8 @@ window * {
 }
 
 .replay-dot {
-  font-size: 15px;
+  min-width: 20px;
+  font-size: 16px;
   color: $arzon-muted;
 }
 

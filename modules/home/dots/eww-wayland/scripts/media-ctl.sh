@@ -17,6 +17,7 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 THUMB_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon/music-thumbs"
 PLAYER_FILE="$STATE_DIR/media-player"
 CURRENT_ART_FILE="$STATE_DIR/media-current-art"
+PLAYLIST_FILE="$STATE_DIR/current-playlist.m3u"
 LIB_FILE="$STATE_DIR/music-library.json"
 FAV_FILE="$STATE_DIR/music-favorites.json"
 SEARCH_FILE="/tmp/arzon-wl-music-search.json"
@@ -473,6 +474,92 @@ PY
   play_track "$url" "$title" "$artist" "$thumb" "$tid"
 }
 
+emit_filtered_library_array() {
+  ensure_files
+  local filter_q="" local_json
+  [ -r "$FILTER_FILE" ] && IFS= read -r filter_q < "$FILTER_FILE" || filter_q=""
+  local_json="$(scan_local_music_json)"
+  jq -cn \
+    --arg filter_q "$filter_q" \
+    --slurpfile lib "$LIB_FILE" \
+    --slurpfile fav "$FAV_FILE" \
+    --argjson loc "$local_json" '
+    ($fav[0] // []) as $favs |
+    (($lib[0].tracks // []) + $loc) as $raw_lib |
+    (reduce ($favs + $raw_lib)[] as $t ({seen:[], out:[]};
+      if (.seen | index($t.id)) == null then
+        .seen += [$t.id] | .out += [$t]
+      else . end
+    )).out as $merged |
+    ($filter_q | ascii_downcase) as $fq |
+    if ($fq | length) > 0 then
+      [$merged[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
+    else $merged end
+  '
+}
+
+write_m3u_from_tracks_json() {
+  local tracks_json="$1" target="$2" tmp_pl
+  tmp_pl="$(mktemp "${target}.tmp.XXXXXX")"
+  {
+    printf '#EXTM3U\n'
+    printf '%s' "$tracks_json" | jq -r '.[] | select((.url // "") != "") |
+      ((.title // "Untitled") | gsub("[\r\n]"; " ")) as $ti |
+      ((.artist // "") | gsub("[\r\n]"; " ")) as $ar |
+      "#EXTINF:-1," + (if ($ar != "" and $ar != "YouTube Music" and $ar != "Local Music") then ($ti + " — " + $ar) else $ti end) + "\n" + .url'
+  } > "$tmp_pl" && mv -f "$tmp_pl" "$target"
+}
+
+play_from_context() {
+  local ctx="${1:-library}" tid="${2:-}"
+  if ! command -v mpv >/dev/null 2>&1; then
+    printf 'mpv not installed yet — run nh os switch\n' > "$STATUS_FILE"
+    notify_low "Music" "mpv is not installed yet — run nh os switch first."
+    push_music_ui
+    return 1
+  fi
+  ensure_files
+
+  local tracks_json=""
+  if [ "$ctx" = "search" ]; then
+    tracks_json="$(jq -c '. // []' "$SEARCH_FILE" 2>/dev/null || echo '[]')"
+  else
+    tracks_json="$(emit_filtered_library_array)"
+  fi
+
+  local count start_idx tr_json
+  count="$(printf '%s' "$tracks_json" | jq 'length' 2>/dev/null || echo 0)"
+  if [ "$count" -eq 0 ]; then
+    tr_json="$(lookup_track_by_id "$tid")"
+    [ -n "$tr_json" ] || return 0
+    IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
+    play_track "$url" "$title" "$artist" "$thumb" "$tid"
+    return 0
+  fi
+
+  start_idx="$(printf '%s' "$tracks_json" | jq -r --arg id "$tid" '[.[].id] | index($id) // 0' 2>/dev/null || echo 0)"
+  tr_json="$(printf '%s' "$tracks_json" | jq -c --argjson i "$start_idx" '.[$i] // .[0]')"
+  local url title artist thumb
+  IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
+
+  write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
+  stop_mpv
+  ensure_current_art_async "$tid" "$url" "$thumb"
+
+  spawn_detached bash -c '
+    mpv --no-video --no-terminal \
+      --input-ipc-server="'"$MPV_SOCK"'" \
+      --ytdl-format="bestaudio/best" \
+      --playlist-start="$1" \
+      --playlist="'"$PLAYLIST_FILE"'" </dev/null >/dev/null 2>&1 &
+    printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
+  ' _ "$start_idx"
+
+  printf 'mpv\n' > "$PLAYER_FILE"
+  printf 'Playing (%s/%s): %s\n' "$(( start_idx + 1 ))" "$count" "$title" > "$STATUS_FILE"
+  push_music_ui
+}
+
 play_library_list() {
   local do_shuffle="${1:-false}"
   if ! command -v mpv >/dev/null 2>&1; then
@@ -482,14 +569,16 @@ play_library_list() {
     return 1
   fi
   ensure_files
-  local pl_file="/tmp/arzon-wl-playlist.m3u"
-  emit_music_json | jq -r '.library_items[].url' > "$pl_file"
-  if [ ! -s "$pl_file" ]; then
+  local tracks_json count
+  tracks_json="$(emit_filtered_library_array)"
+  count="$(printf '%s' "$tracks_json" | jq 'length' 2>/dev/null || echo 0)"
+  if [ "$count" -eq 0 ]; then
     printf 'Library empty — click Sync or favorite a track\n' > "$STATUS_FILE"
     notify_low "Music" "Your library is empty — Sync Liked Music or add tracks to ~/Music."
     push_music_ui
     return 0
   fi
+  write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
   stop_mpv
   rm -f "$CURRENT_ART_FILE"
   local extra_arg=()
@@ -499,15 +588,15 @@ play_library_list() {
       --input-ipc-server="'"$MPV_SOCK"'" \
       --ytdl-format="bestaudio/best" \
       "$@" \
-      --playlist="'"$pl_file"'" </dev/null >/dev/null 2>&1 &
+      --playlist="'"$PLAYLIST_FILE"'" </dev/null >/dev/null 2>&1 &
     printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
   ' _ "${extra_arg[@]}"
 
   printf 'mpv\n' > "$PLAYER_FILE"
   if [ "$do_shuffle" = "true" ]; then
-    printf 'Shuffling library...\n' > "$STATUS_FILE"
+    printf 'Shuffling %s tracks...\n' "$count" > "$STATUS_FILE"
   else
-    printf 'Playing library...\n' > "$STATUS_FILE"
+    printf 'Playing %s tracks...\n' "$count" > "$STATUS_FILE"
   fi
   push_music_ui
 }
@@ -766,6 +855,10 @@ case "$cmd" in
 
   play)
     play_track "${2:-}" "${3:-Music}" "${4:-YouTube Music}" "${5:-}" "${6:-}"
+    ;;
+
+  play-from)
+    play_from_context "${2:-library}" "${3:-}"
     ;;
 
   play-id)

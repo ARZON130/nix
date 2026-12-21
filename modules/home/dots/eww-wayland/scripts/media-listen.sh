@@ -210,8 +210,11 @@ emit_snapshot() {
 
     art_path=""
     if [[ "$chosen" == mpv* ]]; then
-      # 1) Exact match via xesam:url (covers Play All / Shuffle / Queue transitions too)
+      # 1) Exact match via xesam:url (covers Play All / Shuffle / Queue / Next / Prev transitions)
       art_path="$(resolve_track_cache_art "$media_url" || true)"
+      if [ -n "$art_path" ] && [ -s "$art_path" ]; then
+        printf '%s\n' "$art_path" > "$CURRENT_ART_FILE" 2>/dev/null || true
+      fi
       # 2) Direct local cover saved by media-ctl.sh play
       if [ -z "$art_path" ] && [ -r "$CURRENT_ART_FILE" ]; then
         IFS= read -r art_path < "$CURRENT_ART_FILE" || art_path=""

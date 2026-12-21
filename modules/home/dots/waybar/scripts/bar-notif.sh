@@ -28,18 +28,18 @@ if [ "$paused" = "true" ]; then
   cls="dnd"
   dnd_label="DND active"
   if [ "$count" -gt 0 ]; then
-    text="<span font='JetBrainsMono Nerd Font 11' foreground='${ARZON_MUTED}'>󰂛</span> <span foreground='${ARZON_MUTED}'>${count}</span>"
+    text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ARZON_MUTED}'>󰂛</span> <span foreground='${ARZON_MUTED}'>${count}</span>"
   else
-    text="<span font='JetBrainsMono Nerd Font 11' foreground='${ARZON_MUTED}'>󰂛</span>"
+    text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ARZON_MUTED}'>󰂛</span>"
   fi
 elif [ "$count" -gt 0 ]; then
   cls="unread"
   dnd_label="Active"
-  text="<span font='JetBrainsMono Nerd Font 11' foreground='${ARZON_ACCENT}'>󰂚</span> <span foreground='${ARZON_FG}'>${count}</span>"
+  text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ARZON_ACCENT}'>󰂚</span> <span foreground='${ARZON_FG}'>${count}</span>"
 else
   cls="empty"
   dnd_label="Active"
-  text="<span font='JetBrainsMono Nerd Font 11' foreground='${ARZON_MUTED}'>󰂚</span>"
+  text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ARZON_MUTED}'>󰂚</span>"
 fi
 
 tooltip="Notifications: ${count} (${dnd_label})"$'\n'"Left: Notification Center · Right: Toggle DND"

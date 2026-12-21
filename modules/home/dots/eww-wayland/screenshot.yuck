@@ -22,14 +22,14 @@
         (button :class "toggle-tile"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-accent" :text "󰩭")
+            (label :class "tile-icon shot-accent" :halign "center" :valign "center" :text "󰩭")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "Area Select")
               (label :class "tile-sub" :halign "start" :text "slurp + grim"))))
         (button :class "toggle-tile"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh annotate --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-purple" :text "󰏫")
+            (label :class "tile-icon shot-purple" :halign "center" :valign "center" :text "󰏫")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "Annotate")
               (label :class "tile-sub" :halign "start" :text "Satty editor")))))
@@ -38,14 +38,14 @@
         (button :class "toggle-tile"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh active-window --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-blue" :text "󰖯")
+            (label :class "tile-icon shot-blue" :halign "center" :valign "center" :text "󰖯")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "Active Window")
               (label :class "tile-sub" :halign "start" :text "Focused app"))))
         (button :class "toggle-tile"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh pick-window --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-cyan" :text "󰆟")
+            (label :class "tile-icon shot-cyan" :halign "center" :valign "center" :text "󰆟")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "Pick Window")
               (label :class "tile-sub" :halign "start" :text "Click window")))))
@@ -54,14 +54,14 @@
         (button :class "toggle-tile"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh screen --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-cyan" :text "󰍹")
+            (label :class "tile-icon shot-cyan" :halign "center" :valign "center" :text "󰍹")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "Fullscreen")
               (label :class "tile-sub" :halign "start" :text "Active display"))))
         (button :class "toggle-tile"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh delay --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-accent" :text "󰔛")
+            (label :class "tile-icon shot-accent" :halign "center" :valign "center" :text "󰔛")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "3s Timer")
               (label :class "tile-sub" :halign "start" :text "Delayed full"))))))
@@ -69,6 +69,6 @@
     (button :class "sink-btn shot-share-btn"
             :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh share-last </dev/null >/dev/null 2>&1"
       (box :space-evenly false :hexpand true :spacing 8
-        (label :class "shot-cyan" :text "󰄜")
+        (label :class "bt-glyph shot-cyan" :halign "center" :valign "center" :text "󰄜")
         (label :halign "start" :hexpand true :text "Share last to Phone")
         (label :class "nav-chevron" :text "󰅂")))))

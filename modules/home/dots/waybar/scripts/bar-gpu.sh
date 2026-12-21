@@ -43,10 +43,10 @@ case "$busy" in
 esac
 
 if [ -n "$temp" ]; then
-  text="<span font='JetBrainsMono Nerd Font 11' foreground='${icon_col}'>󰢮</span> ${busy}% ${temp}°C"
+  text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${icon_col}'>󰢮</span> ${busy}% ${temp}°C"
   tooltip="AMD GPU: ${busy}% load · ${temp}°C\nLeft: System Monitor"
 else
-  text="<span font='JetBrainsMono Nerd Font 11' foreground='${icon_col}'>󰢮</span> ${busy}%"
+  text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${icon_col}'>󰢮</span> ${busy}%"
   tooltip="AMD GPU: ${busy}% load\nLeft: System Monitor"
 fi
 

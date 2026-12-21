@@ -9,7 +9,7 @@
 (defpoll control_data
   :interval "10s"
   :run-while poll_control
-  :initial '{"game_mode":false,"game_mode_sub":"Off (Normal)","keep_awake":false,"replay_on":false,"brightness":100,"nightlight_on":false,"nightlight_level":0,"nightlight_label":"Off","huion_on":false,"huion_connected":false,"huion_status":"...","huion_tablet_found":false,"huion_tablet_name":"No tablet","huion_mapped":false,"huion_tablet_output":"FREE","huion_display_mode":"extend","huion_rotation":0,"drawing_mode":false,"phone_connected":false,"phone_name":"Phone","phone_status":"No phone connected","dnd":false,"wifi_on":false,"wifi_label":"Off","net_online":false,"net_iface":"Network","net_ip":"Offline","uptime":"online"}'
+  :initial '{"game_mode":false,"game_mode_sub":"Off (Normal)","keep_awake":false,"replay_on":false,"rec_on":false,"rec_mode":"off","rec_sub":"Pronto · AMD VA-API 60fps","brightness":100,"nightlight_on":false,"nightlight_level":0,"nightlight_label":"Off","huion_on":false,"huion_connected":false,"huion_status":"...","huion_tablet_found":false,"huion_tablet_name":"No tablet","huion_mapped":false,"huion_tablet_output":"FREE","huion_display_mode":"extend","huion_rotation":0,"drawing_mode":false,"phone_connected":false,"phone_name":"Phone","phone_status":"No phone connected","dnd":false,"wifi_on":false,"wifi_label":"Off","net_online":false,"net_iface":"Network","net_ip":"Offline","uptime":"online"}'
   "$HOME/.config/eww-wayland/scripts/control-info.sh")
 
 (defwindow arzon-control
@@ -30,7 +30,7 @@
       (box :class {active ? "cp-icon-circle active" : "cp-icon-circle"}
            :valign "center"
            :halign "center"
-        (label :class "cp-icon-glyph" :text glyph))
+        (label :class "cp-icon-glyph" :halign "center" :valign "center" :hexpand true :vexpand true :text glyph))
       (box :orientation "v" :space-evenly false :hexpand true :valign "center" :spacing 0
         (label :class "tile-title" :halign "start" :limit-width 14 :text title)
         (label :class "tile-sub" :halign "start" :limit-width 16 :text subtitle)))))
@@ -186,9 +186,6 @@
     (box :visible {control_page == "home"}
          :class "cp-top-bar" :space-evenly false :hexpand true :spacing 6
       (label :class "pill-title" :halign "start" :hexpand true :text "Control Center")
-      (button :class "cp-icon-btn"
-              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-cal </dev/null >/dev/null 2>&1"
-        "󰸗")
       (button :class {control_data.phone_connected ? "cp-icon-btn accent" : "cp-icon-btn"}
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page share </dev/null >/dev/null 2>&1"
         "󰄜")
@@ -261,44 +258,55 @@
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-toggle </dev/null >/dev/null 2>&1"
               :onrightclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page huion </dev/null >/dev/null 2>&1")))
 
-        ;; Compact AMD Replay Buffer Strip (45s VA-API via gpu-screen-recorder)
-        (box :class "cp-slider-card" :space-evenly false :hexpand true :spacing 8 :valign "center"
-          (label :class {control_data.replay_on ? "replay-dot active" : "replay-dot"} :text "󰑊")
-          (box :orientation "v" :space-evenly false :hexpand true :valign "center"
-            (label :class "tile-title" :halign "start" :text "Replay Buffer (45s)")
-            (label :class "tile-sub" :halign "start"
-                   :text {control_data.replay_on ? "Recording DP-2 · Super+Alt+R save" : "Stopped · AMD VA-API 60fps"}))
-          (button :visible {control_data.replay_on}
-                  :class "bt-chip"
-                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh replay-save </dev/null >/dev/null 2>&1"
-            "Save")
-          (button :class {control_data.replay_on ? "bt-chip active" : "bt-chip"}
-                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh replay-toggle </dev/null >/dev/null 2>&1"
-            {control_data.replay_on ? "ON" : "OFF"}))
+        ;; Compact Screen Recording & Replay 45s Card (AMD VA-API via gpu-screen-recorder)
+        (box :class "cp-slider-card" :orientation "v" :space-evenly false :spacing 7
+          (box :space-evenly false :hexpand true :spacing 8 :valign "center"
+            (label :class {(control_data.rec_on || control_data.replay_on) ? "replay-dot active" : "replay-dot"}
+                   :halign "center" :valign "center" :text {control_data.rec_on ? "󰑊" : (control_data.replay_on ? "󰑋" : "󰑊")})
+            (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+              (label :class "tile-title" :halign "start" :text "Gravação")
+              (label :class "tile-sub" :halign "start" :limit-width 32 :text {control_data.rec_sub})))
+          (box :space-evenly false :hexpand true :spacing 6
+            (button :class {control_data.rec_on ? "bt-chip rec-active" : "bt-chip"}
+                    :hexpand true
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh rec-toggle </dev/null >/dev/null 2>&1"
+              {control_data.rec_on ? "󰓛  Parar" : "󰑊  Gravar"})
+            (button :class {control_data.replay_on ? "bt-chip active" : "bt-chip"}
+                    :hexpand true
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh replay-toggle </dev/null >/dev/null 2>&1"
+              {control_data.replay_on ? "󰑋  Replay ON" : "󰑋  Replay 45s"})
+            (button :visible {control_data.replay_on}
+                    :class "bt-chip"
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh replay-save </dev/null >/dev/null 2>&1"
+              "󰆓  Salvar")))
 
-        ;; Compact Audio Card (Volume Slider + Mic Mute + 1-Click Sink Switcher)
+        ;; Compact Audio Card (Volume Slider + 150% Boost + Mic Mute + 1-Click Sink Switcher)
         (box :class "cp-slider-card" :orientation "v" :space-evenly false :spacing 8
           (box :space-evenly false :hexpand true :spacing 6 :valign "center"
             (label :class "tile-title" :halign "start" :text "Audio")
-            (label :class "metric-val" :halign "start" :hexpand true :text {audio_data.master.vol_label})
+            (label :class {audio_data.master.over_100 ? "metric-val boost" : "metric-val"}
+                   :halign "start" :hexpand true :text {audio_data.master.vol_label})
+            (button :class {audio_data.master.boost ? "bt-chip boost-chip active" : "bt-chip boost-chip"}
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh boost-toggle </dev/null >/dev/null 2>&1"
+              "150%")
             (button :class "cp-output-chip"
                     :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh next-sink </dev/null >/dev/null 2>&1"
               (box :space-evenly false :spacing 5 :valign "center"
                 (label :class "cp-output-icon" :text "󰓃")
-                (label :class "cp-output-name" :limit-width 15 :text {audio_data.master.short_desc}))))
+                (label :class "cp-output-name" :limit-width 12 :text {audio_data.master.short_desc}))))
           (box :space-evenly false :spacing 8 :valign "center"
             (button :class {audio_data.master.mute ? "cp-slider-icon muted" : "cp-slider-icon"}
-                    :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-mute </dev/null >/dev/null 2>&1"
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh master-mute </dev/null >/dev/null 2>&1"
               {audio_data.master.mute ? "󰝟" : "󰕾"})
-            (scale :class {audio_data.master.mute ? "cp-thick-scale muted" : "cp-thick-scale"}
+            (scale :class {audio_data.master.mute ? "cp-thick-scale muted" : (audio_data.master.over_100 ? "cp-thick-scale boost" : "cp-thick-scale")}
                    :hexpand true
                    :min 0
-                   :max 100
+                   :max {audio_data.master.boost ? 151 : 101}
                    :round-digits 0
                    :value {audio_data.master.volume}
-                   :onchange "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")
+                   :onchange "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")
             (button :class {audio_data.mic.mute ? "cp-slider-icon muted" : "cp-slider-icon active"}
-                    :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh mic-mute </dev/null >/dev/null 2>&1"
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh mic-mute </dev/null >/dev/null 2>&1"
               {audio_data.mic.mute ? "󰍭" : "󰍬"})))
 
         ;; Compact Display Card (Brightness DDC/CI + Night Light via hyprsunset)
@@ -309,11 +317,11 @@
               (label :class "metric-val" :halign "end" :text "${control_data.brightness}%"))
             (box :space-evenly false :spacing 8 :valign "center"
               (box :class "cp-slider-icon static" :halign "center" :valign "center"
-                (label :text "󰃠"))
+                (label :class "cp-icon-glyph" :halign "center" :valign "center" :hexpand true :vexpand true :text "󰃠"))
               (scale :class "cp-thick-scale"
                      :hexpand true
                      :min 10
-                     :max 100
+                     :max 101
                      :round-digits 0
                      :value {control_data.brightness}
                      :onchange "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh brightness-set {} </dev/null >/dev/null 2>&1")))
@@ -329,23 +337,18 @@
               (scale :class "cp-thick-scale warm"
                      :hexpand true
                      :min 0
-                     :max 100
+                     :max 101
                      :round-digits 0
                      :value {control_data.nightlight_level}
                      :onchange "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh nightlight-set {} </dev/null >/dev/null 2>&1"))))
 
-        ;; Thin Bottom Bar: Quick Tools (Area Screenshot + Color Picker) | Power Actions
+        ;; Thin Bottom Bar: Area Screenshot | Power Actions
         (box :class "cp-bottom-bar" :space-evenly false :hexpand true :spacing 6 :valign "center"
           (button :class "cp-tool-btn"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
-            (box :space-evenly false :spacing 5 :valign "center"
+            (box :space-evenly false :spacing 6 :valign "center"
               (label :class "cp-tool-icon" :text "󰩭")
               (label :class "cp-tool-lbl" :text "Shot")))
-          (button :class "cp-tool-btn"
-                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh color-picker </dev/null >/dev/null 2>&1"
-            (box :space-evenly false :spacing 5 :valign "center"
-              (label :class "cp-tool-icon" :text "󰈋")
-              (label :class "cp-tool-lbl" :text "Pick")))
           (box :hexpand true)
           (button :class "cp-power-btn"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power lock </dev/null >/dev/null 2>&1"

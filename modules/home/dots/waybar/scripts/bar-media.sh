@@ -71,7 +71,7 @@ print_bar() {
     cls="paused"
   fi
 
-  text="<span font='JetBrainsMono Nerd Font 11' foreground='${note_col}'>󰎈</span> <span foreground='${ARZON_FG}'>${esc_clean}</span>  <span font='JetBrainsMono Nerd Font 11' foreground='${play_col}'>${play_glyph}</span>"
+  text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${note_col}'>󰎈</span> <span foreground='${ARZON_FG}'>${esc_clean}</span>  <span font='JetBrainsMono Nerd Font Propo 11' foreground='${play_col}'>${play_glyph}</span>"
 
   if [ -n "$artist" ]; then
     tooltip="${st}: ${artist} — ${raw}"$'\n'"Left: Media Popup · Right: Play/Pause · Scroll: Next/Prev"

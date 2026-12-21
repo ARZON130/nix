@@ -1008,19 +1008,19 @@ generate_waybar_config() {
   local cal_days="<span color='${FG_HEX}'>{}</span>"
   local cal_weekdays="<span color='${MUTED_HEX}'><b>{}</b></span>"
   local cal_today="<span color='#${BG_HEX}' background='${ACCENT_HEX}'><b> {} </b></span>"
-  local cpu_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${BLUE_HEX}'></span> {usage:2}%"
-  local mem_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${GREEN_HEX}'>󰍛</span> {percentage:2}%"
-  local disk_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${PURPLE_HEX}'>󰋊</span> {percentage_used:2}%"
-  local vol_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>{icon}</span> {volume:3}%"
-  local mute_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'>󰝟</span> <span foreground='${ALERT_HEX}'>MUTE</span>"
-  local temp_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ACCENT_HEX}'></span> {temperatureC}°C"
-  local temp_crit_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'></span> {temperatureC}°C"
-  local net_wifi_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${BLUE_HEX}'>󰖩</span> {essid}"
-  local net_eth_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${BLUE_HEX}'>󰈀</span> Eth"
-  local net_disc_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${ALERT_HEX}'>󰖪</span> Off"
-  local bt_on_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>󰂯</span> {status}"
-  local bt_conn_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${CYAN_HEX}'>󰂱</span> {device_alias}"
-  local bt_off_fmt="<span font='JetBrainsMono Nerd Font 11' foreground='${MUTED_HEX}'>󰂲</span> Off"
+  local cpu_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${BLUE_HEX}'></span> {usage:2}%"
+  local mem_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${GREEN_HEX}'>󰍛</span> {percentage:2}%"
+  local disk_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${PURPLE_HEX}'>󰋊</span> {percentage_used:2}%"
+  local vol_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${CYAN_HEX}'>{icon}</span> {volume:3}%"
+  local mute_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ALERT_HEX}'>󰝟</span> <span foreground='${ALERT_HEX}'>MUTE</span>"
+  local temp_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ACCENT_HEX}'></span> {temperatureC}°C"
+  local temp_crit_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ALERT_HEX}'></span> {temperatureC}°C"
+  local net_wifi_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${BLUE_HEX}'>󰖩</span> {essid}"
+  local net_eth_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${BLUE_HEX}'>󰈀</span> Eth"
+  local net_disc_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ALERT_HEX}'>󰖪</span> Off"
+  local bt_on_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${CYAN_HEX}'>󰂯</span> {status}"
+  local bt_conn_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${CYAN_HEX}'>󰂱</span> {device_alias}"
+  local bt_off_fmt="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${MUTED_HEX}'>󰂲</span> Off"
 
   local shared_modules
   shared_modules="$(jq -cn \
@@ -1081,8 +1081,8 @@ generate_waybar_config() {
         "return-type": "json",
         tooltip: false,
         exec: "$HOME/.config/eww-wayland/scripts/replay-ctl.sh waybar",
-        "on-click": "$HOME/.config/eww-wayland/scripts/replay-ctl.sh save",
-        "on-click-right": "$HOME/.config/eww-wayland/scripts/replay-ctl.sh toggle"
+        "on-click": "$HOME/.config/eww-wayland/scripts/replay-ctl.sh waybar-click",
+        "on-click-right": "$HOME/.config/eww-wayland/scripts/replay-ctl.sh stop"
       },
       cpu: {
         interval: 2,
@@ -1147,13 +1147,16 @@ generate_waybar_config() {
       },
       pulseaudio: {
         "scroll-step": 5,
+        "max-volume": 150,
         format: $vol_fmt,
         "format-muted": $mute_fmt,
         "format-icons": { default: ["󰕿", "󰖀", "󰕾"] },
         tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-audio",
         "on-click-middle": "$HOME/.config/eww-wayland/scripts/control-ctl.sh next-sink",
-        "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+        "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle",
+        "on-scroll-up": "$HOME/.config/eww-wayland/scripts/audio-ctl.sh step-up 5",
+        "on-scroll-down": "$HOME/.config/eww-wayland/scripts/audio-ctl.sh step-down 5"
       },
       tray: {
         "icon-size": 16,

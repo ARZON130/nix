@@ -6,7 +6,15 @@ set -u
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
+AUDIO_BOOST_FILE="$STATE_DIR/audio-boost"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
+
+max_vol_cap() {
+  local b="0"
+  [ -r "$AUDIO_BOOST_FILE" ] && IFS= read -r b < "$AUDIO_BOOST_FILE" || b="0"
+  if [ "$b" = "1" ] || [ "$b" = "true" ]; then echo 150; else echo 100; fi
+}
 
 send_osd() {
   local title="$1" body="$2" pct="${3:-}"
@@ -26,11 +34,13 @@ send_osd() {
 }
 
 show_volume_osd() {
-  local vol muted icon
+  local vol muted icon bar_pct
   vol="$(timeout 1 pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | awk -F'/' 'NR==1 {gsub(/[^0-9]/,"",$2); print $2}' || echo 0)"
   muted="$(timeout 1 pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null | awk '{print $2}' || echo no)"
   case "$vol" in ''|*[!0-9]*) vol=0 ;; esac
-  [ "$vol" -gt 100 ] && vol=100
+  [ "$vol" -gt 150 ] && vol=150
+  bar_pct="$vol"
+  [ "$bar_pct" -gt 100 ] && bar_pct=100
 
   if [ "$muted" = "yes" ] || [ "$vol" -eq 0 ]; then
     send_osd "󰝟  Volume" "Muted" 0
@@ -38,7 +48,7 @@ show_volume_osd() {
     if [ "$vol" -lt 35 ]; then icon="󰕿"
     elif [ "$vol" -lt 70 ]; then icon="󰖀"
     else icon="󰕾"; fi
-    send_osd "${icon}  Volume" "${vol}%" "$vol"
+    send_osd "${icon}  Volume" "${vol}%" "$bar_pct"
   fi
 }
 
@@ -54,11 +64,11 @@ show_mic_osd() {
 
 case "${1:-}" in
   vol-up)
-    timeout 1 pactl set-sink-volume @DEFAULT_SINK@ +5% </dev/null >/dev/null 2>&1 || true
+    "$SCRIPT_DIR/audio-ctl.sh" step-up 5 </dev/null >/dev/null 2>&1 || true
     show_volume_osd
     ;;
   vol-down)
-    timeout 1 pactl set-sink-volume @DEFAULT_SINK@ -5% </dev/null >/dev/null 2>&1 || true
+    "$SCRIPT_DIR/audio-ctl.sh" step-down 5 </dev/null >/dev/null 2>&1 || true
     show_volume_osd
     ;;
   vol-mute)

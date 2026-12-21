@@ -47,7 +47,7 @@
       (scale :class "arzon-scale"
              :hexpand true
              :min min
-             :max max
+             :max {max + 1}
              :round-digits 0
              :value value
              :onchange "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-debounced ${key} {} </dev/null >/dev/null 2>&1")
@@ -385,31 +385,31 @@
       (button :class {settings_tab == "bar" ? "tab-btn active" : "tab-btn"}
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab bar </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
-          (label :class "tab-icon" :text "󰕮")
+          (label :class "tab-icon" :halign "center" :valign "center" :text "󰕮")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Bar & Islands")))
 
       (button :class {settings_tab == "appearance" ? "tab-btn active" : "tab-btn"}
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab appearance </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
-          (label :class "tab-icon" :text "󰏘")
+          (label :class "tab-icon" :halign "center" :valign "center" :text "󰏘")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Appearance & Theme")))
 
       (button :class {settings_tab == "clock" ? "tab-btn active" : "tab-btn"}
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab clock </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
-          (label :class "tab-icon" :text "󰥔")
+          (label :class "tab-icon" :halign "center" :valign "center" :text "󰥔")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Clock")))
 
       (button :class {settings_tab == "cursor" ? "tab-btn active" : "tab-btn"}
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab cursor </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
-          (label :class "tab-icon" :text "󰇀")
+          (label :class "tab-icon" :halign "center" :valign "center" :text "󰇀")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Cursor")))
 
       (button :class {settings_tab == "hardware" ? "tab-btn active" : "tab-btn"}
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab hardware </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
-          (label :class "tab-icon" :text "󰍹")
+          (label :class "tab-icon" :halign "center" :valign "center" :text "󰍹")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Hardware & Huion")))
 
       (box :vexpand true)

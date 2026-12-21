@@ -27,7 +27,7 @@ else
   glyph="󰃞"
 fi
 
-text="<span font='JetBrainsMono Nerd Font 11' foreground='${ARZON_ACCENT}'>${glyph}</span> ${val}%"
+text="<span font='JetBrainsMono Nerd Font Propo 11' foreground='${ARZON_ACCENT}'>${glyph}</span> ${val}%"
 tooltip="Monitor Brightness (DDC/CI): ${val}%\nLeft: Control Center · Scroll: Adjust ±5%"
 
 jq -cn --arg text "$text" --arg tooltip "$tooltip" \

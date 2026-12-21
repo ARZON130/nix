@@ -89,12 +89,27 @@ if [ -f "$GAMEMODE_FILE" ] || [ "$anim_enabled" = "0" ]; then
 fi
 [ "$game_mode" = true ] && game_mode_sub="Active (No FX + DND)" || game_mode_sub="Off (Normal)"
 
-# === Keep Awake (Caffeine / hypridle) & Replay Buffer ===
+# === Keep Awake (Caffeine / hypridle) & Screen Recording / Replay Buffer ===
 keep_awake=false
 [ -f "$KEEPAWAKE_FILE" ] && keep_awake=true
 
 replay_on=false
-pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1 && replay_on=true
+rec_on=false
+rec_mode="off"
+rec_sub="Pronto · AMD VA-API 60fps"
+if pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1; then
+  rmode=""
+  [ -r "/tmp/arzon-replay-gsr.mode" ] && IFS= read -r rmode < "/tmp/arzon-replay-gsr.mode" || rmode=""
+  if [ "$rmode" = "record" ]; then
+    rec_on=true
+    rec_mode="record"
+    rec_sub="Gravando tela..."
+  else
+    replay_on=true
+    rec_mode="replay"
+    rec_sub="Replay 45s ativo"
+  fi
+fi
 
 # === Brightness (Instant cache file; never blocks on I2C getvcp) ===
 brightness=100
@@ -254,6 +269,9 @@ out="$(jq -cn \
   --arg game_mode_sub "$game_mode_sub" \
   --argjson keep_awake "$keep_awake" \
   --argjson replay_on "$replay_on" \
+  --argjson rec_on "$rec_on" \
+  --arg rec_mode "$rec_mode" \
+  --arg rec_sub "$rec_sub" \
   --argjson brightness "$brightness" \
   --argjson nightlight_on "$nightlight_on" \
   --argjson nightlight_level "$nightlight_level" \
@@ -283,6 +301,9 @@ out="$(jq -cn \
     game_mode_sub:$game_mode_sub,
     keep_awake:$keep_awake,
     replay_on:$replay_on,
+    rec_on:$rec_on,
+    rec_mode:$rec_mode,
+    rec_sub:$rec_sub,
     brightness:$brightness,
     nightlight_on:$nightlight_on,
     nightlight_level:$nightlight_level,
