@@ -4,6 +4,7 @@
   home.packages = with pkgs; [
     # === Core CLI Utilities ===
     git
+    gh
     curl
     libnotify
     wget

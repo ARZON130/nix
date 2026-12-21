@@ -167,11 +167,11 @@
     auto-optimise-store = true;
   };
 
-  nix.gc = {
-    automatic = true;
-    dates = "weekly";
-    options = "--delete-older-than 14d";
-  };
+#  nix.gc = {
+ #   automatic = true;
+  #  dates = "weekly";
+   # options = "--delete-older-than 14d";
+  #};
 
   # Preserve initial NixOS state version for stateful data compatibility
   system.stateVersion = "26.05";
