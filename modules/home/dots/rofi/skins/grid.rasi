@@ -6,7 +6,13 @@ configuration {
     drun-display-format: "{name}";
     disable-history: false;
     sorting-method: "fzf";
-    hover-select: true;
+    click-to-exit: true;
+    hover-select: false;
+    scroll-method: 0;
+    ml-row-up: "ScrollUp";
+    ml-row-down: "ScrollDown";
+    ml-row-left: "ScrollLeft";
+    ml-row-right: "ScrollRight";
     me-select-entry: "";
     me-accept-entry: "MousePrimary";
 }
@@ -40,18 +46,21 @@ configuration {
 }
 
 window {
-    width: 760px;
+    fullscreen: true;
     location: center;
     anchor: center;
-    border: 1px;
-    border-color: @border-col;
-    border-radius: @arzon-radius;
-    background-color: @bg;
-    padding: 22px;
+    background-color: rgba(0, 0, 0, 0.26);
+    border: 0px;
+    padding: 15% 24%;
 }
 
 mainbox {
     spacing: 18px;
+    padding: 22px;
+    border: 1px;
+    border-color: @border-col;
+    border-radius: @arzon-radius;
+    background-color: @bg;
     children: [ inputbar, listview ];
 }
 
@@ -84,9 +93,9 @@ listview {
     flow: horizontal;
     spacing: 12px;
     cycle: true;
-    dynamic: true;
+    dynamic: false;
     scrollbar: false;
-    fixed-height: false;
+    fixed-height: true;
     fixed-columns: true;
 }
 

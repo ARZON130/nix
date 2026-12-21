@@ -60,12 +60,17 @@
     cliphist
     grim
     slurp
+    satty
     waybar
     awww # Renamed from swww in nixpkgs-26.05 (provides awww & awww-daemon)
     hyprpicker
     hyprlock
     hyprsunset
     hypridle
+
+    # === Media & Thumbnails ===
+    yt-dlp
+    ffmpeg
 
     # === X11 & Display Management ===
     xrandr

@@ -657,6 +657,98 @@ case "${1:-}" in
     spawn_detached "$X11_SCRIPTS/kdeconnect-share.sh"
     ;;
 
+  open-dropzone)
+    "$EWW_CFG/scripts/popup-toggle.sh" close </dev/null >/dev/null 2>&1 || true
+    spawn_detached "$SCRIPT_DIR/phone-dropzone-launch.sh"
+    ;;
+
+  send-copied-files)
+    raw_uris="$(timeout 2 wl-paste -t text/uri-list 2>/dev/null || true)"
+    if [ -z "$raw_uris" ]; then
+      notify_low "Share to Phone" "No Copied Files" "Copy one or more files in your file manager first."
+      exit 0
+    fi
+    dev_id="$(timeout 2 kdeconnect-cli -a --id-only 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)"
+    dev_name="$(timeout 2 kdeconnect-cli -a --name-only 2>/dev/null | head -n 1 || echo "Phone")"
+    if [ -z "$dev_id" ]; then
+      notify_low "Share to Phone" "No Phone Connected" "Connect your phone in KDE Connect first."
+      exit 0
+    fi
+    mapfile -t decoded_files < <(
+      arzon-python-gtk3 -c '
+import os, sys, urllib.parse
+for line in sys.stdin.read().splitlines():
+    s = line.strip()
+    if not s or s.startswith("#"):
+        continue
+    if s.startswith("file://"):
+        p = urllib.parse.unquote(urllib.parse.urlparse(s).path)
+        if os.path.exists(p):
+            print(p)
+    elif os.path.exists(s):
+        print(s)
+' <<< "$raw_uris"
+    )
+    if [ "${#decoded_files[@]}" -eq 0 ]; then
+      notify_low "Share to Phone" "No Valid Files" "Clipboard does not contain existing local files."
+      exit 0
+    fi
+    sent=0
+    for fpath in "${decoded_files[@]}"; do
+      if timeout 15 kdeconnect-cli -d "$dev_id" --share "$fpath" </dev/null >/dev/null 2>&1; then
+        sent=$((sent + 1))
+      fi
+    done
+    if [ "$sent" -gt 0 ]; then
+      lbl="$(basename "${decoded_files[0]}")"
+      [ "$sent" -gt 1 ] && lbl="${sent} files"
+      notify_low "KDE Connect" "Sent to ${dev_name}" "$lbl"
+    else
+      notify_low "KDE Connect" "Send Failed" "Could not transfer copied files."
+    fi
+    ;;
+
+  next-sink)
+    if command -v flock >/dev/null 2>&1; then
+      exec 9>"/tmp/arzon-wl-sink-switch.lock"
+      flock -n 9 || exit 0
+    fi
+    cur_sink="$(timeout 2 pactl get-default-sink 2>/dev/null || true)"
+    sinks_json="$(timeout 2 pactl -f json list sinks 2>/dev/null || echo '[]')"
+    next_info="$(printf '%s' "$sinks_json" | jq -r --arg cur "$cur_sink" '
+      if (length == 0) then ""
+      else
+        (map(.name) | index($cur) // -1) as $i |
+        .[($i + 1) % length] | "\(.name)\t\(.description // .name)"
+      end
+    ' 2>/dev/null || true)"
+    next_sink="${next_info%%$'\t'*}"
+    next_desc="${next_info#*$'\t'}"
+    if [ -n "$next_sink" ] && [ "$next_sink" != "$cur_sink" ]; then
+      timeout 2 pactl set-default-sink "$next_sink" >/dev/null 2>&1 || true
+      for sid in $(timeout 2 pactl -f json list sink-inputs 2>/dev/null | jq -r '.[].index' 2>/dev/null || true); do
+        timeout 2 pactl move-sink-input "$sid" "$next_sink" >/dev/null 2>&1 || true
+      done
+      if command -v notify-send >/dev/null 2>&1; then
+        spawn_detached timeout 2 notify-send -u low -t 2000 -a "Audio Output" \
+          -h "string:x-dunst-stack-tag:arzon-audio-sink" \
+          -h "boolean:transient:true" \
+          "Audio Output" "${next_desc:-$next_sink}"
+      fi
+    elif [ -n "$next_desc" ]; then
+      notify_low "Audio Output" "Audio Output" "Only one output active: ${next_desc}"
+    fi
+    exec 9>&- 2>/dev/null || true
+    ;;
+
+  replay-toggle)
+    spawn_detached "$SCRIPT_DIR/replay-ctl.sh" toggle
+    ;;
+
+  replay-save)
+    spawn_detached "$SCRIPT_DIR/replay-ctl.sh" save
+    ;;
+
   screenshot)
     spawn_detached "$EWW_CFG/scripts/popup-toggle.sh" arzon-screenshot
     ;;

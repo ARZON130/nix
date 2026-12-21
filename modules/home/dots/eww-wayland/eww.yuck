@@ -11,15 +11,21 @@
 (defvar poll_settings false)
 (defvar poll_notif false)
 
+;; Media popup state (Now Playing / My Music + YouTube Music search & library)
+(defvar media_tab "now")
+(defvar music_query "")
+(defvar music_filter "")
+(defvar music_data '{"busy":false,"status_msg":"Search YouTube Music or Sync Liked Music","synced_at":"","library_count":0,"shown_count":0,"favorites_count":0,"search_results":[],"library_items":[]}')
+
 ;; Reused X11-independent PipeWire/PulseAudio listener
 (deflisten audio_data
   :initial '{"master":{"volume":0,"mute":false,"vol_label":"0%","desc":"Loading...","short_desc":"Output","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}'
   "$HOME/.config/eww/scripts/audio-listen.sh")
 
-;; Reused X11-independent MPRIS listener
+;; Wayland MPRIS listener with active player selection
 (deflisten media_data
-  :initial '{"status":"Stopped","player":"MPRIS","title":"Nothing playing","artist":"No active media","art":""}'
-  "$HOME/.config/eww/scripts/media-listen.sh")
+  :initial '{"status":"Stopped","player":"","player_label":"No player","player_count":0,"players":[],"title":"Nothing playing","artist":"Search YouTube Music or sync library","art":""}'
+  "$HOME/.config/eww-wayland/scripts/media-listen.sh")
 
 ;; Reused X11-independent GPU/CPU/RAM/Disk telemetry poller
 (defpoll gpu_data
@@ -42,9 +48,7 @@
   :initial '{"preset":"minimal","bar_position":"top","module_spacing":4,"rofi_skin":"spotlight","color_scheme":"editorial","ws_style":"numbers","show_tray":false,"show_cpu":true,"show_memory":true,"show_disk":true,"show_media":true,"telemetry_zones":{"cpu":"left","memory":"left","disk":"right","media":"right"},"telemetry_summary_left":"Launcher · Workspaces · Window · CPU · RAM","telemetry_summary_center":"Clock","telemetry_summary_right":"Media · Disk · Vol · Notif · Control · Power","telemetry_summary_hidden":"Tray · GPU · Temp · Net · BT · Bright","media_island":true,"font_family":"Fantasque Sans Mono","glass_opacity":99,"border_radius":14,"anim_duration":140,"clock_24h":false,"clock_seconds":true,"date_format":"ddd","cursor_theme":"Bibata-Modern-Classic","cursor_size":24,"available_cursors":[],"use_wallpaper_colors":false,"wallpaper_source":"","wallpaper_label":"Active theme","palette_accent":"#ded6cc","palette_blue":"#88a9d4","palette_cyan":"#8dc4c7","palette_green":"#98b88a","palette_purple":"#b39cd0","palette_alert":"#e2342a"}'
   "$HOME/.config/eww-wayland/scripts/settings-ctl.sh get")
 
-;; === Click-Outside Backdrop (Replaces X11 xinput watcher) ===
-;; Sits on top layer below Waybar while popups sit strictly above on overlay layer.
-;; Per-output definitions allow popup-toggle.sh to open all backdrops in 1 open-many IPC call.
+;; === Click-Outside Backdrop ===
 (defwidget arzon-backdrop-body []
   (eventbox :class "arzon-backdrop"
             :hexpand true
@@ -82,12 +86,9 @@
   (arzon-backdrop-body))
 
 ;; === Shared Widgets ===
-
-;; Compact close button shared across all floating popups
 (defwidget popup-close-btn []
   (button :class "popup-x-btn"
           :valign "center"
-          :tooltip "Close (Super + Esc)"
           :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
     "×"))
 
@@ -106,12 +107,10 @@
     (box :class "pill-header" :space-evenly false :hexpand true :spacing 6
       (label :class "pill-title" :halign "start" :hexpand true :text "󰕾  Audio Mixer")
       (button :class "icon-chip"
-              :tooltip "Open full mixer (pavucontrol)"
               :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close && setsid -f pavucontrol -t 1 </dev/null >/dev/null 2>&1"
         "󰒓")
       (popup-close-btn))
 
-    ;; Master output slider and mute toggle
     (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 8
       (box :space-evenly false :hexpand true
         (label :class "section-label" :halign "start" :hexpand true :text {audio_data.master.desc})
@@ -128,7 +127,6 @@
                :value {audio_data.master.volume}
                :onchange "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")))
 
-    ;; Per-application audio streams
     (box :orientation "v" :space-evenly false :spacing 8
       (label :class "section-kicker" :halign "start" :text "ACTIVE APPS")
       (label :visible {arraylength(audio_data.apps) == 0}
@@ -156,7 +154,6 @@
                      :value {app.volume}
                      :onchange "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh app-vol ${app.id} {} </dev/null >/dev/null 2>&1"))))))
 
-    ;; Output device selector
     (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "OUTPUT DEVICE")
       (box :orientation "v" :space-evenly false :spacing 5
@@ -167,22 +164,52 @@
               (label :text {sink.active ? "●" : "○"})
               (label :halign "start" :hexpand true :limit-width 32 :text {sink.desc}))))))))
 
-;; === 2. Media Player Popup (MPRIS) ===
+;; === 2. Media Player & My Music Popup (MPRIS + mpv + yt-dlp) ===
 (defwindow arzon-media
   :monitor 0
-  :geometry (geometry :x "920px" :y "8px" :width "360px" :anchor "top left")
+  :geometry (geometry :x "920px" :y "8px" :width "420px" :anchor "top left")
   :stacking "overlay"
   :exclusive false
-  :focusable false
+  :focusable "ondemand"
   :namespace "arzon-popup"
   (media-pill))
 
+(defwidget music-track-row [track]
+  (box :class "bt-row music-row" :space-evenly false :hexpand true :spacing 6
+    (button :class "music-play-hit"
+            :hexpand true
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh play '${track.url}' '${track.title}' '${track.artist}' '${track.thumb}' </dev/null >/dev/null 2>&1"
+      (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+        (label :class "bt-name" :halign "start" :limit-width 28 :text {track.title})
+        (label :class "tile-sub" :halign "start" :limit-width 28 :text {track.artist})))
+    (button :class "music-mini-btn"
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh queue '${track.url}' '${track.title}' </dev/null >/dev/null 2>&1"
+      "+")
+    (button :class {track.fav ? "music-mini-btn active" : "music-mini-btn"}
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh fav-toggle '${track.id}' '${track.title}' '${track.artist}' '${track.url}' '${track.thumb}' </dev/null >/dev/null 2>&1"
+      {track.fav ? "★" : "☆"})))
+
 (defwidget media-pill []
   (box :class "pill-card" :orientation "v" :space-evenly false :spacing 10
+    ;; Top header: MPRIS player switcher + Now/My Music tabs + close button
     (box :class "pill-header" :space-evenly false :hexpand true :spacing 6
-      (label :class "section-kicker" :halign "start" :hexpand true :valign "center" :text "󰎈  ${media_data.player}")
+      (button :class "cp-output-chip"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh next-player </dev/null >/dev/null 2>&1"
+        (box :space-evenly false :spacing 5 :valign "center"
+          (label :class "cp-output-icon" :text "󰎈")
+          (label :class "cp-output-name" :limit-width 12
+                 :text {media_data.player_count > 1 ? "${media_data.player_label} (${media_data.player_count})" : media_data.player_label})))
+      (box :hexpand true)
+      (button :class {media_tab == "now" ? "bt-chip active" : "bt-chip"}
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh set-tab now </dev/null >/dev/null 2>&1"
+        "Player")
+      (button :class {media_tab == "music" ? "bt-chip active" : "bt-chip"}
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh set-tab music </dev/null >/dev/null 2>&1"
+        "My Music")
       (popup-close-btn))
-    (box :space-evenly false :spacing 14
+
+    ;; Always-visible compact Now Playing strip
+    (box :space-evenly false :spacing 12
       (box :class "art-frame"
            :valign "center"
            :space-evenly false
@@ -191,13 +218,78 @@
                :class "art-fallback"
                :text "󰎈"))
       (box :orientation "v" :space-evenly false :hexpand true :valign "center" :spacing 4
-        (label :class "media-title" :halign "start" :limit-width 24 :text {media_data.title})
-        (label :class "media-artist" :halign "start" :limit-width 26 :text {media_data.artist})
-        (box :class "media-controls" :space-evenly false :spacing 10 :halign "start"
-          (button :class "ctrl-btn" :onclick "playerctl previous" "󰒮")
-          (button :class "ctrl-btn play" :onclick "playerctl play-pause"
+        (label :class "media-title" :halign "start" :limit-width 26 :text {media_data.title})
+        (label :class "media-artist" :halign "start" :limit-width 28 :text {media_data.artist})
+        (box :class "media-controls" :space-evenly false :spacing 8 :halign "start"
+          (button :class "ctrl-btn"
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh prev </dev/null >/dev/null 2>&1"
+            "󰒮")
+          (button :class "ctrl-btn play"
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh play-pause </dev/null >/dev/null 2>&1"
             {media_data.status == "Playing" ? "󰏤" : "󰐊"})
-          (button :class "ctrl-btn" :onclick "playerctl next" "󰒭"))))))
+          (button :class "ctrl-btn"
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh next </dev/null >/dev/null 2>&1"
+            "󰒭"))))
+
+    ;; My Music & YouTube Music Search drawer
+    (box :visible {media_tab == "music"}
+         :class "sub-panel"
+         :orientation "v"
+         :space-evenly false
+         :spacing 8
+      ;; Inline YouTube Music Search (Enter triggers async yt-dlp search)
+      (box :class "theme-search-box" :space-evenly false :hexpand true :spacing 8 :valign "center"
+        (label :class "theme-search-icon" :text "󰍉")
+        (input :class "theme-search-input"
+               :hexpand true
+               :value music_query
+               :onaccept "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh search '{}' </dev/null >/dev/null 2>&1")
+        (label :class "metric-val" :text {music_data.busy ? "..." : "YT"}))
+
+      ;; Action bar: Sync Liked Music | Play | Shuffle
+      (box :space-evenly true :spacing 6
+        (button :class "choice-btn"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh sync </dev/null >/dev/null 2>&1"
+          {music_data.busy ? "Syncing..." : "󰑓  Sync Liked"})
+        (button :class "choice-btn"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh play-all </dev/null >/dev/null 2>&1"
+          "󰐊  Play All")
+        (button :class "choice-btn"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh shuffle </dev/null >/dev/null 2>&1"
+          "󰒟  Shuffle"))
+
+      (label :class "tile-sub" :halign "start" :limit-width 46 :text {music_data.status_msg})
+
+      ;; Search results list (shown when results exist)
+      (box :visible {arraylength(music_data.search_results) > 0}
+           :orientation "v" :space-evenly false :spacing 5
+        (label :class "section-kicker" :halign "start" :text "YOUTUBE SEARCH RESULTS")
+        (scroll :class "notif-scroll" :vscroll true :hscroll false :height 150
+          (box :orientation "v" :space-evenly false :spacing 4
+            (for track in {music_data.search_results}
+              (music-track-row :track track)))))
+
+      ;; Synced Liked Music + Favorites + ~/Music library with instant filter
+      (box :orientation "v" :space-evenly false :spacing 5
+        (box :space-evenly false :hexpand true :spacing 6
+          (label :class "section-kicker" :halign "start" :hexpand true
+                 :text "LIBRARY (${music_data.shown_count}/${music_data.library_count})")
+          (label :class "tile-sub" :halign "end" :text "★ ${music_data.favorites_count}"))
+        (box :class "theme-search-box" :space-evenly false :hexpand true :spacing 6 :valign "center"
+          (label :class "theme-search-icon" :text "󰈲")
+          (input :class "theme-search-input"
+                 :hexpand true
+                 :value music_filter
+                 :onchange "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh filter '{}' </dev/null >/dev/null 2>&1"))
+        (label :visible {arraylength(music_data.library_items) == 0}
+               :class "empty-state"
+               :halign "start"
+               :text "No tracks yet — click Sync Liked, add ~/Music, or star a search result")
+        (scroll :visible {arraylength(music_data.library_items) > 0}
+                :class "notif-scroll" :vscroll true :hscroll false :height 190
+          (box :orientation "v" :space-evenly false :spacing 4
+            (for track in {music_data.library_items}
+              (music-track-row :track track))))))))
 
 ;; === 3. Clock & Calendar Popup ===
 (defwindow arzon-cal
@@ -234,7 +326,6 @@
   :namespace "arzon-popup"
   (sys-pill))
 
-;; Reusable labeled progress bar for hardware telemetry
 (defwidget metric-bar [label_txt val_txt pct cls]
   (box :orientation "v" :space-evenly false :spacing 5
     (box :space-evenly false :hexpand true
@@ -247,7 +338,6 @@
     (box :class "pill-header" :space-evenly false :hexpand true :spacing 6
       (label :class "pill-title" :halign "start" :hexpand true :text "  System Monitor")
       (button :class "icon-chip"
-              :tooltip "Open btop in terminal"
               :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close && setsid -f alacritty -e btop </dev/null >/dev/null 2>&1"
         "btop")
       (popup-close-btn))
@@ -274,7 +364,6 @@
         :pct {gpu_data.disk_pct}
         :cls "purple"))
 
-    ;; Live non-loopback network throughput strip
     (box :class "net-strip" :space-evenly true :spacing 10
       (box :space-evenly false :halign "center" :spacing 6
         (label :class "net-down-icon" :text "󰇚")

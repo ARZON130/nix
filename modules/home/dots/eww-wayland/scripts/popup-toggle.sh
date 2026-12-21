@@ -103,11 +103,11 @@ ensure_eww_daemon() {
 popup_width() {
   case "$1" in
     arzon-audio)      echo 380 ;;
-    arzon-media)      echo 360 ;;
+    arzon-media)      echo 420 ;;
     arzon-cal)        echo 320 ;;
     arzon-sys)        echo 360 ;;
     arzon-notif)      echo 380 ;;
-    arzon-screenshot) echo 360 ;;
+    arzon-screenshot) echo 380 ;;
     arzon-themes)     echo 420 ;;
     arzon-control)    echo 360 ;;
     arzon-power)      echo 270 ;;
@@ -310,6 +310,10 @@ apply_target_vars() {
     case "$cp" in home|bt|huion|share) ;; *) cp="home" ;; esac
     printf '%s\n' "$cp" > "$CONTROL_PAGE_FILE"
     update_args+=("control_page=${cp}")
+  elif [ "$win" = "arzon-media" ]; then
+    local music_json
+    music_json="$("$EWW_CFG/scripts/media-ctl.sh" get 2>/dev/null 7>&- 8>&- 9>&- || echo '{"busy":false,"status_msg":"","synced_at":"","library_count":0,"shown_count":0,"favorites_count":0,"search_results":[],"library_items":[]}')"
+    update_args+=("music_data=${music_json}")
   elif [ "$win" = "arzon-themes" ]; then
     local themes_json
     themes_json="$("$EWW_CFG/scripts/themes-ctl.sh" list "" 2>/dev/null 7>&- 8>&- 9>&- || echo '{"total_count":0,"shown_count":0,"current":"","items":[]}')"

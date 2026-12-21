@@ -693,13 +693,11 @@ class BarStudioWindow(Gtk.Window):
         toolbar.get_style_context().add_class("toolbar-panel")
 
         add_spacer_btn = Gtk.Button(label="+ Add Spacer")
-        add_spacer_btn.set_tooltip_text("Insert a reusable empty space block (drag anywhere & pick S / M / L)")
         add_spacer_btn.get_style_context().add_class("studio-btn")
         add_spacer_btn.connect("clicked", lambda *_: self._on_add_block("spacer"))
         toolbar.pack_start(add_spacer_btn, False, False, 0)
 
         add_divider_btn = Gtk.Button(label="+ Add Divider")
-        add_divider_btn.set_tooltip_text("Insert a subtle vertical separator │ (drag anywhere & pick S / M / L)")
         add_divider_btn.get_style_context().add_class("studio-btn")
         add_divider_btn.connect("clicked", lambda *_: self._on_add_block("divider"))
         toolbar.pack_start(add_divider_btn, False, False, 0)
@@ -852,7 +850,6 @@ class BarStudioWindow(Gtk.Window):
             ctrl_box.set_valign(Gtk.Align.CENTER)
             for sz_code in ("s", "m", "l"):
                 b = Gtk.Button(label=sz_code.upper())
-                b.set_tooltip_text(f"Width: {SIZE_LABELS[sz_code]}")
                 b.get_style_context().add_class("mini-chip")
                 if sz_code == cur_sz:
                     b.get_style_context().add_class("active")
@@ -860,14 +857,12 @@ class BarStudioWindow(Gtk.Window):
                 ctrl_box.pack_start(b, False, False, 0)
 
             del_btn = Gtk.Button(label="×")
-            del_btn.set_tooltip_text("Remove this spacer/divider")
             del_btn.get_style_context().add_class("mini-del")
             del_btn.connect("clicked", self._on_delete_block, mod_key)
             ctrl_box.pack_start(del_btn, False, False, 0)
             card.pack_end(ctrl_box, False, False, 0)
 
         ebox.add(card)
-        ebox.set_tooltip_text(f"{meta['title']} — {meta['subtitle']}")
 
         ebox.drag_source_set(
             Gdk.ModifierType.BUTTON1_MASK,

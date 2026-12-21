@@ -1,10 +1,10 @@
 ;; =============================================================================
-;; ARZON QUICK SCREENSHOT MENU (EWW WAYLAND) - grim + slurp + wl-copy
+;; ARZON QUICK SCREENSHOT MENU (EWW WAYLAND) - grim + slurp + satty + wl-copy
 ;; =============================================================================
 
 (defwindow arzon-screenshot
   :monitor 0
-  :geometry (geometry :x "0px" :y "8px" :width "360px" :anchor "top center")
+  :geometry (geometry :x "0px" :y "8px" :width "380px" :anchor "top center")
   :stacking "overlay"
   :exclusive false
   :focusable false
@@ -20,7 +20,6 @@
     (box :orientation "v" :space-evenly false :spacing 8
       (box :space-evenly true :spacing 8
         (button :class "toggle-tile"
-                :tooltip "Drag an area to capture (Print)"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-accent" :text "󰩭")
@@ -28,17 +27,31 @@
               (label :class "tile-title" :halign "start" :text "Area Select")
               (label :class "tile-sub" :halign "start" :text "slurp + grim"))))
         (button :class "toggle-tile"
-                :tooltip "Capture currently focused window"
-                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh window --from-popup </dev/null >/dev/null 2>&1"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh annotate --from-popup </dev/null >/dev/null 2>&1"
+          (box :space-evenly false :spacing 10
+            (label :class "tile-icon shot-purple" :text "󰏫")
+            (box :orientation "v" :space-evenly false :valign "center"
+              (label :class "tile-title" :halign "start" :text "Annotate")
+              (label :class "tile-sub" :halign "start" :text "Satty editor")))))
+
+      (box :space-evenly true :spacing 8
+        (button :class "toggle-tile"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh active-window --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-blue" :text "󰖯")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "Active Window")
-              (label :class "tile-sub" :halign "start" :text "Focused app")))))
+              (label :class "tile-sub" :halign "start" :text "Focused app"))))
+        (button :class "toggle-tile"
+                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh pick-window --from-popup </dev/null >/dev/null 2>&1"
+          (box :space-evenly false :spacing 10
+            (label :class "tile-icon shot-cyan" :text "󰆟")
+            (box :orientation "v" :space-evenly false :valign "center"
+              (label :class "tile-title" :halign "start" :text "Pick Window")
+              (label :class "tile-sub" :halign "start" :text "Click window")))))
 
       (box :space-evenly true :spacing 8
         (button :class "toggle-tile"
-                :tooltip "Capture focused monitor immediately (Super + Print)"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh screen --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
             (label :class "tile-icon shot-cyan" :text "󰍹")
@@ -46,17 +59,15 @@
               (label :class "tile-title" :halign "start" :text "Fullscreen")
               (label :class "tile-sub" :halign "start" :text "Active display"))))
         (button :class "toggle-tile"
-                :tooltip "3-second countdown then capture fullscreen"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh delay --from-popup </dev/null >/dev/null 2>&1"
           (box :space-evenly false :spacing 10
-            (label :class "tile-icon shot-purple" :text "󰔛")
+            (label :class "tile-icon shot-accent" :text "󰔛")
             (box :orientation "v" :space-evenly false :valign "center"
               (label :class "tile-title" :halign "start" :text "3s Timer")
               (label :class "tile-sub" :halign "start" :text "Delayed full"))))))
 
     (button :class "sink-btn shot-share-btn"
-            :tooltip "Send latest screenshot to phone via KDE Connect"
-            :onclick "$HOME/.config/eww-wayland/scripts/screenshot.sh share-last"
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh share-last </dev/null >/dev/null 2>&1"
       (box :space-evenly false :hexpand true :spacing 8
         (label :class "shot-cyan" :text "󰄜")
         (label :halign "start" :hexpand true :text "Share last to Phone")

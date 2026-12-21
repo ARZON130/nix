@@ -3,6 +3,9 @@ opacity = 0.75
 padding = { x = 15, y = 15 }
 decorations = "none"
 
+[terminal]
+shell = { program = "zsh", args = ["-l"] }
+
 # Live colors and font family are managed by Hub in ~/.local/state/arzon/alacritty-theme.toml
 [general]
 import = [

@@ -119,6 +119,17 @@
   # === System Programs & Packages ===
   programs.zsh.enable = true;
 
+  programs.nh = {
+    enable = true;
+    flake = "/home/arzon130/arzon130";
+    clean = {
+      enable = true;
+      extraArgs = "--keep-since 7d --keep 5";
+    };
+  };
+
+  programs.gpu-screen-recorder.enable = true;
+
   programs.firefox.enable = true;
 
   programs.kdeconnect.enable = true;

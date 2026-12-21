@@ -89,9 +89,12 @@ if [ -f "$GAMEMODE_FILE" ] || [ "$anim_enabled" = "0" ]; then
 fi
 [ "$game_mode" = true ] && game_mode_sub="Active (No FX + DND)" || game_mode_sub="Off (Normal)"
 
-# === Keep Awake (Caffeine / hypridle) ===
+# === Keep Awake (Caffeine / hypridle) & Replay Buffer ===
 keep_awake=false
 [ -f "$KEEPAWAKE_FILE" ] && keep_awake=true
+
+replay_on=false
+pgrep -xo gpu-screen-recorder >/dev/null 2>&1 && replay_on=true
 
 # === Brightness (Instant cache file; never blocks on I2C getvcp) ===
 brightness=100
@@ -250,6 +253,7 @@ out="$(jq -cn \
   --argjson game_mode "$game_mode" \
   --arg game_mode_sub "$game_mode_sub" \
   --argjson keep_awake "$keep_awake" \
+  --argjson replay_on "$replay_on" \
   --argjson brightness "$brightness" \
   --argjson nightlight_on "$nightlight_on" \
   --argjson nightlight_level "$nightlight_level" \
@@ -278,6 +282,7 @@ out="$(jq -cn \
     game_mode:$game_mode,
     game_mode_sub:$game_mode_sub,
     keep_awake:$keep_awake,
+    replay_on:$replay_on,
     brightness:$brightness,
     nightlight_on:$nightlight_on,
     nightlight_level:$nightlight_level,

@@ -220,16 +220,31 @@ window#waybar.huion {
   background-color: @arzon-surface-hover;
 }
 
-/* === Tooltips (Dark Glass Card) === */
+/* === Replay Buffer Indicator (discreet; hidden when inactive) === */
+#custom-replay {
+  color: @arzon-alert;
+  font-weight: 700;
+  padding: 0 6px;
+  margin: 4px 2px;
+  border-radius: 8px;
+}
+
+#custom-replay.inactive {
+  padding: 0;
+  margin: 0;
+}
+
+/* === Tooltips Disabled (prevent floating black boxes on Wayland) === */
 tooltip {
-  background-color: @arzon-bg;
-  border: 1px solid @arzon-border;
-  border-radius: 12px;
+  opacity: 0;
+  background-color: transparent;
+  border: none;
 }
 
 tooltip label {
-  color: @arzon-fg;
-  padding: 6px 10px;
+  opacity: 0;
+  color: transparent;
+  padding: 0;
 }
 
 /* Dynamic runtime overrides (font family, bar layout, position, workspaces) MUST load last */

@@ -986,17 +986,17 @@ generate_waybar_config() {
   center_arr="$(jq -c '.center' <<< "$zones_json")"
   right_arr="$(jq -c '.right' <<< "$zones_json")"
 
-  # Workspace widget style
+  # Workspace widget style (tooltips strictly disabled)
   local ws_obj
   case "$WS_STYLE" in
     dots)
-      ws_obj='{"format":"{icon}","format-icons":{"active":"●","default":"•","empty":"·","urgent":"●"},"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
+      ws_obj='{"format":"{icon}","tooltip":false,"format-icons":{"active":"●","default":"•","empty":"·","urgent":"●"},"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
       ;;
     pill)
-      ws_obj='{"format":"{icon}","format-icons":{"active":"━━","default":"•","empty":"·","urgent":"━━"},"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
+      ws_obj='{"format":"{icon}","tooltip":false,"format-icons":{"active":"━━","default":"•","empty":"·","urgent":"━━"},"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
       ;;
     *)
-      ws_obj='{"format":"{name}","all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
+      ws_obj='{"format":"{name}","tooltip":false,"all-outputs":false,"active-only":false,"sort-by":"number","on-click":"activate","on-scroll-up":"hyprctl dispatch workspace m+1","on-scroll-down":"hyprctl dispatch workspace m-1"}'
       ;;
   esac
 
@@ -1047,13 +1047,14 @@ generate_waybar_config() {
     '{
       "custom/launcher": {
         format: "",
-        "tooltip-format": "App Launcher (Left) · Hub (Right)",
+        tooltip: false,
         "on-click": "rofi -show drun -theme \"$HOME/.config/rofi/launcher.rasi\"",
         "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
       },
       "hyprland/workspaces": $ws,
       "hyprland/window": {
         format: "{class}",
+        tooltip: false,
         "max-length": 18,
         "separate-outputs": true,
         rewrite: { "": "Desktop" }
@@ -1062,52 +1063,51 @@ generate_waybar_config() {
         interval: 1,
         locale: "en_US.UTF-8",
         format: $clock_fmt,
-        "tooltip-format": "<tt><small>{calendar}</small></tt>",
-        calendar: {
-          mode: "month",
-          "weeks-pos": "",
-          "on-scroll": 1,
-          format: {
-            months: $months,
-            days: $days,
-            weekdays: $weekdays,
-            today: $today
-          }
-        },
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-cal"
       },
       "custom/media": {
         "return-type": "json",
+        tooltip: false,
         exec: "$HOME/.config/waybar/scripts/bar-media.sh",
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-media",
-        "on-click-right": "playerctl play-pause",
-        "on-click-middle": "playerctl previous",
-        "on-scroll-up": "playerctl next",
-        "on-scroll-down": "playerctl previous"
+        "on-click-right": "$HOME/.config/eww-wayland/scripts/media-ctl.sh play-pause",
+        "on-click-middle": "$HOME/.config/eww-wayland/scripts/media-ctl.sh prev",
+        "on-scroll-up": "$HOME/.config/eww-wayland/scripts/media-ctl.sh next",
+        "on-scroll-down": "$HOME/.config/eww-wayland/scripts/media-ctl.sh prev"
+      },
+      "custom/replay": {
+        interval: 2,
+        "return-type": "json",
+        tooltip: false,
+        exec: "$HOME/.config/eww-wayland/scripts/replay-ctl.sh waybar",
+        "on-click": "$HOME/.config/eww-wayland/scripts/replay-ctl.sh save",
+        "on-click-right": "$HOME/.config/eww-wayland/scripts/replay-ctl.sh toggle"
       },
       cpu: {
         interval: 2,
         format: $cpu_fmt,
-        tooltip: true,
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys cpu"
       },
       memory: {
         interval: 2,
         format: $mem_fmt,
-        "tooltip-format": "RAM: {used:0.1f} GiB / {total:0.1f} GiB ({percentage}%)",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys memory"
       },
       disk: {
         interval: 30,
         path: "/",
         format: $disk_fmt,
-        "tooltip-format": "Root (/): {used} / {total} ({percentage_used}%)\nLeft: System Monitor · Right: Yazi",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys disk",
         "on-click-right": "alacritty -e yazi \"$HOME\""
       },
       "custom/gpu": {
         interval: 3,
         "return-type": "json",
+        tooltip: false,
         exec: "$HOME/.config/waybar/scripts/bar-gpu.sh",
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys"
       },
@@ -1117,7 +1117,7 @@ generate_waybar_config() {
         "critical-threshold": 82,
         format: $temp_fmt,
         "format-critical": $temp_crit_fmt,
-        "tooltip-format": "CPU Temperature: {temperatureC}°C",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-sys"
       },
       network: {
@@ -1125,7 +1125,7 @@ generate_waybar_config() {
         "format-wifi": $net_wifi_fmt,
         "format-ethernet": $net_eth_fmt,
         "format-disconnected": $net_disc_fmt,
-        "tooltip-format": "{ifname}: {ipaddr}/{cidr}\nDown: {bandwidthDownBytes} · Up: {bandwidthUpBytes}",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/control-ctl.sh net-config"
       },
       bluetooth: {
@@ -1133,14 +1133,13 @@ generate_waybar_config() {
         "format-connected": $bt_conn_fmt,
         "format-disabled": $bt_off_fmt,
         "format-off": $bt_off_fmt,
-        "tooltip-format": "{controller_alias}\t{controller_address}\n{num_connections} connected",
-        "tooltip-format-connected": "{controller_alias}\n{device_enumerate}",
-        "tooltip-format-enumerate-connected": "{device_alias} ({device_address})",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control bt"
       },
       "custom/brightness": {
         interval: 2,
         "return-type": "json",
+        tooltip: false,
         exec: "$HOME/.config/waybar/scripts/bar-brightness.sh",
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control",
         "on-scroll-up": "$HOME/.config/eww-wayland/scripts/osd.sh bright-up",
@@ -1151,30 +1150,33 @@ generate_waybar_config() {
         format: $vol_fmt,
         "format-muted": $mute_fmt,
         "format-icons": { default: ["󰕿", "󰖀", "󰕾"] },
-        "tooltip-format": "{desc} ({volume}%)\nLeft: Audio Mixer · Right: Mute · Scroll: Volume",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-audio",
+        "on-click-middle": "$HOME/.config/eww-wayland/scripts/control-ctl.sh next-sink",
         "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
       },
       tray: {
         "icon-size": 16,
-        spacing: 8
+        spacing: 8,
+        tooltip: false
       },
       "custom/notif": {
         interval: 2,
         "return-type": "json",
+        tooltip: false,
         exec: "$HOME/.config/waybar/scripts/bar-notif.sh",
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-notif",
         "on-click-right": "dunstctl set-paused toggle"
       },
       "custom/control": {
         format: "󰕮",
-        "tooltip-format": "Control Center (Left) · Hub (Right)",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-control",
         "on-click-right": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings"
       },
       "custom/power": {
         format: "⏻",
-        "tooltip-format": "Session & Power Menu",
+        tooltip: false,
         "on-click": "$HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-power"
       }
     }')"
@@ -1218,7 +1220,7 @@ generate_waybar_config() {
       "fixed-center": true,
       "modules-left": $ml,
       "modules-center": $mc,
-      "modules-right": $mr
+      "modules-right": (["custom/replay"] + $mr)
     } + $mods + $spdefs')"
 
   huion_bar="$(jq -cn \
@@ -1247,7 +1249,7 @@ generate_waybar_config() {
       "fixed-center": true,
       "modules-left": $ml,
       "modules-center": $mc,
-      "modules-right": $mr
+      "modules-right": (["custom/replay"] + $mr)
     } + $mods + $spdefs')"
 
   printf '%s\n' "$main_bar" | write_file_atomic "$WAYBAR_MAIN_JSON"
@@ -1624,26 +1626,29 @@ apply_hyprland_overrides() {
 }
 
 update_gtk_ini_cursor() {
-  local ini="$1"
+  local ini="$1" is_gtk3="${2:-false}"
   local tmp_content=""
   if [ -r "$ini" ]; then
-    tmp_content="$(awk -v theme="$CURSOR_THEME" -v sz="$CURSOR_SIZE" '
-      BEGIN { in_sec=0; saw_t=0; saw_s=0; saw_sec=0 }
+    tmp_content="$(awk -v theme="$CURSOR_THEME" -v sz="$CURSOR_SIZE" -v g3="$is_gtk3" '
+      BEGIN { in_sec=0; saw_t=0; saw_s=0; saw_tt=0; saw_sec=0 }
       /^\[Settings\]/ { in_sec=1; saw_sec=1; print; next }
       /^\[/ {
         if (in_sec) {
           if (!saw_t) print "gtk-cursor-theme-name=" theme
           if (!saw_s) print "gtk-cursor-theme-size=" sz
+          if (g3 == "true" && !saw_tt) print "gtk-enable-tooltips=0"
         }
         in_sec=0; print; next
       }
       in_sec && /^gtk-cursor-theme-name=/ { print "gtk-cursor-theme-name=" theme; saw_t=1; next }
       in_sec && /^gtk-cursor-theme-size=/ { print "gtk-cursor-theme-size=" sz; saw_s=1; next }
+      in_sec && /^gtk-enable-tooltips=/   { if (g3 == "true") { print "gtk-enable-tooltips=0"; saw_tt=1; next } }
       { print }
       END {
         if (!saw_sec) print "[Settings]"
         if (!saw_t) print "gtk-cursor-theme-name=" theme
         if (!saw_s) print "gtk-cursor-theme-size=" sz
+        if (g3 == "true" && !saw_tt) print "gtk-enable-tooltips=0"
       }
     ' "$ini" 2>/dev/null || true)"
   fi
@@ -1657,6 +1662,7 @@ gtk-cursor-theme-name=${CURSOR_THEME}
 gtk-cursor-theme-size=${CURSOR_SIZE}
 gtk-icon-theme-name=Papirus-Dark
 gtk-theme-name=Adwaita-dark
+$([ "$is_gtk3" = "true" ] && echo "gtk-enable-tooltips=0")
 EOF
   fi
 }
@@ -1676,9 +1682,9 @@ Inherits=${CURSOR_THEME}
 EOF
   done
 
-  # Update GTK3 & GTK4 settings.ini atomically so GTK apps stop pinning stale Nix cursor values
-  update_gtk_ini_cursor "$HOME/.config/gtk-3.0/settings.ini"
-  update_gtk_ini_cursor "$HOME/.config/gtk-4.0/settings.ini"
+  # Update GTK3 & GTK4 settings.ini atomically (preserving gtk-enable-tooltips=0 on GTK3)
+  update_gtk_ini_cursor "$HOME/.config/gtk-3.0/settings.ini" true
+  update_gtk_ini_cursor "$HOME/.config/gtk-4.0/settings.ini" false
 
   # Toggle Hyprcursor mode BEFORE setcursor so a previously loaded Hyprcursor theme
   # (e.g. catppuccin) never shadows XCursor-only themes (Bibata / Adwaita)

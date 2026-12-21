@@ -35,8 +35,8 @@
       ll = "eza -la --icons";
       lt = "eza --tree --level=2 --icons";
       cat = "bat --paging=never";
-      rebuild = "sudo nixos-rebuild switch --flake ~/arzon130#arzon130";
-      nbuild = "nixos-rebuild build --flake ~/arzon130#arzon130";
+      rebuild = "nh os switch";
+      nbuild = "nh os test";
     };
 
     initContent = ''
@@ -105,6 +105,12 @@
     };
   };
 
+  # === Media Player (mpv + MPRIS for Waybar & arzon-media) ===
+  programs.mpv = {
+    enable = true;
+    scripts = [ pkgs.mpvScripts.mpris ];
+  };
+
   # === GTK & Qt Theming ===
   # Cursor theme & size are managed live by Hub (settings-ctl.sh) via Hyprland,
   # gsettings, and ~/.icons/default/index.theme so Home Manager never pins read-only cursor overrides.
@@ -127,6 +133,7 @@
 
     gtk3.extraConfig = {
       gtk-application-prefer-dark-theme = 1;
+      gtk-enable-tooltips = 0;
     };
 
     gtk4.extraConfig = {

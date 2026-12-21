@@ -62,7 +62,6 @@
       (label :class "tile-sub" :halign "start" :text subtitle))
     (button :class "close-x-btn"
             :valign "start"
-            :tooltip "Close (Super + Esc)"
             :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
       "×")))
 
@@ -191,11 +190,9 @@
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-themes </dev/null >/dev/null 2>&1"
           "󰏘  Open Theme Picker")
         (button :class "bt-chip"
-                :tooltip "Extract colors from current awww wallpaper"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh pull-wallpaper </dev/null >/dev/null 2>&1"
           "Wallpaper Sync")
         (button :class "bt-chip"
-                :tooltip "Open visual wallpaper picker (Super + W)"
                 :onclick "$HOME/.config/eww-wayland/scripts/popup-toggle.sh close && setsid -f $HOME/.config/eww-wayland/scripts/wallpaper-picker.sh </dev/null >/dev/null 2>&1"
           "󰸉  Wallpapers")))
 
@@ -379,7 +376,6 @@
           (label :class "pill-title" :halign "start" :text "Hub")
           (label :class "tile-sub" :halign "start" :text "Wayland · Hyprland"))
         (button :class "sidebar-toggle-btn"
-                :tooltip {settings_sidebar_expanded ? "Collapse sidebar" : "Expand sidebar"}
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-sidebar ${!settings_sidebar_expanded} </dev/null >/dev/null 2>&1"
           {settings_sidebar_expanded ? "󰅁" : "󰅂"}))
 
@@ -387,35 +383,30 @@
              :class "section-kicker sidebar-kicker" :halign "start" :text "MODULES")
 
       (button :class {settings_tab == "bar" ? "tab-btn active" : "tab-btn"}
-              :tooltip "Bar & Islands"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab bar </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰕮")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Bar & Islands")))
 
       (button :class {settings_tab == "appearance" ? "tab-btn active" : "tab-btn"}
-              :tooltip "Appearance & Theme"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab appearance </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰏘")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Appearance & Theme")))
 
       (button :class {settings_tab == "clock" ? "tab-btn active" : "tab-btn"}
-              :tooltip "Clock"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab clock </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰥔")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Clock")))
 
       (button :class {settings_tab == "cursor" ? "tab-btn active" : "tab-btn"}
-              :tooltip "Cursor"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab cursor </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰇀")
           (label :visible {settings_sidebar_expanded} :halign "start" :text "Cursor")))
 
       (button :class {settings_tab == "hardware" ? "tab-btn active" : "tab-btn"}
-              :tooltip "Hardware & Huion"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set-tab hardware </dev/null >/dev/null 2>&1"
         (box :space-evenly false :halign {settings_sidebar_expanded ? "start" : "center"} :spacing 10
           (label :class "tab-icon" :text "󰍹")
@@ -425,11 +416,9 @@
 
       (box :class "sidebar-footer" :orientation "v" :space-evenly false :spacing 6
         (button :class "footer-btn"
-                :tooltip "Reset to defaults"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh reset </dev/null >/dev/null 2>&1"
           {settings_sidebar_expanded ? "󰑓  Reset Defaults" : "󰑓"})
         (button :class "footer-btn close"
-                :tooltip "Close (Super + Esc)"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh close </dev/null >/dev/null 2>&1"
           {settings_sidebar_expanded ? "×  Close" : "×"})))
 

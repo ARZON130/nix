@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Wayland/Hyprland screenshot engine (grim + slurp + wl-copy + hyprctl + dunst).
-# Modes: smart (default), screen, delay, all, window, share-last
+# Wayland/Hyprland screenshot engine (grim + slurp + satty + wl-copy + hyprctl + dunst).
+# Modes: smart (default), active-window (window), pick-window, annotate (satty),
+#        screen, delay, all, share-last
 # Optional flags: --from-popup, --output <path>
 set -u
 export LC_NUMERIC=C
@@ -79,16 +80,20 @@ if ! command -v grim >/dev/null 2>&1; then
   exit 1
 fi
 
-# Close open Eww popup when launched from the screenshot menu or for interactive area/window captures.
-# In `delay` mode triggered by keybind, intentionally keep popups/Hub/Rofi open so they can be captured!
+# Close open Eww popup when launched from the screenshot menu or for interactive area/pick/annotate captures.
+# In `delay` mode triggered by keybind, intentionally keep popups/Hub/Rofi open so they can be captured.
 open_win=""
 [ -r "$OPEN_WIN_FILE" ] && IFS= read -r open_win < "$OPEN_WIN_FILE"
 if [ "$FROM_POPUP" = true ]; then
   "$EWW_CFG/scripts/popup-toggle.sh" close >/dev/null 2>&1 || true
-  sleep 0.22
-elif [ "$MODE" = "smart" ] && [ -n "$open_win" ]; then
-  "$EWW_CFG/scripts/popup-toggle.sh" close >/dev/null 2>&1 || true
-  sleep 0.18
+  sleep 0.25
+elif [ -n "$open_win" ]; then
+  case "$MODE" in
+    smart|area|pick-window|annotate|satty)
+      "$EWW_CFG/scripts/popup-toggle.sh" close >/dev/null 2>&1 || true
+      sleep 0.18
+      ;;
+  esac
 fi
 
 if [ -n "$CUSTOM_OUT" ]; then
@@ -112,6 +117,16 @@ focused_output() {
   timeout 1.5 hyprctl -j monitors 2>/dev/null | jq -r '(map(select(.focused == true))[0] // .[0]).name // "DP-2"' 2>/dev/null || echo "DP-2"
 }
 
+validate_geom_size() {
+  local geom="$1" dims gw gh
+  dims="${geom#* }"
+  gw="${dims%x*}"
+  gh="${dims#*x}"
+  case "$gw" in ''|*[!0-9]*) gw=0 ;; esac
+  case "$gh" in ''|*[!0-9]*) gh=0 ;; esac
+  [ "$gw" -ge 5 ] && [ "$gh" -ge 5 ]
+}
+
 # === Capture Modes ===
 captured=false
 case "$MODE" in
@@ -121,18 +136,9 @@ case "$MODE" in
       exit 1
     fi
     geom="$(slurp -b 0a0a0b44 -c "$slurp_border" -w 2 2>/dev/null || true)"
-    if [ -z "$geom" ]; then
-      # User pressed Esc or right-clicked to cancel
-      exit 0
-    fi
-    # Reject accidental micro-clicks (< 5x5 px) so we never save unusable 1x1 PNGs
-    dims="${geom#* }"
-    gw="${dims%x*}"
-    gh="${dims#*x}"
-    case "$gw" in ''|*[!0-9]*) gw=0 ;; esac
-    case "$gh" in ''|*[!0-9]*) gh=0 ;; esac
-    if [ "$gw" -lt 5 ] || [ "$gh" -lt 5 ]; then
-      notify low "Screenshot cancelled" "Selection too small (${gw}x${gh}px) — drag to select an area"
+    [ -z "$geom" ] && exit 0
+    if ! validate_geom_size "$geom"; then
+      notify low "Screenshot cancelled" "Selection too small — drag to select an area"
       exit 0
     fi
     if grim -g "$geom" "$FILE" 2>/dev/null; then
@@ -143,16 +149,104 @@ case "$MODE" in
       exit 1
     fi
     ;;
-  window)
-    win_geom="$(timeout 1.5 hyprctl -j activewindow 2>/dev/null | jq -r 'select(.at != null and .size != null and (.size[0] > 0)) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' 2>/dev/null || true)"
-    if [ -n "$win_geom" ] && grim -g "$win_geom" "$FILE" 2>/dev/null; then
-      captured=true
-    else
-      rm -f "$FILE"
+
+  active-window|window)
+    # Read exact geometry of focused window (works for tiled, floating, DP-2, and HDMI-A-1)
+    win_info="$(timeout 1.5 hyprctl activewindow -j 2>/dev/null || true)"
+    win_geom="$(printf '%s' "$win_info" | jq -r '
+      select(type == "object" and (.address // "") != "" and (.at | type) == "array" and (.size | type) == "array" and (.size[0] > 0) and (.size[1] > 0)) |
+      "\(.at[0] | floor),\(.at[1] | floor) \(.size[0] | floor)x\(.size[1] | floor)"
+    ' 2>/dev/null || true)"
+    if [ -z "$win_geom" ]; then
       notify normal "Screenshot" "No focused window to capture."
       exit 1
     fi
+    if grim -g "$win_geom" "$FILE" 2>/dev/null; then
+      captured=true
+    else
+      rm -f "$FILE"
+      notify critical "Screenshot failed" "grim could not capture active window (${win_geom})."
+      exit 1
+    fi
     ;;
+
+  pick-window)
+    if ! command -v slurp >/dev/null 2>&1; then
+      notify critical "Screenshot" "slurp is not installed."
+      exit 1
+    fi
+    # Feed exact rectangles of all visible windows on active workspaces across all monitors into slurp -r
+    rects="$(timeout 1.5 hyprctl --batch "j/monitors;j/clients" 2>/dev/null | jq -rs '
+      (.[0] // []) as $mons |
+      (.[1] // []) as $clients |
+      ([$mons[] | select(.disabled != true) | .activeWorkspace.id]) as $active_ws |
+      $clients[] |
+      select(.mapped == true and .hidden == false and (.size[0] > 0) and (.size[1] > 0)) |
+      select((.workspace.id as $wid | $active_ws | index($wid)) != null) |
+      "\(.at[0] | floor),\(.at[1] | floor) \(.size[0] | floor)x\(.size[1] | floor) \(.class // .title // "window")"
+    ' 2>/dev/null || true)"
+    if [ -z "$rects" ]; then
+      notify low "Screenshot" "No visible windows on active workspaces."
+      exit 0
+    fi
+    geom="$(printf '%s\n' "$rects" | slurp -r -b 0a0a0b44 -c "$slurp_border" -w 2 2>/dev/null || true)"
+    [ -z "$geom" ] && exit 0
+    if grim -g "$geom" "$FILE" 2>/dev/null; then
+      captured=true
+    else
+      rm -f "$FILE"
+      notify critical "Screenshot failed" "grim could not capture picked window."
+      exit 1
+    fi
+    ;;
+
+  annotate|satty)
+    if ! command -v slurp >/dev/null 2>&1; then
+      notify critical "Screenshot" "slurp is not installed."
+      exit 1
+    fi
+    geom="$(slurp -b 0a0a0b44 -c "$slurp_border" -w 2 2>/dev/null || true)"
+    [ -z "$geom" ] && exit 0
+    if ! validate_geom_size "$geom"; then
+      notify low "Screenshot cancelled" "Selection too small — drag to select an area"
+      exit 0
+    fi
+    if ! command -v satty >/dev/null 2>&1; then
+      if grim -g "$geom" "$FILE" 2>/dev/null; then
+        captured=true
+        notify normal "Satty pending rebuild" "Saved raw screenshot; run nh os switch to enable Satty editor" "$FILE"
+      else
+        rm -f "$FILE"
+        exit 1
+      fi
+    else
+      # Release screenshot lock before launching interactive Satty editor
+      exec 9>&- 2>/dev/null || true
+      tmp_raw="$(mktemp /tmp/arzon-satty-XXXXXX.png)"
+      if ! grim -g "$geom" "$tmp_raw" 2>/dev/null; then
+        rm -f "$tmp_raw"
+        notify critical "Screenshot failed" "grim could not capture the selected region."
+        exit 1
+      fi
+      satty \
+        --filename "$tmp_raw" \
+        --output-filename "$FILE" \
+        --copy-command "wl-copy -t image/png" \
+        --early-exit \
+        --save-after-copy >/dev/null 2>&1 || true
+      rm -f "$tmp_raw"
+      if [ -s "$FILE" ]; then
+        [ -z "$CUSTOM_OUT" ] && printf '%s\n' "$FILE" > "$LAST_SHOT_FILE"
+        if command -v wl-copy >/dev/null 2>&1; then
+          wl-copy -t image/png < "$FILE" 8>&- 2>/dev/null || true
+        fi
+        short_path="${FILE/#$HOME/\~}"
+        notify normal "Annotated screenshot saved" "Copied to clipboard · ${short_path}" "$FILE"
+      fi
+      exit 0
+    fi
+    ;;
+
   screen)
     out="$(focused_output)"
     if grim -o "$out" "$FILE" 2>/dev/null; then
@@ -163,6 +257,7 @@ case "$MODE" in
       exit 1
     fi
     ;;
+
   all)
     if grim "$FILE" 2>/dev/null; then
       captured=true
@@ -172,6 +267,7 @@ case "$MODE" in
       exit 1
     fi
     ;;
+
   delay)
     out="$(focused_output)"
     for sec in 3 2 1; do
@@ -188,6 +284,7 @@ case "$MODE" in
       exit 1
     fi
     ;;
+
   *)
     notify low "Screenshot" "Unknown capture mode: ${MODE}"
     exit 1

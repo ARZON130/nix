@@ -9,7 +9,7 @@
 (defpoll control_data
   :interval "10s"
   :run-while poll_control
-  :initial '{"game_mode":false,"game_mode_sub":"Off (Normal)","keep_awake":false,"brightness":100,"nightlight_on":false,"nightlight_level":0,"nightlight_label":"Off","huion_on":false,"huion_connected":false,"huion_status":"...","huion_tablet_found":false,"huion_tablet_name":"No tablet","huion_mapped":false,"huion_tablet_output":"FREE","huion_display_mode":"extend","huion_rotation":0,"drawing_mode":false,"phone_connected":false,"phone_name":"Phone","phone_status":"No phone connected","dnd":false,"wifi_on":false,"wifi_label":"Off","net_online":false,"net_iface":"Network","net_ip":"Offline","uptime":"online"}'
+  :initial '{"game_mode":false,"game_mode_sub":"Off (Normal)","keep_awake":false,"replay_on":false,"brightness":100,"nightlight_on":false,"nightlight_level":0,"nightlight_label":"Off","huion_on":false,"huion_connected":false,"huion_status":"...","huion_tablet_found":false,"huion_tablet_name":"No tablet","huion_mapped":false,"huion_tablet_output":"FREE","huion_display_mode":"extend","huion_rotation":0,"drawing_mode":false,"phone_connected":false,"phone_name":"Phone","phone_status":"No phone connected","dnd":false,"wifi_on":false,"wifi_label":"Off","net_online":false,"net_iface":"Network","net_ip":"Offline","uptime":"online"}'
   "$HOME/.config/eww-wayland/scripts/control-info.sh")
 
 (defwindow arzon-control
@@ -22,9 +22,8 @@
   (control-pill))
 
 ;; === Reusable Compact Pill Tile ===
-(defwidget cp-tile [glyph title subtitle active onclick ?onrightclick tooltip]
+(defwidget cp-tile [glyph title subtitle active onclick ?onrightclick]
   (button :class {active ? "cp-pill-tile active" : "cp-pill-tile"}
-          :tooltip tooltip
           :onclick onclick
           :onrightclick {onrightclick ?: ""}
     (box :space-evenly false :spacing 8 :valign "center"
@@ -45,16 +44,13 @@
                :text {bt_data.powered ? (bt_data.connected_count > 0 ? "󰂱  Bluetooth" : "󰂯  Bluetooth") : "󰂲  Bluetooth"})
         (label :class "tile-sub" :halign "start" :limit-width 24 :text {bt_data.active_name}))
       (button :class {bt_data.powered ? "bt-chip active" : "bt-chip"}
-              :tooltip "Toggle Bluetooth power"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/bt-ctl.sh power-toggle </dev/null >/dev/null 2>&1"
         {bt_data.powered ? "ON" : "OFF"})
       (button :visible {bt_data.powered}
               :class {bt_data.scanning ? "bt-chip active" : "bt-chip"}
-              :tooltip "Scan for Bluetooth devices"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/bt-ctl.sh scan-toggle </dev/null >/dev/null 2>&1"
         {bt_data.scanning ? "Stop" : "Scan"})
       (button :class "bt-chip"
-              :tooltip "Open Blueman Manager"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/bt-ctl.sh blueman </dev/null >/dev/null 2>&1"
         "󰒓"))
 
@@ -92,7 +88,6 @@
         (label :class "tile-sub" :halign "start"
                :text {control_data.huion_on ? (control_data.huion_mapped ? "HDMI-A-1 active · Stylus locked" : "HDMI-A-1 active · Click Map Stylus") : control_data.huion_status}))
       (button :class {control_data.huion_on ? "bt-chip active" : "bt-chip"}
-              :tooltip "Toggle HDMI-A-1 and map Kamvas 13 stylus"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-toggle </dev/null >/dev/null 2>&1"
         {control_data.huion_on ? "ON" : "OFF"}))
 
@@ -108,7 +103,6 @@
              :text {control_data.huion_tablet_output}))
 
     (button :class {control_data.drawing_mode ? "toggle-row cursor-active" : "toggle-row"}
-            :tooltip "1-click Drawing Mode: enable HDMI-A-1, map stylus to HDMI-A-1, and enable DND"
             :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh drawing-mode-toggle </dev/null >/dev/null 2>&1"
       (box :space-evenly false :hexpand true :spacing 10
         (label :class "bt-glyph" :text "󰽉")
@@ -122,11 +116,9 @@
 
     (box :space-evenly true :spacing 8
       (button :class {control_data.huion_tablet_output == "HDMI-A-1" ? "choice-btn active" : "choice-btn"}
-              :tooltip "Toggle stylus output between HDMI-A-1 and DP-2 (Super + Shift + D)"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-toggle-output </dev/null >/dev/null 2>&1"
         "󰏫  Stylus: ${control_data.huion_tablet_output}")
       (button :class "choice-btn"
-              :tooltip "Map stylus directly to HDMI-A-1"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-map </dev/null >/dev/null 2>&1"
         "󰍹  Lock to Huion"))
 
@@ -134,15 +126,12 @@
       (label :class "section-kicker" :halign "start" :text "DISPLAY LAYOUT")
       (box :space-evenly true :spacing 6
         (button :class {control_data.huion_display_mode == "extend" ? "choice-btn active" : "choice-btn"}
-                :tooltip "Extend HDMI-A-1 to the right of DP-2"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh display-mode extend </dev/null >/dev/null 2>&1"
           "󰍺  Extend")
         (button :class {control_data.huion_display_mode == "mirror" ? "choice-btn active" : "choice-btn"}
-                :tooltip "Mirror DP-2 onto HDMI-A-1"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh display-mode mirror </dev/null >/dev/null 2>&1"
           "󰹑  Mirror")
         (button :class {control_data.huion_display_mode == "huion-only" ? "choice-btn active" : "choice-btn"}
-                :tooltip "Use HDMI-A-1 only (disables DP-2)"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh display-mode huion-only </dev/null >/dev/null 2>&1"
           "󰍹  Huion Only")))
 
@@ -150,17 +139,15 @@
       (label :class "section-kicker" :halign "start" :text "TABLET ORIENTATION")
       (box :space-evenly true :spacing 6
         (button :class {control_data.huion_rotation == 0 ? "choice-btn active" : "choice-btn"}
-                :tooltip "Normal right-handed orientation (0°)"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-rotation 0 </dev/null >/dev/null 2>&1"
           "󰑥  0° Normal")
         (button :class {control_data.huion_rotation == 180 ? "choice-btn active" : "choice-btn"}
-                :tooltip "Rotated 180° for left-handed drawing"
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-rotation 180 </dev/null >/dev/null 2>&1"
           "󰑧  180° Left-Handed")))))
 
 ;; === Share to Phone Subview (KDE Connect) ===
 (defwidget arzon-share-panel []
-  (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 10
+  (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 9
     (box :class "bt-row" :space-evenly false :spacing 10
       (label :class "bt-glyph" :text "󰄜")
       (box :orientation "v" :space-evenly false :hexpand true :valign "center"
@@ -171,15 +158,21 @@
              :text {control_data.phone_connected ? "READY" : "OFF"}))
 
     (button :class "cp-share-hero"
-            :tooltip "Open file picker and send to phone (Super + Shift + P)"
-            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh send-to-phone </dev/null >/dev/null 2>&1"
+            :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh open-dropzone </dev/null >/dev/null 2>&1"
       (box :orientation "v" :space-evenly false :halign "center" :valign "center" :spacing 4
         (label :class "cp-share-icon" :text "󰕒")
-        (label :class "section-label" :text "Send Files to Phone")
-        (label :class "tile-sub" :text "Choose one or more files via KDE Connect")))
+        (label :class "section-label" :text "Open Drop Zone")
+        (label :class "tile-sub" :text "Floating drag & drop window for files and links")))
+
+    (box :space-evenly true :spacing 8
+      (button :class "choice-btn"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh send-copied-files </dev/null >/dev/null 2>&1"
+        "󰆏  Send Copied Files")
+      (button :class "choice-btn"
+              :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh send-to-phone </dev/null >/dev/null 2>&1"
+        "󰈔  File Picker"))
 
     (button :class "sink-btn"
-            :tooltip "Send latest screenshot immediately"
             :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh share-last </dev/null >/dev/null 2>&1"
       (box :space-evenly false :hexpand true :spacing 8
         (label :class "bt-glyph" :text "󰄀")
@@ -194,15 +187,12 @@
          :class "cp-top-bar" :space-evenly false :hexpand true :spacing 6
       (label :class "pill-title" :halign "start" :hexpand true :text "Control Center")
       (button :class "cp-icon-btn"
-              :tooltip "Calendar & Clock"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-cal </dev/null >/dev/null 2>&1"
         "󰸗")
       (button :class {control_data.phone_connected ? "cp-icon-btn accent" : "cp-icon-btn"}
-              :tooltip "Share to Phone (KDE Connect)"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page share </dev/null >/dev/null 2>&1"
         "󰄜")
       (button :class "cp-icon-btn"
-              :tooltip "Hub (Super + ')"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/popup-toggle.sh arzon-settings </dev/null >/dev/null 2>&1"
         "󰒓")
       (popup-close-btn))
@@ -220,8 +210,8 @@
     ;; === Pages ===
     (stack :selected {control_page == "home" ? 0 : (control_page == "bt" ? 1 : (control_page == "huion" ? 2 : 3))}
            :same-size false
-      ;; Page 0: Home View (2x3 Grid + Audio/Mic + Display Sliders + Bottom Strip)
-      (box :orientation "v" :space-evenly false :spacing 10
+      ;; Page 0: Home View (2x3 Grid + Replay + Audio/Mic + Display Sliders + Bottom Strip)
+      (box :orientation "v" :space-evenly false :spacing 9
         ;; 2x3 Quick Toggles Grid
         (box :orientation "v" :space-evenly false :spacing 8
           ;; Row 1: Wi-Fi | Bluetooth
@@ -231,7 +221,6 @@
               :title "Wi-Fi"
               :subtitle {control_data.wifi_label}
               :active {control_data.wifi_on}
-              :tooltip "Click to toggle Wi-Fi · Right-click for Network Settings"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh wifi-toggle </dev/null >/dev/null 2>&1"
               :onrightclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh net-config </dev/null >/dev/null 2>&1")
             (cp-tile
@@ -239,7 +228,6 @@
               :title "Bluetooth"
               :subtitle {bt_data.active_name}
               :active {bt_data.powered}
-              :tooltip "Open Bluetooth devices"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page bt </dev/null >/dev/null 2>&1"))
 
           ;; Row 2: Game Mode | Do Not Disturb
@@ -249,14 +237,12 @@
               :title "Game Mode"
               :subtitle {control_data.game_mode ? "Active" : "Off"}
               :active {control_data.game_mode}
-              :tooltip "Disable Hyprland blur/shadows/animations and enable DND"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh gamemode-toggle </dev/null >/dev/null 2>&1")
             (cp-tile
               :glyph {control_data.dnd ? "󰂛" : "󰂚"}
               :title "Do Not Disturb"
               :subtitle {control_data.dnd ? "Muted" : "Active"}
               :active {control_data.dnd}
-              :tooltip "Pause or resume Dunst notifications"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh dnd-toggle </dev/null >/dev/null 2>&1"))
 
           ;; Row 3: Caffeine | Huion / Drawing
@@ -266,31 +252,42 @@
               :title "Caffeine"
               :subtitle {control_data.keep_awake ? "Awake" : "Normal"}
               :active {control_data.keep_awake}
-              :tooltip "Pause hypridle to keep display awake"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh keep-awake-toggle </dev/null >/dev/null 2>&1")
             (cp-tile
               :glyph "󰏫"
               :title "Huion / Draw"
               :subtitle {control_data.drawing_mode ? "Drawing Mode" : (control_data.huion_on ? "HDMI-A-1 on" : (control_data.huion_connected ? "Off" : "Unplugged"))}
               :active {control_data.huion_on || control_data.drawing_mode}
-              :tooltip "Click to toggle HDMI-A-1 & map stylus · Right-click for Huion panel"
               :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh huion-toggle </dev/null >/dev/null 2>&1"
               :onrightclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh set-page huion </dev/null >/dev/null 2>&1")))
 
-        ;; Compact Audio Card (Volume Slider + Mic Mute + 1-Click Output Switcher)
+        ;; Compact AMD Replay Buffer Strip (45s VA-API via gpu-screen-recorder)
+        (box :class "cp-slider-card" :space-evenly false :hexpand true :spacing 8 :valign "center"
+          (label :class {control_data.replay_on ? "replay-dot active" : "replay-dot"} :text "󰑊")
+          (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+            (label :class "tile-title" :halign "start" :text "Replay Buffer (45s)")
+            (label :class "tile-sub" :halign "start"
+                   :text {control_data.replay_on ? "Recording DP-2 · Super+Alt+R save" : "Stopped · AMD VA-API 60fps"}))
+          (button :visible {control_data.replay_on}
+                  :class "bt-chip"
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh replay-save </dev/null >/dev/null 2>&1"
+            "Save")
+          (button :class {control_data.replay_on ? "bt-chip active" : "bt-chip"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh replay-toggle </dev/null >/dev/null 2>&1"
+            {control_data.replay_on ? "ON" : "OFF"}))
+
+        ;; Compact Audio Card (Volume Slider + Mic Mute + 1-Click Sink Switcher)
         (box :class "cp-slider-card" :orientation "v" :space-evenly false :spacing 8
           (box :space-evenly false :hexpand true :spacing 6 :valign "center"
             (label :class "tile-title" :halign "start" :text "Audio")
             (label :class "metric-val" :halign "start" :hexpand true :text {audio_data.master.vol_label})
             (button :class "cp-output-chip"
-                    :tooltip "Click to cycle audio output device"
-                    :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh next-sink </dev/null >/dev/null 2>&1"
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh next-sink </dev/null >/dev/null 2>&1"
               (box :space-evenly false :spacing 5 :valign "center"
                 (label :class "cp-output-icon" :text "󰓃")
                 (label :class "cp-output-name" :limit-width 15 :text {audio_data.master.short_desc}))))
           (box :space-evenly false :spacing 8 :valign "center"
             (button :class {audio_data.master.mute ? "cp-slider-icon muted" : "cp-slider-icon"}
-                    :tooltip "Toggle master mute"
                     :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-mute </dev/null >/dev/null 2>&1"
               {audio_data.master.mute ? "󰝟" : "󰕾"})
             (scale :class {audio_data.master.mute ? "cp-thick-scale muted" : "cp-thick-scale"}
@@ -301,7 +298,6 @@
                    :value {audio_data.master.volume}
                    :onchange "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")
             (button :class {audio_data.mic.mute ? "cp-slider-icon muted" : "cp-slider-icon active"}
-                    :tooltip {audio_data.mic.mute ? "Microphone muted (click to unmute)" : "Microphone active (click to mute)"}
                     :onclick "setsid -f $HOME/.config/eww/scripts/audio-ctl.sh mic-mute </dev/null >/dev/null 2>&1"
               {audio_data.mic.mute ? "󰍭" : "󰍬"})))
 
@@ -328,7 +324,6 @@
               (label :class "metric-val" :halign "end" :text {control_data.nightlight_label}))
             (box :space-evenly false :spacing 8 :valign "center"
               (button :class {control_data.nightlight_on ? "cp-slider-icon active" : "cp-slider-icon"}
-                      :tooltip "Toggle Night Light filter (hyprsunset)"
                       :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh nightlight-toggle </dev/null >/dev/null 2>&1"
                 "󰖔")
               (scale :class "cp-thick-scale warm"
@@ -342,32 +337,26 @@
         ;; Thin Bottom Bar: Quick Tools (Area Screenshot + Color Picker) | Power Actions
         (box :class "cp-bottom-bar" :space-evenly false :hexpand true :spacing 6 :valign "center"
           (button :class "cp-tool-btn"
-                  :tooltip "Area Screenshot (slurp + grim)"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/screenshot.sh smart --from-popup </dev/null >/dev/null 2>&1"
             (box :space-evenly false :spacing 5 :valign "center"
               (label :class "cp-tool-icon" :text "󰩭")
               (label :class "cp-tool-lbl" :text "Shot")))
           (button :class "cp-tool-btn"
-                  :tooltip "Color Picker (copy hex via hyprpicker)"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh color-picker </dev/null >/dev/null 2>&1"
             (box :space-evenly false :spacing 5 :valign "center"
               (label :class "cp-tool-icon" :text "󰈋")
               (label :class "cp-tool-lbl" :text "Pick")))
           (box :hexpand true)
           (button :class "cp-power-btn"
-                  :tooltip "Lock Screen (hyprlock)"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power lock </dev/null >/dev/null 2>&1"
             "󰌾")
           (button :class "cp-power-btn"
-                  :tooltip "Suspend"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power suspend </dev/null >/dev/null 2>&1"
             "󰤄")
           (button :class "cp-power-btn"
-                  :tooltip "Reboot"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power reboot </dev/null >/dev/null 2>&1"
             "󰜉")
           (button :class "cp-power-btn alert"
-                  :tooltip "Power Off"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/control-ctl.sh power shutdown </dev/null >/dev/null 2>&1"
             "⏻")))
 
