@@ -10,13 +10,16 @@
       url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel/release";
   };
 
   # === Flake Outputs ===
-  outputs = { nixpkgs, nixpkgs-unstable, home-manager, ... }: {
+  outputs = { nixpkgs, nixpkgs-unstable, home-manager, ... }@inputs: {
     # Full NixOS system configuration (rebuild via: sudo nixos-rebuild switch --flake ~/arzon130#arzon130)
     nixosConfigurations.arzon130 = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
+      specialArgs = { inherit inputs; };
 
       modules = [
         ./hosts/arzon130/configuration.nix

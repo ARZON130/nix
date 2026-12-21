@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ config, pkgs, inputs, ... }:
 
 {
   # === Imports ===
@@ -11,6 +11,9 @@
   boot.loader.efi.canTouchEfiVariables = true;
   boot.loader.timeout = 1;
   boot.initrd.systemd.enable = true;
+
+  # CachyOS kernel (Zen 3 / x86-64-v3 + Clang ThinLTO)
+  boot.kernelPackages = inputs.nix-cachyos-kernel.legacyPackages.x86_64-linux.linuxPackages-cachyos-latest-lto-x86_64-v3;
 
   # === Networking & Host ===
   networking.hostName = "nixos";
@@ -165,6 +168,8 @@
       "flakes"
     ];
     auto-optimise-store = true;
+    substituters = [ "https://cache.lantian.pub/lantian" ];
+    trusted-public-keys = [ "lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=" ];
   };
 
 #  nix.gc = {
