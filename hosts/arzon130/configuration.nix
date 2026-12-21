@@ -111,11 +111,14 @@
   users.users."arzon130" = {
     isNormalUser = true;
     description = "ARZON130";
+    shell = pkgs.zsh;
     extraGroups = [ "networkmanager" "wheel" "i2c" "video" ];
     packages = with pkgs; [ ];
   };
 
   # === System Programs & Packages ===
+  programs.zsh.enable = true;
+
   programs.firefox.enable = true;
 
   programs.kdeconnect.enable = true;

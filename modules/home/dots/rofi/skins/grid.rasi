@@ -1,0 +1,131 @@
+/* === Rofi Launcher Skin: Grid (Modern 4x3 App Drawer) === */
+configuration {
+    modi: "drun";
+    show-icons: true;
+    display-drun: "󰀻";
+    drun-display-format: "{name}";
+    disable-history: false;
+    sorting-method: "fzf";
+    hover-select: true;
+    me-select-entry: "";
+    me-accept-entry: "MousePrimary";
+}
+
+* {
+    bg: rgba(14, 15, 18, 0.94);
+    bg-input: rgba(24, 26, 31, 0.92);
+    bg-card: rgba(24, 26, 31, 0.90);
+    bg-selected: rgba(42, 46, 56, 0.96);
+    border-col: rgba(215, 207, 197, 0.22);
+    border-soft: rgba(215, 207, 197, 0.12);
+    fg: #e6e9f2;
+    muted: #8b92a8;
+    accent: #ded6cc;
+    accent-fg: #111111;
+    accent-tint: rgba(222, 214, 204, 0.18);
+    arzon-radius: 16px;
+    arzon-tile-radius: 12px;
+    arzon-inner-radius: 10px;
+    arzon-font: "JetBrainsMono Nerd Font 10";
+    arzon-font-bold: "JetBrainsMono Nerd Font Bold 11";
+    arzon-font-sm: "JetBrainsMono Nerd Font 9";
+}
+
+@import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
+
+* {
+    background-color: transparent;
+    text-color: @fg;
+    font: @arzon-font;
+}
+
+window {
+    width: 760px;
+    location: center;
+    anchor: center;
+    border: 1px;
+    border-color: @border-col;
+    border-radius: @arzon-radius;
+    background-color: @bg;
+    padding: 22px;
+}
+
+mainbox {
+    spacing: 18px;
+    children: [ inputbar, listview ];
+}
+
+inputbar {
+    spacing: 12px;
+    padding: 12px 16px;
+    border: 1px;
+    border-color: @border-col;
+    border-radius: @arzon-tile-radius;
+    background-color: @bg-input;
+    children: [ prompt, entry ];
+}
+
+prompt {
+    text-color: @accent;
+    font: @arzon-font-bold;
+    vertical-align: 0.5;
+}
+
+entry {
+    placeholder: "Search apps...";
+    placeholder-color: @muted;
+    cursor: text;
+    vertical-align: 0.5;
+}
+
+listview {
+    columns: 4;
+    lines: 3;
+    flow: horizontal;
+    spacing: 12px;
+    cycle: true;
+    dynamic: true;
+    scrollbar: false;
+    fixed-height: false;
+    fixed-columns: true;
+}
+
+element {
+    orientation: vertical;
+    spacing: 10px;
+    padding: 16px 10px 14px 10px;
+    border: 1px;
+    border-color: @border-soft;
+    border-radius: @arzon-tile-radius;
+    background-color: @bg-card;
+    cursor: pointer;
+}
+
+element normal.normal,
+element alternate.normal {
+    background-color: @bg-card;
+    border-color: @border-soft;
+    text-color: @fg;
+}
+
+element selected.normal,
+element selected.active {
+    background-color: @bg-selected;
+    border-color: @accent;
+    text-color: @accent;
+}
+
+element-icon {
+    size: 48px;
+    horizontal-align: 0.5;
+    vertical-align: 0.5;
+    background-color: transparent;
+}
+
+element-text {
+    horizontal-align: 0.5;
+    vertical-align: 0.5;
+    background-color: transparent;
+    text-color: inherit;
+    font: @arzon-font-sm;
+}

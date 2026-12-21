@@ -2,10 +2,11 @@
 """Bar Studio: Floating GTK3 drag-and-drop Waybar layout editor.
 
 Reads live palette variables from ~/.local/state/arzon/theme.scss, unlocks ALL
-Waybar modules (core, telemetry, system, and extras), lets the user drag and drop
-any module freely across Left, Center, Right, and Hidden/Disabled zones — and
-reorder within any zone — then persists immediately to
-~/.local/state/arzon/settings.json and reloads both Waybar bars (DP-2 + HDMI-A-1).
+Waybar modules (core, telemetry, system, and extras), adds unlimited reusable
+Spacer and Divider blocks (with S/M/L width controls and delete button) plus a
+global Module Spacing slider, lets the user drag and drop any module freely
+across Left, Center, Right, and Hidden/Disabled zones, and reloads both Waybar
+bars (DP-2 + HDMI-A-1) live.
 """
 
 import json
@@ -18,7 +19,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 STATE_DIR = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
@@ -157,26 +158,7 @@ MODULES = {
     },
 }
 
-ALL_KEYS = [
-    "launcher",
-    "workspaces",
-    "window",
-    "clock",
-    "media",
-    "cpu",
-    "memory",
-    "disk",
-    "gpu",
-    "temperature",
-    "network",
-    "bluetooth",
-    "brightness",
-    "volume",
-    "tray",
-    "notif",
-    "control",
-    "power",
-]
+ALL_KEYS = list(MODULES.keys())
 
 DEFAULT_LAYOUT = {
     "left": ["launcher", "workspaces", "window", "cpu", "memory"],
@@ -185,7 +167,17 @@ DEFAULT_LAYOUT = {
     "hidden": ["tray", "gpu", "temperature", "network", "bluetooth", "brightness"],
 }
 
+SPACER_RE = re.compile(r"^(spacer|divider)#([0-9]+)$")
+SIZE_LABELS = {"s": "S (10px)", "m": "M (24px)", "l": "L (48px)"}
 DND_TARGET = Gtk.TargetEntry.new("text/plain", Gtk.TargetFlags.SAME_APP, 0)
+
+
+def is_dynamic_block(key):
+    return bool(SPACER_RE.match(key))
+
+
+def is_valid_key(key):
+    return key in MODULES or is_dynamic_block(key)
 
 
 def parse_theme_scss():
@@ -262,7 +254,7 @@ def build_css(t):
       font-family: {t["$arzon-font"]}, "JetBrainsMono Nerd Font", monospace;
     }}
     .studio-root {{
-      padding: 18px 20px 16px 20px;
+      padding: 16px 20px 14px 20px;
     }}
     .studio-title {{
       font-size: 16px;
@@ -278,6 +270,40 @@ def build_css(t):
       font-weight: 700;
       letter-spacing: 1px;
       color: {t["$arzon-muted"]};
+    }}
+    .toolbar-panel {{
+      background-color: {t["$arzon-surface"]};
+      border: 1px solid {t["$arzon-border"]};
+      border-radius: {t["$arzon-tile-radius"]};
+      padding: 9px 12px;
+    }}
+    .spacing-label {{
+      font-size: 11px;
+      font-weight: 700;
+      color: {t["$arzon-fg"]};
+    }}
+    .spacing-val {{
+      font-size: 11px;
+      font-weight: 700;
+      color: {t["$arzon-accent"]};
+      min-width: 36px;
+    }}
+    scale.studio-scale trough {{
+      min-height: 6px;
+      border-radius: 999px;
+      background-color: {t["$arzon-bg"]};
+      border: 1px solid {t["$arzon-border-soft"]};
+    }}
+    scale.studio-scale highlight {{
+      border-radius: 999px;
+      background-color: {t["$arzon-accent"]};
+    }}
+    scale.studio-scale slider {{
+      min-width: 14px;
+      min-height: 14px;
+      border-radius: 999px;
+      background-color: {t["$arzon-fg"]};
+      border: 1px solid {t["$arzon-accent"]};
     }}
     .bar-preview-shell {{
       background-color: {t["$arzon-surface"]};
@@ -301,7 +327,7 @@ def build_css(t):
       border: 1px dashed {t["$arzon-border"]};
       border-radius: {t["$arzon-tile-radius"]};
       padding: 10px 12px;
-      min-height: 92px;
+      min-height: 86px;
     }}
     .hidden-frame.drag-hover {{
       border: 2px solid {t["$arzon-accent"]};
@@ -331,6 +357,10 @@ def build_css(t):
       border-radius: {t["$arzon-inner-radius"]};
       padding: 7px 10px;
     }}
+    .mod-card.spacer-card {{
+      border-style: dashed;
+      border-color: {t["$arzon-accent-border"]};
+    }}
     .mod-card:hover {{
       background-color: {t["$arzon-surface-hover"]};
       border-color: {t["$arzon-accent-border"]};
@@ -346,6 +376,8 @@ def build_css(t):
       font-family: "JetBrainsMono Nerd Font", monospace;
       font-size: 13.5px;
     }}
+    .mod-icon.spacer {{ color: {t["$arzon-muted"]}; }}
+    .mod-icon.divider {{ color: {t["$arzon-accent"]}; }}
     {icon_rules}
     .mod-title {{
       font-size: 11px;
@@ -360,6 +392,47 @@ def build_css(t):
       font-size: 10.5px;
       color: {t["$arzon-muted"]};
       padding: 14px 6px;
+    }}
+    button.mini-chip {{
+      background-image: none;
+      background-color: {t["$arzon-bg"]};
+      border: 1px solid {t["$arzon-border"]};
+      border-radius: 5px;
+      padding: 1px 6px;
+      min-height: 20px;
+      min-width: 22px;
+      color: {t["$arzon-muted"]};
+      font-size: 9.5px;
+      font-weight: 700;
+    }}
+    button.mini-chip:hover {{
+      border-color: {t["$arzon-accent"]};
+      color: {t["$arzon-fg"]};
+    }}
+    button.mini-chip.active {{
+      background-color: {t["$arzon-accent"]};
+      border-color: {t["$arzon-accent"]};
+      color: {t["$arzon-accent-fg"]};
+    }}
+    button.mini-chip.active label {{
+      color: {t["$arzon-accent-fg"]};
+    }}
+    button.mini-del {{
+      background-image: none;
+      background-color: transparent;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      padding: 1px 5px;
+      min-height: 20px;
+      min-width: 20px;
+      color: {t["$arzon-muted"]};
+      font-size: 12px;
+      font-weight: 700;
+    }}
+    button.mini-del:hover {{
+      background-color: rgba(226, 52, 42, 0.22);
+      border-color: {t["$arzon-alert"]};
+      color: {t["$arzon-alert"]};
     }}
     button.studio-btn {{
       background-image: none;
@@ -405,7 +478,7 @@ class BarStudioWindow(Gtk.Window):
         self.set_role("arzon-bar-studio")
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.set_position(Gtk.WindowPosition.CENTER)
-        self.set_default_size(940, 620)
+        self.set_default_size(980, 680)
         self.set_resizable(True)
         self.get_style_context().add_class("studio-win")
 
@@ -413,10 +486,14 @@ class BarStudioWindow(Gtk.Window):
         self._apply_css()
 
         self.zone_lists = {"left": [], "center": [], "right": [], "hidden": []}
+        self.bar_spacers = {}
+        self.module_spacing = 4
         self.zone_frames = {}
         self.zone_boxes = {}
         self.zone_counts = {}
         self.dragging_key = None
+        self._spacing_timer = None
+        self._syncing_slider = False
 
         self._load_state()
         self._build_ui()
@@ -436,6 +513,25 @@ class BarStudioWindow(Gtk.Window):
 
     def _load_state(self):
         s = load_settings()
+        try:
+            sp = int(s.get("module_spacing", 4))
+        except (TypeError, ValueError):
+            sp = 4
+        self.module_spacing = max(2, min(20, sp))
+
+        raw_spacers = s.get("bar_spacers")
+        self.bar_spacers = {}
+        if isinstance(raw_spacers, dict):
+            for k, meta in raw_spacers.items():
+                m = SPACER_RE.match(str(k))
+                if not m:
+                    continue
+                kind = m.group(1)
+                sz = meta.get("size", "m") if isinstance(meta, dict) else "m"
+                if sz not in ("s", "m", "l"):
+                    sz = "m"
+                self.bar_spacers[k] = {"kind": kind, "size": sz}
+
         layout = s.get("bar_layout")
         if isinstance(layout, dict):
             seen = set()
@@ -445,56 +541,64 @@ class BarStudioWindow(Gtk.Window):
                 if not isinstance(raw, list):
                     continue
                 for k in raw:
-                    if k in MODULES and k not in seen:
+                    if not isinstance(k, str) or k in seen:
+                        continue
+                    if k in MODULES:
                         self.zone_lists[z].append(k)
                         seen.add(k)
+                    elif is_dynamic_block(k):
+                        self.zone_lists[z].append(k)
+                        seen.add(k)
+                        if k not in self.bar_spacers:
+                            kind = SPACER_RE.match(k).group(1)
+                            self.bar_spacers[k] = {"kind": kind, "size": "m"}
             for k in ALL_KEYS:
                 if k not in seen:
                     default_z = MODULES[k]["default_zone"]
                     self.zone_lists[default_z].append(k)
                     seen.add(k)
+            # Prune unreferenced spacer metadata
+            self.bar_spacers = {k: v for k, v in self.bar_spacers.items() if k in seen}
             return
 
-        # Migrate from legacy telemetry_zones / telemetry_order / show_* settings
-        self.zone_lists = {
-            "left": ["launcher", "workspaces", "window"],
-            "center": ["clock"],
-            "right": [],
-            "hidden": [],
+        self.zone_lists = {z: list(mods) for z, mods in DEFAULT_LAYOUT.items()}
+
+    def _next_dynamic_id(self, kind):
+        used = set()
+        for lst in self.zone_lists.values():
+            for k in lst:
+                m = SPACER_RE.match(k)
+                if m and m.group(1) == kind:
+                    used.add(int(m.group(2)))
+        n = 1
+        while n in used:
+            n += 1
+        return f"{kind}#{n}"
+
+    def _block_display_meta(self, key):
+        if key in MODULES:
+            return MODULES[key]
+        m = SPACER_RE.match(key)
+        kind = m.group(1) if m else "spacer"
+        num = m.group(2) if m else "1"
+        sz = self.bar_spacers.get(key, {}).get("size", "m")
+        if kind == "divider":
+            return {
+                "title": f"Divider #{num}",
+                "subtitle": f"Separator │ · {SIZE_LABELS.get(sz, 'M')}",
+                "icon": "│",
+                "kind": "divider",
+                "size": sz,
+            }
+        return {
+            "title": f"Spacer #{num}",
+            "subtitle": f"Empty gap · {SIZE_LABELS.get(sz, 'M')}",
+            "icon": "󰡎",
+            "kind": "spacer",
+            "size": sz,
         }
-        zones = s.get("telemetry_zones") if isinstance(s.get("telemetry_zones"), dict) else {}
-        raw_order = s.get("telemetry_order") if isinstance(s.get("telemetry_order"), list) else ["cpu", "memory", "disk", "media"]
-        order = []
-        for k in raw_order + ["cpu", "memory", "disk", "media"]:
-            if k in ("cpu", "memory", "disk", "media") and k not in order:
-                order.append(k)
 
-        toggles = {
-            "cpu": s.get("show_cpu", True),
-            "memory": s.get("show_memory", True),
-            "disk": s.get("show_disk", True),
-            "media": s.get("show_media", True),
-        }
-        for k in order:
-            if toggles.get(k) is False:
-                self.zone_lists["hidden"].append(k)
-            else:
-                z = zones.get(k, MODULES[k]["default_zone"])
-                if z not in ("left", "center", "right"):
-                    z = MODULES[k]["default_zone"]
-                self.zone_lists[z].append(k)
-
-        self.zone_lists["right"].append("volume")
-        if s.get("show_tray") is True:
-            self.zone_lists["right"].append("tray")
-        else:
-            self.zone_lists["hidden"].append("tray")
-        self.zone_lists["right"].extend(["notif", "control", "power"])
-
-        for extra in ("gpu", "temperature", "network", "bluetooth", "brightness"):
-            self.zone_lists["hidden"].append(extra)
-
-    def _persist_and_reload(self, status_msg):
+    def _persist_and_reload(self, status_msg, apply_key="bar_layout"):
         s = load_settings()
         s["bar_layout"] = {
             "left": list(self.zone_lists["left"]),
@@ -502,6 +606,8 @@ class BarStudioWindow(Gtk.Window):
             "right": list(self.zone_lists["right"]),
             "hidden": list(self.zone_lists["hidden"]),
         }
+        s["bar_spacers"] = dict(self.bar_spacers)
+        s["module_spacing"] = int(self.module_spacing)
 
         # Keep legacy keys synchronized for backward compatibility
         zones = s.get("telemetry_zones") if isinstance(s.get("telemetry_zones"), dict) else {}
@@ -532,16 +638,16 @@ class BarStudioWindow(Gtk.Window):
 
         if save_settings_atomic(s):
             self.status_lbl.set_text(status_msg)
-            self._trigger_reload()
+            self._trigger_reload(apply_key)
         else:
             self.status_lbl.set_text("Failed to save settings.json")
 
-    def _trigger_reload(self):
+    def _trigger_reload(self, apply_key="bar_layout"):
         if not os.path.exists(SETTINGS_CTL):
             return
         try:
             subprocess.Popen(
-                [SETTINGS_CTL, "apply-key", "bar_layout"],
+                [SETTINGS_CTL, "apply-key", apply_key],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -552,7 +658,7 @@ class BarStudioWindow(Gtk.Window):
             pass
 
     def _build_ui(self):
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
         root.get_style_context().add_class("studio-root")
         self.add(root)
 
@@ -562,7 +668,7 @@ class BarStudioWindow(Gtk.Window):
         title_lbl = Gtk.Label(label="Bar Studio", xalign=0.0)
         title_lbl.get_style_context().add_class("studio-title")
         sub_lbl = Gtk.Label(
-            label="Drag & drop ANY module across Left, Center, Right, or Hidden — applies live to DP-2 & HDMI-A-1",
+            label="Drag & drop ANY module or spacer across Left, Center, Right, or Hidden — applies live to DP-2 & HDMI-A-1",
             xalign=0.0,
         )
         sub_lbl.get_style_context().add_class("studio-sub")
@@ -581,6 +687,44 @@ class BarStudioWindow(Gtk.Window):
         done_btn.connect("clicked", lambda *_: self.close())
         hdr.pack_end(done_btn, False, False, 0)
         root.pack_start(hdr, False, False, 0)
+
+        # Toolbar: + Add Spacer, + Add Divider, and global Module Spacing slider
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        toolbar.get_style_context().add_class("toolbar-panel")
+
+        add_spacer_btn = Gtk.Button(label="+ Add Spacer")
+        add_spacer_btn.set_tooltip_text("Insert a reusable empty space block (drag anywhere & pick S / M / L)")
+        add_spacer_btn.get_style_context().add_class("studio-btn")
+        add_spacer_btn.connect("clicked", lambda *_: self._on_add_block("spacer"))
+        toolbar.pack_start(add_spacer_btn, False, False, 0)
+
+        add_divider_btn = Gtk.Button(label="+ Add Divider")
+        add_divider_btn.set_tooltip_text("Insert a subtle vertical separator │ (drag anywhere & pick S / M / L)")
+        add_divider_btn.get_style_context().add_class("studio-btn")
+        add_divider_btn.connect("clicked", lambda *_: self._on_add_block("divider"))
+        toolbar.pack_start(add_divider_btn, False, False, 0)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        toolbar.pack_start(sep, False, False, 4)
+
+        sp_lbl = Gtk.Label(label="Module Spacing", xalign=0.0)
+        sp_lbl.get_style_context().add_class("spacing-label")
+        toolbar.pack_start(sp_lbl, False, False, 0)
+
+        adj = Gtk.Adjustment(value=self.module_spacing, lower=2, upper=20, step_increment=1, page_increment=2)
+        self.spacing_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
+        self.spacing_scale.set_draw_value(False)
+        self.spacing_scale.set_digits(0)
+        self.spacing_scale.set_hexpand(True)
+        self.spacing_scale.get_style_context().add_class("studio-scale")
+        self.spacing_scale.connect("value-changed", self._on_spacing_changed)
+        toolbar.pack_start(self.spacing_scale, True, True, 0)
+
+        self.spacing_val_lbl = Gtk.Label(label=f"{self.module_spacing}px", xalign=1.0)
+        self.spacing_val_lbl.get_style_context().add_class("spacing-val")
+        toolbar.pack_end(self.spacing_val_lbl, False, False, 0)
+
+        root.pack_start(toolbar, False, False, 0)
 
         # Waybar 3-zone container
         kicker_bar = Gtk.Label(label="WAYBAR ZONES (LIVE PREVIEW)", xalign=0.0)
@@ -637,7 +781,7 @@ class BarStudioWindow(Gtk.Window):
 
         hidden_scroll = Gtk.ScrolledWindow()
         hidden_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        hidden_scroll.set_min_content_height(66)
+        hidden_scroll.set_min_content_height(64)
 
         hidden_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         hidden_scroll.add(hidden_box)
@@ -651,7 +795,7 @@ class BarStudioWindow(Gtk.Window):
         # Footer status
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status_lbl = Gtk.Label(
-            label="All 18 modules unlocked · Changes apply live on drop · Press Esc to close",
+            label="All modules unlocked · Add unlimited Spacers/Dividers or adjust Module Spacing · Esc to close",
             xalign=0.0,
         )
         self.status_lbl.get_style_context().add_class("status-text")
@@ -669,15 +813,19 @@ class BarStudioWindow(Gtk.Window):
         widget.connect("drag-data-received", self._on_drag_data_received, zone_name, horizontal)
 
     def _make_module_card(self, mod_key, compact=False):
-        meta = MODULES[mod_key]
+        dyn = is_dynamic_block(mod_key)
+        meta = self._block_display_meta(mod_key)
+
         ebox = Gtk.EventBox()
         ebox.set_visible_window(False)
         ebox.mod_key = mod_key
 
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
         card.get_style_context().add_class("mod-card")
         if compact:
             card.get_style_context().add_class("compact")
+        if dyn:
+            card.get_style_context().add_class("spacer-card")
 
         grip = Gtk.Label(label="⋮⋮")
         grip.get_style_context().add_class("mod-grip")
@@ -685,7 +833,7 @@ class BarStudioWindow(Gtk.Window):
 
         icon = Gtk.Label(label=meta["icon"])
         icon.get_style_context().add_class("mod-icon")
-        icon.get_style_context().add_class(mod_key)
+        icon.get_style_context().add_class(meta.get("kind", mod_key))
         card.pack_start(icon, False, False, 0)
 
         txt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
@@ -697,6 +845,26 @@ class BarStudioWindow(Gtk.Window):
             s_lbl.get_style_context().add_class("mod-sub")
             txt_box.pack_start(s_lbl, False, False, 0)
         card.pack_start(txt_box, True, True, 0)
+
+        if dyn:
+            cur_sz = meta.get("size", "m")
+            ctrl_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+            ctrl_box.set_valign(Gtk.Align.CENTER)
+            for sz_code in ("s", "m", "l"):
+                b = Gtk.Button(label=sz_code.upper())
+                b.set_tooltip_text(f"Width: {SIZE_LABELS[sz_code]}")
+                b.get_style_context().add_class("mini-chip")
+                if sz_code == cur_sz:
+                    b.get_style_context().add_class("active")
+                b.connect("clicked", self._on_set_block_size, mod_key, sz_code)
+                ctrl_box.pack_start(b, False, False, 0)
+
+            del_btn = Gtk.Button(label="×")
+            del_btn.set_tooltip_text("Remove this spacer/divider")
+            del_btn.get_style_context().add_class("mini-del")
+            del_btn.connect("clicked", self._on_delete_block, mod_key)
+            ctrl_box.pack_start(del_btn, False, False, 0)
+            card.pack_end(ctrl_box, False, False, 0)
 
         ebox.add(card)
         ebox.set_tooltip_text(f"{meta['title']} — {meta['subtitle']}")
@@ -729,7 +897,7 @@ class BarStudioWindow(Gtk.Window):
                 hint_txt = (
                     "Drop modules here to disable them"
                     if zone_name == "hidden"
-                    else "Drop any module here"
+                    else "Drop any module or spacer here"
                 )
                 hint = Gtk.Label(label=hint_txt, xalign=0.5)
                 hint.get_style_context().add_class("empty-hint")
@@ -741,10 +909,57 @@ class BarStudioWindow(Gtk.Window):
                     box.pack_start(card, False, False, 0)
             box.show_all()
 
+    def _on_add_block(self, kind):
+        new_key = self._next_dynamic_id(kind)
+        self.bar_spacers[new_key] = {"kind": kind, "size": "m"}
+        self.zone_lists["center"].append(new_key)
+        self._render_all_zones()
+        label = "Spacer" if kind == "spacer" else "Divider"
+        self._persist_and_reload(
+            f"Added {label} ({new_key}) to Center — drag it anywhere · Waybar reloaded"
+        )
+
+    def _on_set_block_size(self, _btn, mod_key, sz_code):
+        if mod_key not in self.bar_spacers:
+            return
+        self.bar_spacers[mod_key]["size"] = sz_code
+        self._render_all_zones()
+        self._persist_and_reload(
+            f"Resized {mod_key} -> {SIZE_LABELS[sz_code]} · Waybar reloaded"
+        )
+
+    def _on_delete_block(self, _btn, mod_key):
+        for lst in self.zone_lists.values():
+            if mod_key in lst:
+                lst.remove(mod_key)
+        self.bar_spacers.pop(mod_key, None)
+        self._render_all_zones()
+        self._persist_and_reload(f"Removed {mod_key} · Waybar reloaded")
+
+    def _on_spacing_changed(self, scale):
+        if self._syncing_slider:
+            return
+        val = int(round(scale.get_value()))
+        val = max(2, min(20, val))
+        self.module_spacing = val
+        self.spacing_val_lbl.set_text(f"{val}px")
+        if self._spacing_timer is not None:
+            GLib.source_remove(self._spacing_timer)
+        self._spacing_timer = GLib.timeout_add(220, self._commit_spacing)
+
+    def _commit_spacing(self):
+        self._spacing_timer = None
+        self._persist_and_reload(
+            f"Module Spacing set to {self.module_spacing}px · Waybar reloaded",
+            apply_key="module_spacing",
+        )
+        return False
+
     def _on_drag_begin(self, _widget, _context, mod_key):
         self.dragging_key = mod_key
+        title = self._block_display_meta(mod_key)["title"]
         self.status_lbl.set_text(
-            f"Dragging {MODULES[mod_key]['title']} — drop into Left, Center, Right, or Hidden"
+            f"Dragging {title} — drop into Left, Center, Right, or Hidden"
         )
 
     def _on_drag_data_get(self, _widget, _context, selection_data, _info, _time, mod_key):
@@ -775,7 +990,8 @@ class BarStudioWindow(Gtk.Window):
         frame = self.zone_frames[zone_name]
         children = [
             c for c in drop_box.get_children()
-            if getattr(c, "mod_key", None) in MODULES and getattr(c, "mod_key", None) != dragged_key
+            if is_valid_key(getattr(c, "mod_key", "") or "")
+            and getattr(c, "mod_key", None) != dragged_key
         ]
         if not children:
             return 0
@@ -799,7 +1015,7 @@ class BarStudioWindow(Gtk.Window):
 
     def _on_drag_data_received(self, _widget, context, x, y, selection_data, _info, time, zone_name, horizontal):
         mod_key = (selection_data.get_text() or "").strip()
-        if mod_key not in MODULES:
+        if not is_valid_key(mod_key):
             Gtk.drag_finish(context, False, False, time)
             return
 
@@ -817,16 +1033,23 @@ class BarStudioWindow(Gtk.Window):
             frame.get_style_context().remove_class("drag-hover")
 
         self._render_all_zones()
+        title = self._block_display_meta(mod_key)["title"]
         label_zone = "Hidden" if zone_name == "hidden" else zone_name.capitalize()
         self._persist_and_reload(
-            f"Moved {MODULES[mod_key]['title']} -> {label_zone} · Waybar reloaded"
+            f"Moved {title} -> {label_zone} · Waybar reloaded"
         )
         Gtk.drag_finish(context, True, False, time)
 
     def _on_reset(self, _btn):
         self.zone_lists = {z: list(mods) for z, mods in DEFAULT_LAYOUT.items()}
+        self.bar_spacers = {}
+        self.module_spacing = 4
+        self._syncing_slider = True
+        self.spacing_scale.set_value(4)
+        self.spacing_val_lbl.set_text("4px")
+        self._syncing_slider = False
         self._render_all_zones()
-        self._persist_and_reload("Reset Waybar layout to defaults · Waybar reloaded")
+        self._persist_and_reload("Reset Waybar layout, spacers & spacing to defaults · Waybar reloaded")
 
     def _on_key_press(self, _widget, event):
         if event.keyval == Gdk.KEY_Escape:

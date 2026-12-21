@@ -1,0 +1,124 @@
+/* === Rofi Launcher Skin: Spotlight (Raycast-inspired centered vertical list) === */
+configuration {
+    modi: "drun";
+    show-icons: true;
+    display-drun: "";
+    drun-display-format: "{name}";
+    disable-history: false;
+    sorting-method: "fzf";
+    hover-select: true;
+    me-select-entry: "";
+    me-accept-entry: "MousePrimary";
+}
+
+* {
+    bg: rgba(14, 15, 18, 0.94);
+    bg-input: rgba(24, 26, 31, 0.92);
+    bg-card: rgba(24, 26, 31, 0.90);
+    bg-selected: rgba(42, 46, 56, 0.96);
+    border-col: rgba(215, 207, 197, 0.22);
+    border-soft: rgba(215, 207, 197, 0.12);
+    fg: #e6e9f2;
+    muted: #8b92a8;
+    accent: #ded6cc;
+    accent-fg: #111111;
+    accent-tint: rgba(222, 214, 204, 0.18);
+    arzon-radius: 16px;
+    arzon-tile-radius: 12px;
+    arzon-inner-radius: 10px;
+    arzon-font: "JetBrainsMono Nerd Font 10";
+    arzon-font-bold: "JetBrainsMono Nerd Font Bold 11";
+    arzon-font-sm: "JetBrainsMono Nerd Font 9";
+}
+
+@import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
+
+* {
+    background-color: transparent;
+    text-color: @fg;
+    font: @arzon-font;
+}
+
+window {
+    width: 620px;
+    location: center;
+    anchor: center;
+    border: 1px;
+    border-color: @border-col;
+    border-radius: @arzon-radius;
+    background-color: @bg;
+    padding: 18px;
+}
+
+mainbox {
+    spacing: 14px;
+    children: [ inputbar, listview ];
+}
+
+inputbar {
+    spacing: 12px;
+    padding: 14px 16px;
+    border: 1px;
+    border-color: @accent;
+    border-radius: @arzon-tile-radius;
+    background-color: @bg-input;
+    children: [ prompt, entry ];
+}
+
+prompt {
+    text-color: @accent;
+    font: @arzon-font-bold;
+    vertical-align: 0.5;
+}
+
+entry {
+    placeholder: "Search applications...";
+    placeholder-color: @muted;
+    cursor: text;
+    vertical-align: 0.5;
+}
+
+listview {
+    columns: 1;
+    lines: 7;
+    spacing: 6px;
+    cycle: true;
+    dynamic: true;
+    scrollbar: false;
+    fixed-height: false;
+}
+
+element {
+    orientation: horizontal;
+    spacing: 14px;
+    padding: 10px 14px;
+    border: 1px;
+    border-color: transparent;
+    border-radius: @arzon-inner-radius;
+    cursor: pointer;
+}
+
+element normal.normal,
+element alternate.normal {
+    background-color: transparent;
+    text-color: @fg;
+}
+
+element selected.normal,
+element selected.active {
+    background-color: @bg-selected;
+    border-color: @border-col;
+    text-color: @accent;
+}
+
+element-icon {
+    size: 26px;
+    background-color: transparent;
+    vertical-align: 0.5;
+}
+
+element-text {
+    background-color: transparent;
+    text-color: inherit;
+    vertical-align: 0.5;
+}

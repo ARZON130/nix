@@ -200,6 +200,27 @@
           "󰸉  Wallpapers")))
 
     (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "section-kicker" :halign "start" :text "ROFI LAUNCHER SKIN")
+      (box :orientation "v" :space-evenly false :spacing 6
+        (box :space-evenly true :spacing 8
+          (button :class {(settings_data.rofi_skin ?: "spotlight") == "spotlight" ? "choice-btn active" : "choice-btn"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set rofi_skin spotlight </dev/null >/dev/null 2>&1"
+            "󰍉  Spotlight")
+          (button :class {(settings_data.rofi_skin ?: "spotlight") == "grid" ? "choice-btn active" : "choice-btn"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set rofi_skin grid </dev/null >/dev/null 2>&1"
+            "󰀻  Grid")
+          (button :class {(settings_data.rofi_skin ?: "spotlight") == "sidebar" ? "choice-btn active" : "choice-btn"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set rofi_skin sidebar </dev/null >/dev/null 2>&1"
+            "󰠷  Sidebar"))
+        (box :space-evenly true :spacing 8
+          (button :class {(settings_data.rofi_skin ?: "spotlight") == "card" ? "choice-btn active" : "choice-btn"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set rofi_skin card </dev/null >/dev/null 2>&1"
+            "󰘔  Card")
+          (button :class {(settings_data.rofi_skin ?: "spotlight") == "compact" ? "choice-btn active" : "choice-btn"}
+                  :onclick "setsid -f $HOME/.config/eww-wayland/scripts/settings-ctl.sh set rofi_skin compact </dev/null >/dev/null 2>&1"
+            "󰘳  Compact"))))
+
+    (box :orientation "v" :space-evenly false :spacing 6
       (label :class "section-kicker" :halign "start" :text "SYSTEM FONT (WAYBAR · EWW · ALACRITTY · ROFI · DUNST · GTK)")
       (box :orientation "v" :space-evenly false :spacing 6
         (box :space-evenly true :spacing 8
