@@ -17,14 +17,14 @@
 (defvar music_filter "")
 (defvar music_data '{"busy":false,"status_msg":"Search YouTube Music or Sync Liked Music","synced_at":"","library_count":0,"shown_count":0,"favorites_count":0,"search_results":[],"library_items":[]}')
 
-;; Wayland PipeWire/PulseAudio listener (with 150% Boost state)
+;; Wayland PipeWire/PulseAudio listener (0-150% Master & Active Apps)
 (deflisten audio_data
-  :initial '{"master":{"volume":0,"mute":false,"boost":false,"over_100":false,"vol_label":"0%","desc":"Loading...","short_desc":"Output","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}'
+  :initial '{"master":{"volume":0,"mute":false,"over_100":false,"vol_label":"0%","desc":"Loading...","short_desc":"Output","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}'
   "$HOME/.config/eww-wayland/scripts/audio-listen.sh")
 
-;; Wayland MPRIS listener with active player selection
+;; Wayland MPRIS listener with active player selection & per-player volume
 (deflisten media_data
-  :initial '{"status":"Stopped","player":"","player_label":"No player","player_count":0,"players":[],"title":"Nothing playing","artist":"Search YouTube Music or sync library","art":""}'
+  :initial '{"status":"Stopped","player":"","player_label":"No player","player_count":0,"players":[],"title":"Nothing playing","artist":"Search YouTube Music or sync library","art":"","volume":100,"mute":false,"over_100":false}'
   "$HOME/.config/eww-wayland/scripts/media-listen.sh")
 
 ;; Reused X11-independent GPU/CPU/RAM/Disk telemetry poller
@@ -114,18 +114,15 @@
     (box :class "sub-panel" :orientation "v" :space-evenly false :spacing 8
       (box :space-evenly false :hexpand true :spacing 6 :valign "center"
         (label :class "section-label" :halign "start" :hexpand true :text {audio_data.master.desc})
-        (button :class {audio_data.master.boost ? "bt-chip boost-chip active" : "bt-chip boost-chip"}
-                :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh boost-toggle </dev/null >/dev/null 2>&1"
-          "150%")
-        (label :class {audio_data.master.over_100 ? "value-accent boost" : "value-accent"} :halign "end" :text {audio_data.master.vol_label}))
+        (label :class {audio_data.master.over_100 ? "value-accent over-100" : "value-accent"} :halign "end" :text {audio_data.master.vol_label}))
       (box :space-evenly false :spacing 10 :valign "center"
         (button :class {audio_data.master.mute ? "mute-btn muted" : "mute-btn"}
                 :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh master-mute </dev/null >/dev/null 2>&1"
           {audio_data.master.mute ? "󰝟" : "󰕾"})
-        (scale :class {audio_data.master.mute ? "arzon-scale muted" : (audio_data.master.over_100 ? "arzon-scale boost" : "arzon-scale")}
+        (scale :class {audio_data.master.mute ? "arzon-scale muted" : (audio_data.master.over_100 ? "arzon-scale over-100" : "arzon-scale")}
                :hexpand true
                :min 0
-               :max {audio_data.master.boost ? 151 : 101}
+               :max 151
                :round-digits 0
                :value {audio_data.master.volume}
                :onchange "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")))
@@ -144,15 +141,15 @@
               (label :class "app-name" :halign "start" :text {app.name})
               (label :class "app-media" :halign "start" :hexpand true :limit-width 22
                      :text {app.media_suffix})
-              (label :class "app-vol" :halign "end" :text {app.vol_label}))
+              (label :class {app.over_100 ? "app-vol over-100" : "app-vol"} :halign "end" :text {app.vol_label}))
             (box :space-evenly false :spacing 10 :valign "center"
               (button :class {app.mute ? "mute-btn small muted" : "mute-btn small"}
                       :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh app-mute ${app.id} </dev/null >/dev/null 2>&1"
                 {app.mute ? "󰝟" : "󰖀"})
-              (scale :class {app.mute ? "arzon-scale cyan muted" : "arzon-scale cyan"}
+              (scale :class {app.mute ? "arzon-scale cyan muted" : (app.over_100 ? "arzon-scale cyan over-100" : "arzon-scale cyan")}
                      :hexpand true
                      :min 0
-                     :max 101
+                     :max 151
                      :round-digits 0
                      :value {app.volume}
                      :onchange "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh app-vol ${app.id} {} </dev/null >/dev/null 2>&1"))))))
@@ -239,7 +236,7 @@
       (box :orientation "v" :space-evenly false :hexpand true :valign "center" :spacing 4
         (label :class "media-title" :halign "start" :limit-width 26 :text {media_data.title})
         (label :class "media-artist" :halign "start" :limit-width 28 :text {media_data.artist})
-        (box :class "media-controls" :space-evenly false :spacing 8 :halign "start"
+        (box :class "media-controls" :space-evenly false :hexpand true :spacing 6 :valign "center"
           (button :class "ctrl-btn"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh prev </dev/null >/dev/null 2>&1"
             "󰒮")
@@ -248,7 +245,18 @@
             {media_data.status == "Playing" ? "󰏤" : "󰐊"})
           (button :class "ctrl-btn"
                   :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh next </dev/null >/dev/null 2>&1"
-            "󰒭"))))
+            "󰒭")
+          (box :class "media-vol-box" :space-evenly false :hexpand true :spacing 5 :valign "center"
+            (button :class {media_data.mute ? "media-vol-btn muted" : "media-vol-btn"}
+                    :onclick "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh vol-mute </dev/null >/dev/null 2>&1"
+              {media_data.mute ? "󰝟" : (media_data.volume < 35 ? "󰕿" : (media_data.volume < 75 ? "󰖀" : "󰕾"))})
+            (scale :class {media_data.mute ? "arzon-scale media-vol-scale muted" : (media_data.over_100 ? "arzon-scale media-vol-scale over-100" : "arzon-scale media-vol-scale")}
+                   :hexpand true
+                   :min 0
+                   :max 151
+                   :round-digits 0
+                   :value {media_data.volume}
+                   :onchange "setsid -f $HOME/.config/eww-wayland/scripts/media-ctl.sh vol-set {} </dev/null >/dev/null 2>&1")))))
 
     ;; My Music & YouTube Music Search drawer
     (box :visible {media_tab == "music"}

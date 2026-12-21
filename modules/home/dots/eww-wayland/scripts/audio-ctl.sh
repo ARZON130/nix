@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 # Wayland PipeWire/PulseAudio mixer controller for Eww Audio Mixer, Control Center, and Waybar.
-# Supports optional 150% Audio Boost (~/.local/state/arzon/audio-boost), exact 100%/150% ceiling,
-# coalesced slider drags, and instant SIGUSR1 refresh of audio-listen.sh.
+# Allows direct 0-150% volume range on Master and all Active Apps with coalesced slider drags.
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
-AUDIO_BOOST_FILE="$STATE_DIR/audio-boost"
+MAX_VOL=150
 LISTEN_PID_FILE="/tmp/arzon-wl-audio-listen.pid"
 DRAG_TS_FILE="/tmp/arzon-wl-vol-dragging.ts"
-mkdir -p "$STATE_DIR"
 
 now_ms() {
   local t
@@ -25,22 +22,8 @@ mark_dragging() {
   printf '%s\n' "$(now_ms)" > "$DRAG_TS_FILE" 2>/dev/null || true
 }
 
-boost_enabled() {
-  local b="0"
-  [ -r "$AUDIO_BOOST_FILE" ] && IFS= read -r b < "$AUDIO_BOOST_FILE" || b="0"
-  [ "$b" = "1" ] || [ "$b" = "true" ]
-}
-
-max_master_vol() {
-  if boost_enabled; then
-    printf '150'
-  else
-    printf '100'
-  fi
-}
-
 clamp_vol() {
-  local v max_v="${2:-100}"
+  local v max_v="${2:-$MAX_VOL}"
   v="$(printf '%.0f' "${1:-0}" 2>/dev/null || echo 0)"
   case "$v" in ''|*[!0-9]*) v=0 ;; esac
   [ "$v" -gt "$max_v" ] && v="$max_v"
@@ -105,16 +88,14 @@ coalesce_vol() {
 cmd="${1:-}"
 case "$cmd" in
   master-vol)
-    max_v="$(max_master_vol)"
-    val="$(clamp_vol "${2:-0}" "$max_v")"
+    val="$(clamp_vol "${2:-0}" "$MAX_VOL")"
     coalesce_vol "master" "$val" "master"
     ;;
   step-up)
     step="${2:-5}"
-    max_v="$(max_master_vol)"
     cur="$(current_master_vol)"
     next=$(( cur + step ))
-    [ "$next" -gt "$max_v" ] && next="$max_v"
+    [ "$next" -gt "$MAX_VOL" ] && next="$MAX_VOL"
     set_master_vol_exact "$next"
     ;;
   step-down)
@@ -124,23 +105,13 @@ case "$cmd" in
     [ "$next" -lt 0 ] && next=0
     set_master_vol_exact "$next"
     ;;
-  boost-toggle)
-    if boost_enabled; then
-      printf '0\n' > "$AUDIO_BOOST_FILE"
-      cur="$(current_master_vol)"
-      if [ "$cur" -gt 100 ]; then
-        set_master_vol_exact 100
-      fi
-    else
-      printf '1\n' > "$AUDIO_BOOST_FILE"
-    fi
-    notify_listener
-    ;;
   master-mute)
     timeout 2 pactl set-sink-mute @DEFAULT_SINK@ toggle >/dev/null 2>&1 || true
+    notify_listener
     ;;
   mic-mute)
     timeout 2 pactl set-source-mute @DEFAULT_SOURCE@ toggle >/dev/null 2>&1 || true
+    notify_listener
     ;;
   next-sink)
     if command -v flock >/dev/null 2>&1; then
@@ -165,16 +136,17 @@ case "$cmd" in
     fi
     exec 9>&- 2>/dev/null || true
     ;;
-  app-vol)
+  app-vol|set-app-vol)
     id="${2:-}"
     if [ -n "$id" ]; then
-      val="$(clamp_vol "${3:-0}" 100)"
+      val="$(clamp_vol "${3:-0}" "$MAX_VOL")"
       coalesce_vol "app-${id}" "$val" "app" "$id"
     fi
     ;;
   app-mute)
     id="${2:-}"
     [ -n "$id" ] && timeout 2 pactl set-sink-input-mute "$id" toggle >/dev/null 2>&1 || true
+    notify_listener
     ;;
   set-sink)
     target="${2:-}"

@@ -220,7 +220,19 @@ window#waybar.huion {
   background-color: @arzon-surface-hover;
 }
 
-/* === Recording / Replay Indicator (discreet; hidden when inactive) === */
+/* === Screen Recording Indicator (discreet; hidden when inactive) === */
+@keyframes rec-pulse {
+  0% {
+    opacity: 1.0;
+  }
+  50% {
+    opacity: 0.30;
+  }
+  100% {
+    opacity: 1.0;
+  }
+}
+
 #custom-replay {
   font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
   color: @arzon-alert;
@@ -228,6 +240,15 @@ window#waybar.huion {
   padding: 0 7px;
   margin: 4px 2px;
   border-radius: 8px;
+}
+
+#custom-replay.recording {
+  background-color: rgba(226, 52, 42, 0.14);
+  border: 1px solid rgba(226, 52, 42, 0.45);
+  animation-name: rec-pulse;
+  animation-duration: 1.2s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
 }
 
 #custom-replay.inactive {

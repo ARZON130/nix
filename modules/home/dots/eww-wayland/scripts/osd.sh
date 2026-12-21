@@ -6,15 +6,7 @@ set -u
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
-AUDIO_BOOST_FILE="$STATE_DIR/audio-boost"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
-
-max_vol_cap() {
-  local b="0"
-  [ -r "$AUDIO_BOOST_FILE" ] && IFS= read -r b < "$AUDIO_BOOST_FILE" || b="0"
-  if [ "$b" = "1" ] || [ "$b" = "true" ]; then echo 150; else echo 100; fi
-}
 
 send_osd() {
   local title="$1" body="$2" pct="${3:-}"

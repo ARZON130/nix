@@ -25,6 +25,7 @@ window * {
 .cp-output-icon,
 .cp-share-icon,
 .ctrl-btn,
+.media-vol-btn,
 .mute-btn,
 .popup-x-btn,
 .icon-chip,
@@ -49,6 +50,7 @@ window * {
 .cp-slider-icon,
 .cp-power-btn,
 .ctrl-btn,
+.media-vol-btn,
 .mute-btn,
 .popup-x-btn,
 .sidebar-toggle-btn {
@@ -158,8 +160,9 @@ window * {
   background-color: $arzon-muted;
 }
 
-.cp-thick-scale.boost trough highlight,
-.arzon-scale.boost trough highlight {
+.cp-thick-scale.over-100 trough highlight,
+.arzon-scale.over-100 trough highlight,
+.arzon-scale.cyan.over-100 trough highlight {
   background-color: $arzon-alert;
 }
 
@@ -182,27 +185,69 @@ window * {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
 }
 
-.cp-thick-scale.boost trough slider,
-.arzon-scale.boost trough slider {
+.cp-thick-scale.over-100 trough slider,
+.arzon-scale.over-100 trough slider,
+.arzon-scale.cyan.over-100 trough slider {
   border-color: $arzon-alert;
 }
 
-.metric-val.boost,
-.value-accent.boost {
+.metric-val.over-100,
+.value-accent.over-100,
+.app-vol.over-100 {
   color: $arzon-alert;
   font-weight: 700;
 }
 
-.boost-chip {
-  padding: 2px 7px;
-  font-size: 9.5px;
-  font-weight: 700;
+/* Compact player volume control inside arzon-media */
+.media-vol-box {
+  margin-left: 4px;
 }
 
-.boost-chip.active {
+.media-vol-btn {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 999px;
+  background-color: $arzon-surface;
+  border: 1px solid $arzon-border-soft;
+  color: $arzon-muted;
+  font-size: 12px;
+}
+
+.media-vol-btn:hover {
+  background-color: $arzon-surface-hover;
+  border-color: $arzon-accent-border;
+  color: $arzon-fg;
+}
+
+.media-vol-btn.muted {
   background-color: rgba(226, 52, 42, 0.20);
-  border-color: rgba(226, 52, 42, 0.65);
+  border-color: rgba(226, 52, 42, 0.55);
   color: $arzon-alert;
+}
+
+.media-vol-scale {
+  min-width: 82px;
+}
+
+/* Recording card & indicator pulse animations */
+@keyframes rec-pulse {
+  0%   { opacity: 1.0; }
+  50%  { opacity: 0.28; }
+  100% { opacity: 1.0; }
+}
+
+@keyframes rec-border-pulse {
+  0%   { border-color: rgba(226, 52, 42, 0.78); background-color: rgba(226, 52, 42, 0.10); }
+  50%  { border-color: rgba(226, 52, 42, 0.28); background-color: rgba(226, 52, 42, 0.04); }
+  100% { border-color: rgba(226, 52, 42, 0.78); background-color: rgba(226, 52, 42, 0.10); }
+}
+
+.rec-card.recording {
+  border-color: rgba(226, 52, 42, 0.65);
+  animation-name: rec-border-pulse;
+  animation-duration: 1.6s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
 }
 
 .bt-chip.rec-active {
@@ -243,6 +288,10 @@ window * {
 
 .replay-dot.active {
   color: $arzon-alert;
+  animation-name: rec-pulse;
+  animation-duration: 1.2s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
 }
 
 .art-frame {

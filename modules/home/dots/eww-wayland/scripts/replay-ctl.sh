@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# AMD VA-API Screen Recorder & Replay Buffer manager (gpu-screen-recorder on DP-2 @ 60fps + PipeWire audio).
-# Modes (mutually exclusive):
-#   - Continuous recording -> ~/Videos/Recordings/rec_YYYY-MM-DD_HH-MM-SS.mp4
-#   - 45s Replay Buffer    -> ~/Videos/Replays/
-# Commands: start | stop | toggle | save | rec-start | rec-stop | rec-toggle | mode | status | waybar | waybar-click
+# AMD VA-API Screen Recorder manager (gpu-screen-recorder on DP-2 @ 60fps + PipeWire default audio).
+# Saves continuous MP4 recordings to ~/Videos/Recordings/rec_YYYY-MM-DD_HH-MM-SS.mp4.
+# Commands: start | stop | toggle | rec-start | rec-stop | rec-toggle | status | elapsed | waybar | waybar-click
 set -u
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
@@ -11,21 +9,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EWW_CFG="${ARZON_EWW_WL_CFG:-$HOME/.config/eww-wayland}"
 [ -d "$EWW_CFG" ] || EWW_CFG="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-REPLAY_DIR="$HOME/Videos/Replays"
 REC_DIR="$HOME/Videos/Recordings"
 PID_FILE="/tmp/arzon-replay-gsr.pid"
-MODE_FILE="/tmp/arzon-replay-gsr.mode"
+START_FILE="/tmp/arzon-replay-gsr.start"
 REC_OUT_FILE="/tmp/arzon-replay-gsr.out"
 LOG_FILE="/tmp/arzon-replay-gsr.log"
 CONTROL_CACHE_FILE="/tmp/arzon-wl-cache-control.json"
-REPLAY_SECS=45
-REPLAY_FPS=60
-REPLAY_OUT="DP-2"
+REC_FPS=60
+REC_OUT="DP-2"
 
 notify() {
   local urg="${1:-low}" title="$2" body="$3"
   command -v notify-send >/dev/null 2>&1 && \
-    setsid -f notify-send -u "$urg" -a "Gravação" "$title" "$body" </dev/null >/dev/null 2>&1 || true
+    setsid -f notify-send -u "$urg" -a "Recording" "$title" "$body" </dev/null >/dev/null 2>&1 || true
 }
 
 get_pid() {
@@ -44,21 +40,22 @@ get_pid() {
     printf '%s' "$pid"
     return 0
   fi
-  rm -f "$MODE_FILE" "$REC_OUT_FILE"
+  rm -f "$START_FILE" "$REC_OUT_FILE"
   return 1
 }
 
-get_mode() {
-  if ! get_pid >/dev/null; then
-    printf 'off'
-    return 0
+elapsed_mmss() {
+  local start_ts="" now_ts diff mins secs
+  if [ -r "$START_FILE" ]; then
+    IFS= read -r start_ts < "$START_FILE" || start_ts=""
   fi
-  local m=""
-  [ -r "$MODE_FILE" ] && IFS= read -r m < "$MODE_FILE" || m=""
-  case "$m" in
-    record|replay) printf '%s' "$m" ;;
-    *)             printf 'replay' ;;
-  esac
+  case "$start_ts" in ''|*[!0-9]*) return 1 ;; esac
+  now_ts="$(printf '%(%s)T' -1)"
+  diff=$(( now_ts - start_ts ))
+  [ "$diff" -lt 0 ] && diff=0
+  mins=$(( diff / 60 ))
+  secs=$(( diff % 60 ))
+  printf '%02d:%02d' "$mins" "$secs"
 }
 
 refresh_ui() {
@@ -71,10 +68,9 @@ refresh_ui() {
   fi
 }
 
-stop_active() {
-  local silent="${1:-false}" pid="" mode="" out_file=""
+stop_record() {
+  local pid="" out_file=""
   if pid="$(get_pid)"; then
-    mode="$(get_mode)"
     [ -r "$REC_OUT_FILE" ] && IFS= read -r out_file < "$REC_OUT_FILE" || out_file=""
     kill -INT "$pid" 2>/dev/null || true
     for _ in $(seq 1 30); do
@@ -86,148 +82,72 @@ stop_active() {
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.1
     done
-    rm -f "$PID_FILE" "$MODE_FILE" "$REC_OUT_FILE"
-    if [ "$silent" != "true" ]; then
-      if [ "$mode" = "record" ]; then
-        if [ -n "$out_file" ] && [ -s "$out_file" ]; then
-          notify normal "Gravação salva" "Salva em ${out_file/#$HOME/\~}"
-        else
-          notify low "Gravação encerrada" "Gravação de tela parada"
-        fi
-      else
-        notify low "Replay 45s desligado" "Buffer em segundo plano parado"
-      fi
+    rm -f "$PID_FILE" "$START_FILE" "$REC_OUT_FILE"
+    if [ -n "$out_file" ] && [ -s "$out_file" ]; then
+      notify normal "Recording saved" "Saved $(basename "$out_file") in ~/Videos/Recordings"
+    else
+      notify low "Recording stopped" "Screen recording stopped"
     fi
-  fi
-  [ "$silent" != "true" ] && refresh_ui
-}
-
-start_replay() {
-  local cur_mode
-  cur_mode="$(get_mode)"
-  if [ "$cur_mode" = "replay" ]; then
-    notify low "Replay 45s" "Já está ativo (${REPLAY_SECS}s · ${REPLAY_OUT})"
-    refresh_ui
-    return 0
-  fi
-  if [ "$cur_mode" = "record" ]; then
-    stop_active false
-  fi
-  if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
-    notify normal "Gravação" "gpu-screen-recorder não encontrado — rode nh os switch."
-    refresh_ui
-    return 1
-  fi
-  mkdir -p "$REPLAY_DIR"
-  bash -c 'trap - INT TERM; exec gpu-screen-recorder "$@"' _ \
-    -w "$REPLAY_OUT" \
-    -f "$REPLAY_FPS" \
-    -a default_output \
-    -c mp4 \
-    -r "$REPLAY_SECS" \
-    -o "$REPLAY_DIR" </dev/null >"$LOG_FILE" 2>&1 &
-  local pid=$!
-  printf '%s\n' "$pid" > "$PID_FILE"
-  printf 'replay\n' > "$MODE_FILE"
-  rm -f "$REC_OUT_FILE"
-  sleep 0.4
-  if kill -0 "$pid" 2>/dev/null; then
-    notify low "Replay 45s ativo" "Gravando últimos ${REPLAY_SECS}s (${REPLAY_OUT} @ ${REPLAY_FPS}fps)"
-  else
-    rm -f "$PID_FILE" "$MODE_FILE"
-    notify normal "Erro no Replay" "Falha ao iniciar gpu-screen-recorder (veja /tmp/arzon-replay-gsr.log)"
-    refresh_ui
-    return 1
   fi
   refresh_ui
 }
 
 start_record() {
-  local cur_mode
-  cur_mode="$(get_mode)"
-  if [ "$cur_mode" = "record" ]; then
-    notify low "Gravação" "Já está gravando (${REPLAY_OUT} @ ${REPLAY_FPS}fps)"
+  if get_pid >/dev/null; then
+    notify low "Recording" "Already recording (${REC_OUT} @ ${REC_FPS}fps)"
     refresh_ui
     return 0
   fi
-  if [ "$cur_mode" = "replay" ]; then
-    stop_active true
-  fi
   if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
-    notify normal "Gravação" "gpu-screen-recorder não encontrado — rode nh os switch."
+    notify normal "Recording error" "gpu-screen-recorder is not installed — run nh os switch."
     refresh_ui
     return 1
   fi
   mkdir -p "$REC_DIR"
   local out_file="${REC_DIR}/rec_$(date +%Y-%m-%d_%H-%M-%S).mp4"
   bash -c 'trap - INT TERM; exec gpu-screen-recorder "$@"' _ \
-    -w "$REPLAY_OUT" \
-    -f "$REPLAY_FPS" \
+    -w "$REC_OUT" \
+    -f "$REC_FPS" \
     -a default_output \
     -c mp4 \
     -o "$out_file" </dev/null >"$LOG_FILE" 2>&1 &
   local pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
-  printf 'record\n' > "$MODE_FILE"
+  printf '%(%s)T\n' -1 > "$START_FILE"
   printf '%s\n' "$out_file" > "$REC_OUT_FILE"
   sleep 0.4
   if kill -0 "$pid" 2>/dev/null; then
-    notify low "Gravando tela" "${REPLAY_OUT} @ ${REPLAY_FPS}fps · salvando em ~/Videos/Recordings"
+    notify low "Recording started" "${REC_OUT} @ ${REC_FPS}fps · saving to ~/Videos/Recordings"
   else
-    rm -f "$PID_FILE" "$MODE_FILE" "$REC_OUT_FILE"
-    notify normal "Erro na Gravação" "Falha ao iniciar gpu-screen-recorder (veja /tmp/arzon-replay-gsr.log)"
+    rm -f "$PID_FILE" "$START_FILE" "$REC_OUT_FILE"
+    notify normal "Recording error" "Failed to start gpu-screen-recorder (see /tmp/arzon-replay-gsr.log)"
     refresh_ui
     return 1
   fi
   refresh_ui
 }
 
-save_replay() {
-  local pid="" mode=""
-  mode="$(get_mode)"
-  if [ "$mode" = "replay" ] && pid="$(get_pid)"; then
-    mkdir -p "$REPLAY_DIR"
-    kill -USR1 "$pid" 2>/dev/null || true
-    notify normal "Replay salvo" "Últimos ${REPLAY_SECS}s salvos em ~/Videos/Replays"
-  elif [ "$mode" = "record" ]; then
-    notify low "Gravação ativa" "Gravação contínua em andamento — clique em Parar para salvar."
-  else
-    notify low "Replay 45s" "Desligado — use Super + Alt + Shift + R ou o Control Center."
-  fi
-}
-
 case "${1:-status}" in
-  start)  start_replay ;;
-  stop)   stop_active false ;;
-  toggle)
-    if [ "$(get_mode)" = "replay" ]; then
-      stop_active false
-    else
-      start_replay
-    fi
+  start|rec-start)
+    start_record
     ;;
-  save)   save_replay ;;
-  rec-start) start_record ;;
-  rec-stop)
-    if [ "$(get_mode)" = "record" ]; then
-      stop_active false
-    fi
+  stop|rec-stop)
+    stop_record
     ;;
-  rec-toggle)
-    if [ "$(get_mode)" = "record" ]; then
-      stop_active false
+  toggle|rec-toggle|waybar-click)
+    if get_pid >/dev/null; then
+      stop_record
     else
       start_record
     fi
     ;;
-  waybar-click)
-    case "$(get_mode)" in
-      record) stop_active false ;;
-      replay) save_replay ;;
-    esac
-    ;;
-  mode)
-    printf '%s\n' "$(get_mode)"
+  elapsed)
+    if get_pid >/dev/null; then
+      elapsed_mmss || printf '00:00'
+      printf '\n'
+    else
+      printf '00:00\n'
+    fi
     ;;
   status)
     if get_pid >/dev/null; then
@@ -237,16 +157,10 @@ case "${1:-status}" in
     fi
     ;;
   waybar)
-    case "$(get_mode)" in
-      record)
-        printf '{"text":"<span font=\x27JetBrainsMono Nerd Font Propo 11\x27 foreground=\x27#e2342a\x27>󰑊</span> REC","class":"active recording"}\n'
-        ;;
-      replay)
-        printf '{"text":"<span font=\x27JetBrainsMono Nerd Font Propo 11\x27 foreground=\x27#e2342a\x27>󰑋</span> 45s","class":"active replay"}\n'
-        ;;
-      *)
-        printf '{"text":"","class":"inactive"}\n'
-        ;;
-    esac
+    if get_pid >/dev/null; then
+      printf '{"text":"<span font=\x27JetBrainsMono Nerd Font Propo 11\x27 foreground=\x27#e2342a\x27>●</span> REC","class":"active recording"}\n'
+    else
+      printf '{"text":"","class":"inactive"}\n'
+    fi
     ;;
 esac

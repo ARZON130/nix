@@ -741,16 +741,8 @@ for line in sys.stdin.read().splitlines():
     exec 9>&- 2>/dev/null || true
     ;;
 
-  replay-toggle)
+  rec-toggle|replay-toggle)
     spawn_detached "$SCRIPT_DIR/replay-ctl.sh" toggle
-    ;;
-
-  replay-save)
-    spawn_detached "$SCRIPT_DIR/replay-ctl.sh" save
-    ;;
-
-  rec-toggle)
-    spawn_detached "$SCRIPT_DIR/replay-ctl.sh" rec-toggle
     ;;
 
   screenshot)

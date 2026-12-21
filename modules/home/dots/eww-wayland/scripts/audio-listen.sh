@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Wayland PipeWire/PulseAudio live state listener for Eww Audio Mixer & Control Center.
-# Exposes audio boost state (~/.local/state/arzon/audio-boost, max 150%), supports instant
-# SIGUSR1 refresh on boost toggle, and prevents GTK3 slider drag feedback loops.
+# Supports 0-150% volume range on Master & Active Apps with over_100 flags, clean mpv track titles,
+# SIGUSR1 immediate refresh, and drag-loop prevention.
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
-AUDIO_BOOST_FILE="$STATE_DIR/audio-boost"
 PID_FILE="/tmp/arzon-wl-audio-listen.pid"
 PACTL_PID_FILE="/tmp/arzon-wl-audio-pactl.pid"
 LOCK_FILE="/tmp/arzon-wl-audio-listen.lock"
@@ -23,8 +21,6 @@ PACTL_PID=""
 LAST_PAYLOAD=""
 LAST_EMIT_MS=0
 FORCE_REFRESH=0
-
-mkdir -p "$STATE_DIR"
 
 find_eww_ancestor() {
   local cur="$$" depth=0 ppid="" comm=""
@@ -114,19 +110,9 @@ fi
 printf '%s\n' "$$" > "$PID_FILE"
 exec 8>&-
 
-read_boost_bool() {
-  local b="0"
-  [ -r "$AUDIO_BOOST_FILE" ] && IFS= read -r b < "$AUDIO_BOOST_FILE" || b="0"
-  if [ "$b" = "1" ] || [ "$b" = "true" ]; then
-    printf 'true'
-  else
-    printf 'false'
-  fi
-}
-
 emit() {
   local force="${1:-0}"
-  local dsink sinks apps dsource mic_mute_raw mic_mute boost_bool payload
+  local dsink sinks apps dsource mic_mute_raw mic_mute mpv_title="" payload
   dsink="$(timeout 2 pactl get-default-sink 2>/dev/null || echo '')"
   sinks="$(timeout 2 pactl -f json list sinks 2>/dev/null || echo '[]')"
   apps="$(timeout 2 pactl -f json list sink-inputs 2>/dev/null || echo '[]')"
@@ -134,24 +120,39 @@ emit() {
   mic_mute_raw="$(timeout 2 pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null || echo '')"
   mic_mute=false
   case "$mic_mute_raw" in *yes*) mic_mute=true ;; esac
-  boost_bool="$(read_boost_bool)"
   [ -z "$sinks" ] && sinks='[]'
   [ -z "$apps" ] && apps='[]'
+
+  # If mpv is present in sink-inputs (often reports media.name="(null)"), grab clean MPRIS title
+  if printf '%s' "$apps" | grep -qi '"mpv"'; then
+    mpv_title="$(timeout 0.8 playerctl -p mpv metadata title 2>/dev/null | tr -d '\r\n' || true)"
+  fi
 
   payload="$(jq -cn \
     --arg dsink "$dsink" \
     --arg dsource "$dsource" \
+    --arg mpv_title "$mpv_title" \
     --argjson mic_mute "$mic_mute" \
-    --argjson boost "$boost_bool" \
     --argjson sinks "$sinks" \
     --argjson apps "$apps" '
     def avg_pct:
       [(.volume // {}) | to_entries[]?.value.value_percent // empty
        | rtrimstr("%") | tonumber]
-      | if length > 0 then (add / length | round) else 0 end;
+      | if length > 0 then (add / length | round) else 0 end
+      | if . > 150 then 150 elif . < 0 then 0 else . end;
 
     def clean_str($n):
       tostring | gsub("^\\([0-9]+\\)\\s*"; "") | if length > $n then .[0:$n] + "…" else . end;
+
+    def clean_media($app_name):
+      (tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $raw |
+      if ($raw == "" or $raw == "(null)" or $raw == "null" or $raw == "N/A") then
+        (if (($app_name | ascii_downcase) == "mpv" and ($mpv_title | length) > 0) then
+          ($mpv_title | clean_str(22))
+         else "" end)
+      else
+        ($raw | clean_str(22))
+      end;
 
     def short_sink:
       tostring
@@ -163,21 +164,19 @@ emit() {
       | gsub("Navi [0-9]+ "; "")
       | gsub("[[:space:]]+"; " ")
       | sub("^ "; "") | sub(" $"; "")
-      | if length > 14 then .[0:13] + "…" else . end;
+      | if length > 15 then .[0:14] + "…" else . end;
 
     ($sinks | map(select(.name == $dsink)) | .[0] // ($sinks[0] // null)) as $cur |
     {
       master: (
         if $cur == null then
-          {volume: 0, mute: true, boost: $boost, over_100: false, vol_label: "MUTE", desc: "No output", short_desc: "No output", name: ""}
+          {volume: 0, mute: true, over_100: false, vol_label: "MUTE", desc: "No output", short_desc: "No output", name: ""}
         else
-          ($cur | avg_pct) as $raw_v |
-          (if $raw_v > 150 then 150 elif $raw_v < 0 then 0 else $raw_v end) as $v |
+          ($cur | avg_pct) as $v |
           ($cur.mute // false) as $m |
           {
             volume: $v,
             mute: $m,
-            boost: $boost,
             over_100: ($v > 100),
             vol_label: (if $m then "MUTE" else (($v | tostring) + "%") end),
             desc: (($cur.description // $cur.name // "Default output") | clean_str(28)),
@@ -203,19 +202,21 @@ emit() {
         $apps[] |
         (avg_pct) as $v |
         (.mute // false) as $m |
-        ((.properties["media.name"] // "") | clean_str(22)) as $med |
+        ((.properties["application.name"] // .properties["node.name"] // .properties["application.process.binary"] // ("Stream #" + (.index | tostring))) | clean_str(18)) as $aname |
+        ((.properties["media.name"] // "") | clean_media($aname)) as $med |
         {
           id: .index,
-          name: ((.properties["application.name"] // .properties["node.name"] // .properties["application.process.binary"] // ("Stream #" + (.index | tostring))) | clean_str(18)),
+          name: $aname,
           media_suffix: (if $med != "" then " · " + $med else "" end),
           volume: $v,
+          over_100: ($v > 100),
           mute: $m,
           vol_label: (if $m then "MUTE" else (($v | tostring) + "%") end),
           corked: (.corked // false)
         }
       ]
     }
-  ' 2>/dev/null || echo '{"master":{"volume":0,"mute":true,"boost":false,"over_100":false,"vol_label":"MUTE","desc":"Unavailable","short_desc":"Unavailable","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}')"
+  ' 2>/dev/null || echo '{"master":{"volume":0,"mute":true,"over_100":false,"vol_label":"MUTE","desc":"Unavailable","short_desc":"Unavailable","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}')"
 
   if [ "$force" = "1" ] || [ "$payload" != "$LAST_PAYLOAD" ]; then
     printf '%s\n' "$payload" || exit 0
@@ -233,7 +234,6 @@ done
 emit 1
 
 pending_emit=0
-last_boost="$(read_boost_bool)"
 while true; do
   parent_alive || exit 0
 
@@ -259,7 +259,6 @@ while true; do
     if [ "$FORCE_REFRESH" -eq 1 ]; then
       FORCE_REFRESH=0
       emit 1
-      last_boost="$(read_boost_bool)"
       continue
     fi
     if [ "$rc" -le 128 ]; then
@@ -269,10 +268,8 @@ while true; do
     fi
   fi
 
-  cur_boost="$(read_boost_bool)"
-  if [ "$cur_boost" != "$last_boost" ] || [ "$FORCE_REFRESH" -eq 1 ]; then
+  if [ "$FORCE_REFRESH" -eq 1 ]; then
     FORCE_REFRESH=0
-    last_boost="$cur_boost"
     emit 1
     pending_emit=0
     continue

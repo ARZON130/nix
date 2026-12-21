@@ -89,26 +89,27 @@ if [ -f "$GAMEMODE_FILE" ] || [ "$anim_enabled" = "0" ]; then
 fi
 [ "$game_mode" = true ] && game_mode_sub="Active (No FX + DND)" || game_mode_sub="Off (Normal)"
 
-# === Keep Awake (Caffeine / hypridle) & Screen Recording / Replay Buffer ===
+# === Keep Awake (Caffeine / hypridle) & Screen Recording ===
 keep_awake=false
 [ -f "$KEEPAWAKE_FILE" ] && keep_awake=true
 
-replay_on=false
 rec_on=false
-rec_mode="off"
-rec_sub="Pronto · AMD VA-API 60fps"
+rec_sub="Ready · AMD VA-API 60fps"
 if pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1; then
-  rmode=""
-  [ -r "/tmp/arzon-replay-gsr.mode" ] && IFS= read -r rmode < "/tmp/arzon-replay-gsr.mode" || rmode=""
-  if [ "$rmode" = "record" ]; then
-    rec_on=true
-    rec_mode="record"
-    rec_sub="Gravando tela..."
-  else
-    replay_on=true
-    rec_mode="replay"
-    rec_sub="Replay 45s ativo"
-  fi
+  rec_on=true
+  rec_start=""
+  [ -r "/tmp/arzon-replay-gsr.start" ] && IFS= read -r rec_start < "/tmp/arzon-replay-gsr.start" || rec_start=""
+  case "$rec_start" in
+    ''|*[!0-9]*)
+      rec_sub="Recording screen..."
+      ;;
+    *)
+      now_s="$(printf '%(%s)T' -1)"
+      rec_diff=$(( now_s - rec_start ))
+      [ "$rec_diff" -lt 0 ] && rec_diff=0
+      rec_sub="$(printf 'Recording · %02d:%02d' $(( rec_diff / 60 )) $(( rec_diff % 60 )))"
+      ;;
+  esac
 fi
 
 # === Brightness (Instant cache file; never blocks on I2C getvcp) ===
@@ -268,9 +269,7 @@ out="$(jq -cn \
   --argjson game_mode "$game_mode" \
   --arg game_mode_sub "$game_mode_sub" \
   --argjson keep_awake "$keep_awake" \
-  --argjson replay_on "$replay_on" \
   --argjson rec_on "$rec_on" \
-  --arg rec_mode "$rec_mode" \
   --arg rec_sub "$rec_sub" \
   --argjson brightness "$brightness" \
   --argjson nightlight_on "$nightlight_on" \
@@ -300,9 +299,7 @@ out="$(jq -cn \
     game_mode:$game_mode,
     game_mode_sub:$game_mode_sub,
     keep_awake:$keep_awake,
-    replay_on:$replay_on,
     rec_on:$rec_on,
-    rec_mode:$rec_mode,
     rec_sub:$rec_sub,
     brightness:$brightness,
     nightlight_on:$nightlight_on,

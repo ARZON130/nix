@@ -11,10 +11,12 @@ PLAYER_FILE="$STATE_DIR/media-player"
 CURRENT_ART_FILE="$STATE_DIR/media-current-art"
 PID_FILE="/tmp/arzon-wl-media-listen.pid"
 LOCK_FILE="/tmp/arzon-wl-media-listen.lock"
+VOL_DRAG_TS_FILE="/tmp/arzon-wl-media-vol-dragging.ts"
 mkdir -p "$STATE_DIR" "$THUMB_CACHE_DIR"
 
 ORIG_PPID="${PPID:-1}"
 WATCH_PID="$ORIG_PPID"
+FORCE_REFRESH=0
 
 find_eww_ancestor() {
   local cur="$$" depth=0 ppid="" comm=""
@@ -49,6 +51,7 @@ cleanup() {
 }
 trap 'cleanup' EXIT
 trap 'cleanup; exit 0' TERM INT HUP PIPE
+trap 'FORCE_REFRESH=1' USR1
 
 if [ -r "$PID_FILE" ]; then
   old_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
@@ -155,9 +158,76 @@ short_player_name() {
   esac
 }
 
+now_ms() {
+  local t
+  t="$(date +%s%3N 2>/dev/null || true)"
+  case "$t" in ''|*[!0-9]*) t=$(( $(date +%s) * 1000 )) ;; esac
+  printf '%s' "$t"
+}
+
+is_vol_dragging() {
+  local ts="" now
+  [ -r "$VOL_DRAG_TS_FILE" ] || return 1
+  IFS= read -r ts < "$VOL_DRAG_TS_FILE" || true
+  case "$ts" in ''|*[!0-9]*) return 1 ;; esac
+  now="$(now_ms)"
+  [ $(( now - ts )) -lt 320 ]
+}
+
+# Read active player's PipeWire stream volume (0..150) & mute, falling back to default sink.
+read_player_vol() {
+  local pl="${1:-}" title_hint="${2:-}" match_key="" apps_json="" out=""
+  case "$pl" in
+    mpv*) match_key="mpv" ;;
+    firefox*) match_key="firefox" ;;
+    chromium*|chrome*) match_key="chrom" ;;
+    spotify*) match_key="spotify" ;;
+    "") match_key="" ;;
+    *) match_key="${pl%%.*}" ;;
+  esac
+
+  if [ -n "$match_key" ]; then
+    apps_json="$(timeout 1.2 pactl -f json list sink-inputs 2>/dev/null || echo '[]')"
+    out="$(printf '%s' "$apps_json" | jq -r --arg key "$match_key" --arg hint "$title_hint" '
+      def avg_pct:
+        [(.volume // {}) | to_entries[]?.value.value_percent // empty | rtrimstr("%") | tonumber]
+        | if length > 0 then (add / length | round) else 0 end
+        | if . > 150 then 150 elif . < 0 then 0 else . end;
+      def matches:
+        (((.properties["application.name"] // "") + " " + (.properties["application.process.binary"] // "") + " " + (.properties["node.name"] // "")) | ascii_downcase | contains($key));
+      [ .[] | select(matches) ] as $cands |
+      if ($cands | length) == 0 then ""
+      else
+        (if ($hint | length) > 2 then
+          (($cands | map(select((.properties["media.name"] // "") | ascii_downcase | contains($hint | ascii_downcase | .[0:16]))) | .[0])
+            // ($cands | map(select((.properties["media.name"] // "") | ascii_downcase | contains("youtube music"))) | .[0])
+            // $cands[0])
+         else $cands[0] end) as $s |
+        "\($s | avg_pct)\t\($s.mute // false)"
+      end
+    ' 2>/dev/null || true)"
+  fi
+
+  if [ -n "$out" ]; then
+    printf '%s' "$out"
+    return 0
+  fi
+
+  # Fallback to default sink volume & mute
+  local v m_raw m="false"
+  v="$(timeout 1 pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | awk -F'/' 'NR==1 {gsub(/[^0-9]/,"",$2); print $2}' || echo 100)"
+  case "$v" in ''|*[!0-9]*) v=100 ;; esac
+  [ "$v" -gt 150 ] && v=150
+  m_raw="$(timeout 1 pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null || true)"
+  case "$m_raw" in *yes*) m="true" ;; esac
+  printf '%s\t%s' "$v" "$m"
+}
+
 last_payload=""
+last_vol=100
+last_mute=false
 emit_snapshot() {
-  local raw_list players=() pref="" chosen="" p st title artist art_url media_url art_path pl_lbl players_json payload
+  local raw_list players=() pref="" chosen="" p st title artist art_url media_url art_path pl_lbl players_json payload vol="$last_vol" mute="$last_mute" vol_over=false
   raw_list="$(timeout 1.5 playerctl -l 2>/dev/null || true)"
   if [ -n "$raw_list" ]; then
     mapfile -t players <<< "$raw_list"
@@ -194,8 +264,15 @@ emit_snapshot() {
   fi
 
   if [ -z "$chosen" ]; then
-    payload="$(jq -cn --argjson pls "$players_json" \
-      '{status:"Stopped", player:"", player_label:"No player", player_count:($pls|length), players:$pls, title:"Nothing playing", artist:"Search YouTube Music or sync library", art:""}')"
+    if ! is_vol_dragging; then
+      IFS=$'\t' read -r vol mute < <(read_player_vol "" "")
+      case "$vol" in ''|*[!0-9]*) vol=100 ;; esac
+      [ "$mute" = "true" ] || mute=false
+      last_vol="$vol"; last_mute="$mute"
+    fi
+    [ "$vol" -gt 100 ] && vol_over=true || vol_over=false
+    payload="$(jq -cn --argjson pls "$players_json" --argjson vol "$vol" --argjson mute "$mute" --argjson over "$vol_over" \
+      '{status:"Stopped", player:"", player_label:"No player", player_count:($pls|length), players:$pls, title:"Nothing playing", artist:"Search YouTube Music or sync library", art:"", volume:$vol, mute:$mute, over_100:$over}')"
   else
     st="$(timeout 1 playerctl -p "$chosen" status 2>/dev/null || echo Stopped)"
     title="$(timeout 1 playerctl -p "$chosen" metadata title 2>/dev/null || true)"
@@ -207,6 +284,14 @@ emit_snapshot() {
     [ -z "$title" ] && title="Nothing playing"
     pl_lbl="$(short_player_name "$chosen")"
     [ -z "$artist" ] && artist="$pl_lbl"
+
+    if ! is_vol_dragging; then
+      IFS=$'\t' read -r vol mute < <(read_player_vol "$chosen" "$title")
+      case "$vol" in ''|*[!0-9]*) vol=100 ;; esac
+      [ "$mute" = "true" ] || mute=false
+      last_vol="$vol"; last_mute="$mute"
+    fi
+    [ "$vol" -gt 100 ] && vol_over=true || vol_over=false
 
     art_path=""
     if [[ "$chosen" == mpv* ]]; then
@@ -239,7 +324,10 @@ emit_snapshot() {
       --arg title "$title" \
       --arg artist "$artist" \
       --arg art "$art_path" \
-      '{status:$status, player:$player, player_label:$player_label, player_count:($pls|length), players:$pls, title:$title, artist:$artist, art:$art}')"
+      --argjson vol "$vol" \
+      --argjson mute "$mute" \
+      --argjson over "$vol_over" \
+      '{status:$status, player:$player, player_label:$player_label, player_count:($pls|length), players:$pls, title:$title, artist:$artist, art:$art, volume:$vol, mute:$mute, over_100:$over}')"
   fi
 
   if [ "$payload" != "$last_payload" ]; then
@@ -251,5 +339,10 @@ emit_snapshot() {
 while true; do
   parent_alive || exit 0
   emit_snapshot
-  sleep 1.2
+  if [ "$FORCE_REFRESH" -eq 1 ]; then
+    FORCE_REFRESH=0
+    continue
+  fi
+  sleep 1.0 &
+  wait $! 2>/dev/null || true
 done

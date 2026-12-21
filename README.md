@@ -10,7 +10,7 @@ I'm currently running **Hyprland** as my main setup. The old X11 config (`bspwm`
 - **Bar & widgets:** Waybar + custom Eww popups (control center, settings hub, media player, notifications, screenshot menu)
 - **Launcher & notifications:** Rofi, Dunst
 - **Terminal & shell:** Alacritty, Zsh + Starship
-- **Capture:** `grim` + `slurp` + `satty`, `gpu-screen-recorder` (recording & 45s replay buffer)
+- **Capture:** `grim` + `slurp` + `satty`, `gpu-screen-recorder`
 - **Rebuild tool:** `nh`
 
 ## Layout

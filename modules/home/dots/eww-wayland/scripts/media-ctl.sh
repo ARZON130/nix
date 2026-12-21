@@ -28,6 +28,8 @@ PREFETCH_LOCK="/tmp/arzon-wl-thumb-prefetch.lock"
 PREFETCH_AGAIN="/tmp/arzon-wl-thumb-prefetch.again"
 MPV_PID_FILE="/tmp/arzon-wl-mpv.pid"
 MPV_SOCK="/tmp/arzon-mpv.sock"
+MEDIA_LISTEN_PID="/tmp/arzon-wl-media-listen.pid"
+MEDIA_VOL_DRAG_TS="/tmp/arzon-wl-media-vol-dragging.ts"
 
 mkdir -p "$STATE_DIR" "$THUMB_CACHE_DIR" "$HOME/Music"
 
@@ -645,6 +647,99 @@ toggle_favorite() {
   push_music_ui
 }
 
+find_player_sink_input() {
+  local pl="${1:-}" apps_json match_key title_hint=""
+  apps_json="$(timeout 1.5 pactl -f json list sink-inputs 2>/dev/null || echo '[]')"
+  [ -z "$apps_json" ] && return 1
+  case "$pl" in
+    mpv*) match_key="mpv" ;;
+    firefox*) match_key="firefox" ;;
+    chromium*|chrome*) match_key="chrom" ;;
+    spotify*) match_key="spotify" ;;
+    "") return 1 ;;
+    *) match_key="${pl%%.*}" ;;
+  esac
+  title_hint="$(timeout 0.8 playerctl -p "$pl" metadata title 2>/dev/null | tr -d '\r\n' || true)"
+  printf '%s' "$apps_json" | jq -r --arg key "$match_key" --arg hint "$title_hint" '
+    def matches:
+      (((.properties["application.name"] // "") + " " + (.properties["application.process.binary"] // "") + " " + (.properties["node.name"] // "")) | ascii_downcase | contains($key));
+    [ .[] | select(matches) ] as $cands |
+    if ($cands | length) == 0 then ""
+    elif ($hint | length) > 2 then
+      (($cands | map(select((.properties["media.name"] // "") | ascii_downcase | contains($hint | ascii_downcase | .[0:16]))) | .[0].index)
+        // ($cands | map(select((.properties["media.name"] // "") | ascii_downcase | contains("youtube music"))) | .[0].index)
+        // $cands[0].index | tostring)
+    else
+      ($cands[0].index | tostring)
+    end
+  ' 2>/dev/null
+}
+
+media_vol_now_ms() {
+  local t
+  t="$(date +%s%3N 2>/dev/null || true)"
+  case "$t" in ''|*[!0-9]*) t=$(( $(date +%s) * 1000 )) ;; esac
+  printf '%s' "$t"
+}
+
+notify_media_listener() {
+  if [ -r "$MEDIA_LISTEN_PID" ]; then
+    local lpid=""
+    IFS= read -r lpid < "$MEDIA_LISTEN_PID" || lpid=""
+    [ -n "$lpid" ] && kill -USR1 "$lpid" 2>/dev/null || true
+  fi
+}
+
+coalesce_player_vol() {
+  local raw_val="$1" val pending="/tmp/arzon-wl-media-vol.pending" lock="/tmp/arzon-wl-media-vol.lock"
+  val="$(printf '%.0f' "$raw_val" 2>/dev/null || echo 0)"
+  case "$val" in ''|*[!0-9]*) val=0 ;; esac
+  [ "$val" -gt 150 ] && val=150
+  [ "$val" -lt 0 ] && val=0
+
+  printf '%s\n' "$val" > "$pending"
+  printf '%s\n' "$(media_vol_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
+
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$lock"
+    flock -n 9 || exit 0
+  fi
+
+  local pl sid last="" cur=""
+  pl="$(active_player)"
+  sid="$(find_player_sink_input "$pl" || true)"
+  sleep 0.04
+  while true; do
+    cur="$(cat "$pending" 2>/dev/null || true)"
+    case "$cur" in ''|*[!0-9]*) break ;; esac
+    if [ "$cur" != "$last" ]; then
+      printf '%s\n' "$(media_vol_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
+      if [ -n "$sid" ]; then
+        timeout 1.5 pactl set-sink-input-volume "$sid" "${cur}%" >/dev/null 2>&1 || true
+      else
+        timeout 1.5 pactl set-sink-volume @DEFAULT_SINK@ "${cur}%" >/dev/null 2>&1 || true
+      fi
+      last="$cur"
+    fi
+    sleep 0.06
+    cur="$(cat "$pending" 2>/dev/null || true)"
+    [ "$cur" = "$last" ] && break
+  done
+  exec 9>&- 2>/dev/null || true
+}
+
+toggle_player_mute() {
+  local pl sid
+  pl="$(active_player)"
+  sid="$(find_player_sink_input "$pl" || true)"
+  if [ -n "$sid" ]; then
+    timeout 1.5 pactl set-sink-input-mute "$sid" toggle >/dev/null 2>&1 || true
+  else
+    timeout 1.5 pactl set-sink-mute @DEFAULT_SINK@ toggle >/dev/null 2>&1 || true
+  fi
+  notify_media_listener
+}
+
 # === Command Dispatch ===
 cmd="${1:-get}"
 case "$cmd" in
@@ -710,6 +805,14 @@ case "$cmd" in
     else
       timeout 1.5 playerctl previous >/dev/null 2>&1 || true
     fi
+    ;;
+
+  vol-set)
+    coalesce_player_vol "${2:-100}"
+    ;;
+
+  vol-mute)
+    toggle_player_mute
     ;;
 
   next-player)
