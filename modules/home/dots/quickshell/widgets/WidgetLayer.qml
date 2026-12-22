@@ -198,29 +198,12 @@ PanelWindow {
             anchors.margins: 12
             spacing: 11
 
-            Rectangle {
+            RoundedArt {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 68
                 height: 68
-                radius: Theme.radiusSm
-                color: Theme.surfaceHigh
-                clip: true
-
-                Icon {
-                    anchors.centerIn: parent
-                    visible: wArt.status !== Image.Ready
-                    text: "󰎈"
-                    size: 24
-                    color: Theme.accent
-                }
-
-                Image {
-                    id: wArt
-                    anchors.fill: parent
-                    source: MediaService.art
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                }
+                source: MediaService.art
+                iconSize: 24
             }
 
             Column {

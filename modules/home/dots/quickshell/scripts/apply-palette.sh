@@ -224,6 +224,7 @@ eval_lines="$(jq -r '
   "BLUE_HEX=" + (pick("secondary"; "#88a9d4") | @sh),
   "CYAN_HEX=" + (pick("tertiary"; "#8dc4c7") | @sh),
   "ALERT_HEX=" + (pick("error"; "#e2574c") | @sh),
+  "ALERT_FG=" + (pick("on_error"; "#fff4f2") | @sh),
   "BORDER_HEX=" + (pick("outline"; "#908a94") | @sh)
 ' "$MATUGEN_JSON" 2>/dev/null || true)"
 eval "$eval_lines"
@@ -278,7 +279,7 @@ write_file_atomic "$GTK3_DIR/gtk.css" <<EOF
 @define-color accent_fg_color ${ACCENT_FG};
 @define-color accent_color ${ACCENT_HEX};
 @define-color destructive_bg_color ${ALERT_HEX};
-@define-color destructive_fg_color #f4f1ec;
+@define-color destructive_fg_color ${ALERT_FG};
 @define-color destructive_color ${ALERT_HEX};
 @define-color success_bg_color ${CYAN_HEX};
 @define-color success_fg_color ${BG_HEX};
@@ -287,7 +288,7 @@ write_file_atomic "$GTK3_DIR/gtk.css" <<EOF
 @define-color warning_fg_color ${ACCENT_FG};
 @define-color warning_color ${BLUE_HEX};
 @define-color error_bg_color ${ALERT_HEX};
-@define-color error_fg_color #f4f1ec;
+@define-color error_fg_color ${ALERT_FG};
 @define-color error_color ${ALERT_HEX};
 
 @define-color window_bg_color ${WIN_BG};
@@ -337,7 +338,7 @@ write_file_atomic "$GTK4_DIR/gtk.css" <<EOF
 @define-color accent_fg_color ${ACCENT_FG};
 @define-color accent_color ${ACCENT_HEX};
 @define-color destructive_bg_color ${ALERT_HEX};
-@define-color destructive_fg_color #f4f1ec;
+@define-color destructive_fg_color ${ALERT_FG};
 @define-color destructive_color ${ALERT_HEX};
 @define-color success_bg_color ${CYAN_HEX};
 @define-color success_fg_color ${BG_HEX};
@@ -346,7 +347,7 @@ write_file_atomic "$GTK4_DIR/gtk.css" <<EOF
 @define-color warning_fg_color ${ACCENT_FG};
 @define-color warning_color ${BLUE_HEX};
 @define-color error_bg_color ${ALERT_HEX};
-@define-color error_fg_color #f4f1ec;
+@define-color error_fg_color ${ALERT_FG};
 @define-color error_color ${ALERT_HEX};
 
 @define-color window_bg_color ${WIN_BG};
@@ -388,7 +389,7 @@ write_file_atomic "$GTK4_DIR/gtk.css" <<EOF
   --accent-fg-color: ${ACCENT_FG};
   --accent-color: ${ACCENT_HEX};
   --destructive-bg-color: ${ALERT_HEX};
-  --destructive-fg-color: #f4f1ec;
+  --destructive-fg-color: ${ALERT_FG};
   --destructive-color: ${ALERT_HEX};
   --window-bg-color: ${WIN_BG};
   --window-fg-color: ${FG_HEX};
@@ -539,4 +540,7 @@ fi
 if command -v gsettings >/dev/null 2>&1; then
   timeout 2 gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" 2>/dev/null || true
   timeout 2 gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_NAME" 2>/dev/null || true
+  if [ "$DO_FOLDERS" != true ]; then
+    timeout 2 gsettings set org.gnome.desktop.interface icon-theme "$ICON_THEME" 2>/dev/null || true
+  fi
 fi

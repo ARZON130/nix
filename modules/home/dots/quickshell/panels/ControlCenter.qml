@@ -293,7 +293,6 @@ PopupSurface {
                             to: 100
                             stepSize: 1
                             value: HardwareService.brightness
-                            accentColor: Theme.secondary
                             onDraggingChanged: HardwareService.draggingBrightness = dragging
                             onMoved: (v) => HardwareService.setBrightness(v)
                             onCommitted: (v) => HardwareService.setBrightness(v)
@@ -324,28 +323,11 @@ PopupSurface {
                     spacing: 10
 
                     // Cover thumbnail
-                    Rectangle {
+                    RoundedArt {
                         width: 46
                         height: 46
-                        radius: Theme.radiusSm
-                        color: Theme.surfaceHigh
-                        clip: true
-
-                        Icon {
-                            anchors.centerIn: parent
-                            text: "󰎈"
-                            size: 18
-                            color: Theme.accent
-                            visible: coverImg.status !== Image.Ready
-                        }
-
-                        Image {
-                            id: coverImg
-                            anchors.fill: parent
-                            source: MediaService.art
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                        }
+                        source: MediaService.art
+                        iconSize: 18
 
                         MouseArea {
                             anchors.fill: parent
@@ -354,33 +336,38 @@ PopupSurface {
                         }
                     }
 
-                    Column {
+                    Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 156
-                        spacing: 2
+                        height: 42
 
-                        Text {
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
                             width: parent.width
-                            text: MediaService.hasPlayer ? MediaService.title : "My Music"
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.Bold
-                            color: Theme.text
-                            elide: Text.ElideRight
-                        }
+                            spacing: 2
 
-                        Text {
-                            width: parent.width
-                            text: MediaService.hasPlayer ? (MediaService.artist || MediaService.playerLabel) : "Open player & library"
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            color: Theme.subtext
-                            elide: Text.ElideRight
+                            Text {
+                                width: parent.width
+                                text: MediaService.hasPlayer ? MediaService.title : "My Music"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Bold
+                                color: Theme.text
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: MediaService.hasPlayer ? (MediaService.artist || MediaService.playerLabel) : "Open player & library"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                color: Theme.subtext
+                                elide: Text.ElideRight
+                            }
                         }
 
                         MouseArea {
-                            width: parent.width
-                            height: 4
+                            anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.openMediaPlayer()
                         }

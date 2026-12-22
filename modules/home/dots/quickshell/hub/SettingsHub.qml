@@ -36,6 +36,20 @@ FloatingWindow {
             win.open = false;
     }
 
+    onOpenChanged: {
+        if (win.open && win.page === "hardware") {
+            HardwareService.refreshControl();
+            AudioService.refresh();
+        }
+    }
+
+    onPageChanged: {
+        if (win.open && win.page === "hardware") {
+            HardwareService.refreshControl();
+            AudioService.refresh();
+        }
+    }
+
     readonly property var navItems: [
         { id: "appearance", group: "LOOK & FEEL", icon: "󰏘", label: "Appearance & Theme", keywords: "color palette wallpaper glass blur radius nautilus folders matugen" },
         { id: "bar",        group: "LOOK & FEEL", icon: "󰕮", label: "Top Bar",            keywords: "bar islands capsule full top bottom height margin clock" },
@@ -549,7 +563,11 @@ FloatingWindow {
                                     stepSize: 1
                                     value: Prefs.cornerRadius
                                     valueText: Prefs.cornerRadius + "px"
-                                    onMoved: (v) => Prefs.set("cornerRadius", Math.round(v))
+                                    onMoved: (v) => {
+                                        const r = Math.round(v);
+                                        Prefs.set("cornerRadius", r);
+                                        HyprService.dispatch("keyword decoration:rounding " + r);
+                                    }
                                 }
 
                                 ToggleRow {

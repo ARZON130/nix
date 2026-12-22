@@ -41,14 +41,13 @@ Singleton {
         if (!clean)
             return;
         root.activePath = clean;
-        const applyScript = ThemeBridge.applyScript;
         Quickshell.execDetached([
             "sh", "-c",
             "if command -v awww >/dev/null 2>&1; then awww img \"$1\" --transition-type grow --transition-duration 0.6; " +
-            "elif command -v swww >/dev/null 2>&1; then swww img \"$1\" --transition-type grow --transition-duration 0.6; fi; " +
-            "\"$2\" \"$1\"",
-            "arzon-wp-apply", clean, applyScript
+            "elif command -v swww >/dev/null 2>&1; then swww img \"$1\" --transition-type grow --transition-duration 0.6; fi",
+            "arzon-wp-apply", clean
         ]);
+        ThemeBridge.applyWallpaper(clean);
     }
 
     Process {

@@ -14,6 +14,7 @@ PanelWindow {
 
     property bool open: false
     property string freezePath: ""
+    property string pendingFreezePath: ""
     property int freezeSeq: 0
 
     // Selection rectangle in logical screen pixels
@@ -80,7 +81,8 @@ PanelWindow {
         }
         root.freezeSeq += 1;
         const out = "/tmp/arzon-qs-freeze-" + root.freezeSeq + ".png";
-        root.freezePath = out;
+        root.freezePath = "";
+        root.pendingFreezePath = out;
         freezeProc.command = [
             "sh", "-c",
             "rm -f /tmp/arzon-qs-freeze-*.png; " +
@@ -178,14 +180,18 @@ PanelWindow {
     function closeOverlay() {
         root.open = false;
         root.textPromptOpen = false;
+        root.freezePath = "";
+        root.pendingFreezePath = "";
         root.closeRequested();
     }
 
     Process {
         id: freezeProc
         onExited: (code) => {
-            if (code === 0)
+            if (code === 0 && root.pendingFreezePath !== "") {
+                root.freezePath = root.pendingFreezePath;
                 root.open = true;
+            }
         }
     }
 
@@ -216,7 +222,7 @@ PanelWindow {
     Image {
         id: frozenBg
         anchors.fill: parent
-        source: root.freezePath !== "" ? ("file://" + root.freezePath) : ""
+        source: (root.open && root.freezePath !== "") ? ("file://" + root.freezePath) : ""
         fillMode: Image.Stretch
         cache: false
     }
@@ -226,17 +232,17 @@ PanelWindow {
         anchors.fill: parent
         visible: root.hasSelection
 
-        Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, root.selY); color: Qt.rgba(0, 0, 0, 0.52) }
-        Rectangle { x: 0; y: root.selY + root.selH; width: parent.width; height: Math.max(0, parent.height - (root.selY + root.selH)); color: Qt.rgba(0, 0, 0, 0.52) }
-        Rectangle { x: 0; y: root.selY; width: Math.max(0, root.selX); height: root.selH; color: Qt.rgba(0, 0, 0, 0.52) }
-        Rectangle { x: root.selX + root.selW; y: root.selY; width: Math.max(0, parent.width - (root.selX + root.selW)); height: root.selH; color: Qt.rgba(0, 0, 0, 0.52) }
+        Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, root.selY); color: Theme.alpha(Theme.scrim, 0.52) }
+        Rectangle { x: 0; y: root.selY + root.selH; width: parent.width; height: Math.max(0, parent.height - (root.selY + root.selH)); color: Theme.alpha(Theme.scrim, 0.52) }
+        Rectangle { x: 0; y: root.selY; width: Math.max(0, root.selX); height: root.selH; color: Theme.alpha(Theme.scrim, 0.52) }
+        Rectangle { x: root.selX + root.selW; y: root.selY; width: Math.max(0, parent.width - (root.selX + root.selW)); height: root.selH; color: Theme.alpha(Theme.scrim, 0.52) }
     }
 
     // Subtle full dim before selection starts
     Rectangle {
         anchors.fill: parent
         visible: !root.hasSelection
-        color: Qt.rgba(0, 0, 0, 0.28)
+        color: Theme.alpha(Theme.scrim, 0.28)
     }
 
     // Clipped export stage representing the exact selected crop + annotations (used by grabToImage!)
@@ -254,7 +260,7 @@ PanelWindow {
             y: -exportStage.y
             width: root.width
             height: root.height
-            source: frozenBg.source
+            source: (root.open && root.hasSelection && root.freezePath !== "") ? ("file://" + root.freezePath) : ""
             fillMode: Image.Stretch
             cache: false
         }

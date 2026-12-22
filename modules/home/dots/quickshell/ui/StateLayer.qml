@@ -10,7 +10,6 @@ Rectangle {
     property color tint: Theme.text
 
     anchors.fill: parent
-    radius: parent ? (parent.radius || 0) : 0
     color: layer.tint
     opacity: layer.pressed ? 0.16 : (layer.hovered ? 0.09 : 0.0)
 

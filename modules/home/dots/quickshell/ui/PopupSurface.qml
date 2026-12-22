@@ -44,17 +44,6 @@ PanelWindow {
     implicitWidth: root.panelWidth
     implicitHeight: root.panelHeight
 
-    BackgroundEffect.blurRegion: Theme.blurAmount > 0 ? panelBlur : null
-
-    Region {
-        id: panelBlur
-        x: 0
-        y: 0
-        width: root.width
-        height: root.height
-        radius: Theme.radius + 2
-    }
-
     HyprlandFocusGrab {
         active: root.open && root.visible
         windows: [root]

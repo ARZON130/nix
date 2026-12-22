@@ -11,6 +11,7 @@ Singleton {
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string mediaCtl: homeDir + "/.config/eww-wayland/scripts/media-ctl.sh"
+    readonly property string mediaProbe: Quickshell.shellPath("scripts/media-probe.sh")
     readonly property string playerFile: homeDir + "/.local/state/arzon/media-player"
 
     // Live playback state
@@ -46,11 +47,23 @@ Singleton {
     property var activeTrack: null
     property int activePos: -1
     property var libraryItems: []
+    property string _libraryFingerprint: ""
     property var searchResults: []
     property string filterText: ""
 
     // Demand flag: true while MediaPlayerPanel or ControlCenter is open
     property bool panelOpen: false
+
+    function artUri(raw) {
+        const s = String(raw || "").trim();
+        if (!s)
+            return "";
+        if (s.indexOf("file://") === 0 || s.indexOf("http://") === 0 || s.indexOf("https://") === 0)
+            return s;
+        if (s.indexOf("/") === 0)
+            return "file://" + s;
+        return s;
+    }
 
     readonly property string posStr: formatTime(root.position)
     readonly property string durStr: formatTime(root.duration)
@@ -120,43 +133,25 @@ Singleton {
         }
     }
 
+    Timer {
+        id: artRetryTimer
+        interval: 450
+        repeat: false
+        onTriggered: root.refreshPlayback()
+    }
+
+    Connections {
+        target: AudioService
+        function onMaxVolumePctChanged() {
+            if (root.volumePct > AudioService.maxVolumePct)
+                root.volumePct = AudioService.maxVolumePct;
+            postActionTimer.restart();
+        }
+    }
+
     Process {
         id: playbackProc
-        command: [
-            "sh", "-c",
-            "pls=$(timeout 1.2 playerctl -l 2>/dev/null || true); " +
-            "pcount=$(printf '%s\\n' \"$pls\" | awk 'NF{c++} END{print c+0}'); " +
-            "pref=''; [ -r \"$HOME/.local/state/arzon/media-player\" ] && IFS= read -r pref < \"$HOME/.local/state/arzon/media-player\" || true; " +
-            "pl=''; " +
-            "if [ -n \"$pref\" ] && printf '%s\\n' \"$pls\" | grep -Fxq \"$pref\"; then pl=\"$pref\"; " +
-            "elif printf '%s\\n' \"$pls\" | grep -qx 'mpv'; then pl='mpv'; " +
-            "else pl=$(printf '%s\\n' \"$pls\" | awk 'NF{print; exit}'); fi; " +
-            "if [ -z \"$pl\" ]; then printf '{\"has_player\":false}\\n'; exit 0; fi; " +
-            "st=$(timeout 1 playerctl -p \"$pl\" status 2>/dev/null || echo Stopped); " +
-            "ti=$(timeout 1 playerctl -p \"$pl\" metadata title 2>/dev/null | tr -d '\\r\\n' || echo ''); " +
-            "ar=$(timeout 1 playerctl -p \"$pl\" metadata artist 2>/dev/null | tr -d '\\r\\n' || echo ''); " +
-            "au=$(timeout 1 playerctl -p \"$pl\" metadata mpris:artUrl 2>/dev/null | tr -d '\\r\\n' || echo ''); " +
-            "pos=$(timeout 1 playerctl -p \"$pl\" position 2>/dev/null || echo 0); " +
-            "len_us=$(timeout 1 playerctl -p \"$pl\" metadata mpris:length 2>/dev/null || echo 0); " +
-            "vol_raw=$(timeout 1 playerctl -p \"$pl\" volume 2>/dev/null || echo ''); " +
-            "muted=false; vol_pct=100; " +
-            "if [ \"$pl\" = 'mpv' ] && [ -S /tmp/arzon-mpv.sock ]; then " +
-            "  mv=$(printf '{\"command\":[\"get_property\",\"volume\"]}\\n' | timeout 0.4 socat - /tmp/arzon-mpv.sock 2>/dev/null | jq -r '.data // empty' 2>/dev/null || true); " +
-            "  mm=$(printf '{\"command\":[\"get_property\",\"mute\"]}\\n' | timeout 0.4 socat - /tmp/arzon-mpv.sock 2>/dev/null | jq -r '.data // false' 2>/dev/null || echo false); " +
-            "  [ -n \"$mv\" ] && vol_pct=$(awk -v v=\"$mv\" 'BEGIN{printf \"%d\", (v+0.5)}'); " +
-            "  [ \"$mm\" = 'true' ] && muted=true; " +
-            "elif [ -n \"$vol_raw\" ]; then " +
-            "  vol_pct=$(awk -v v=\"$vol_raw\" 'BEGIN{printf \"%d\", (v*100+0.5)}'); " +
-            "fi; " +
-            "tid=''; [ -r \"$HOME/.local/state/arzon/music-active-id\" ] && IFS= read -r tid < \"$HOME/.local/state/arzon/music-active-id\" || true; " +
-            "if [ \"$pl\" = 'mpv' ] && [ -z \"$au\" ] && [ -n \"$tid\" ]; then " +
-            "  vid=\"${tid#yt:}\"; cand=\"$HOME/.cache/arzon/music-thumbs/${vid}.jpg\"; [ -s \"$cand\" ] && au=\"file://$cand\"; " +
-            "fi; " +
-            "jq -cn --arg pl \"$pl\" --arg st \"$st\" --arg ti \"$ti\" --arg ar \"$ar\" --arg au \"$au\" --arg tid \"$tid\" " +
-            "  --argjson pc \"$pcount\" --arg pos \"$pos\" --arg len \"$len_us\" --argjson vp \"$vol_pct\" --argjson mu \"$muted\" '" +
-            "  ($pos | tonumber? // 0 | floor) as $p | ($len | tonumber? // 0 | . / 1000000 | floor) as $d | " +
-            "  {has_player:true, player:$pl, player_count:$pc, status:$st, title:(if ($ti|length)>0 then $ti else \"Unknown track\" end), artist:$ar, art:$au, track_id:$tid, pos:$p, dur:$d, vol:$vp, muted:$mu}'"
-        ]
+        command: [root.mediaProbe]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = text.trim();
@@ -168,6 +163,10 @@ Singleton {
                     if (!root.hasPlayer) {
                         root.playing = false;
                         root.status = "Stopped";
+                        root.title = "Nothing playing";
+                        root.artist = "";
+                        root.art = "";
+                        root.trackId = "";
                         root.playerCount = 0;
                         root.playerName = "";
                         root.playerLabel = "My Music";
@@ -180,7 +179,7 @@ Singleton {
                     root.playing = (root.status === "Playing");
                     root.title = obj.title || "Nothing playing";
                     root.artist = obj.artist || "";
-                    root.art = obj.art || "";
+                    root.art = root.artUri(obj.art || "");
                     root.trackId = obj.track_id || "";
                     root.playerName = obj.player || "";
                     root.playerCount = obj.player_count || 1;
@@ -196,8 +195,10 @@ Singleton {
                     }
                     root.canSeek = root.duration > 0;
                     if (!root.draggingVolume && typeof obj.vol === "number")
-                        root.volumePct = Math.max(0, Math.min(150, Math.round(obj.vol)));
+                        root.volumePct = Math.max(0, Math.min(AudioService.maxVolumePct, Math.round(obj.vol)));
                     root.muted = !!obj.muted;
+                    if (obj.art_fetching)
+                        artRetryTimer.restart();
                 } catch (e) {
                 }
             }
@@ -222,8 +223,17 @@ Singleton {
                     root.favoritesCount = obj.favorites_count || 0;
                     root.activeTrack = obj.active_track || null;
                     root.activePos = (typeof obj.active_pos === "number") ? obj.active_pos : -1;
-                    if (Array.isArray(obj.library_items))
-                        root.libraryItems = obj.library_items;
+                    if (Array.isArray(obj.library_items)) {
+                        let fp = "";
+                        for (let i = 0; i < obj.library_items.length; i++) {
+                            const it = obj.library_items[i];
+                            fp += (it.id || "") + "|" + (it.fav ? "1" : "0") + "|" + (it.art || "") + "\n";
+                        }
+                        if (fp !== root._libraryFingerprint) {
+                            root._libraryFingerprint = fp;
+                            root.libraryItems = obj.library_items;
+                        }
+                    }
                     if (Array.isArray(obj.search_results))
                         root.searchResults = obj.search_results;
                 } catch (e) {

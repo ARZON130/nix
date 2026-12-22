@@ -31,17 +31,6 @@ PanelWindow {
     implicitWidth: 1120
     implicitHeight: 520
 
-    BackgroundEffect.blurRegion: Theme.blurAmount > 0 ? ovBlur : null
-
-    Region {
-        id: ovBlur
-        x: 0
-        y: 0
-        width: root.width
-        height: root.height
-        radius: Theme.radius + 4
-    }
-
     HyprlandFocusGrab {
         active: root.open && root.visible
         windows: [root]
@@ -116,6 +105,7 @@ PanelWindow {
 
             // 2x5 Workspaces 1..10 live grid
             Grid {
+                id: wsGrid
                 width: parent.width
                 columns: 5
                 columnSpacing: 10
@@ -134,8 +124,8 @@ PanelWindow {
                         readonly property bool isActive: HyprService.activeWorkspaceId === wsId
                         readonly property var wins: root.open ? HyprService.toplevelsOnWorkspace(wsId) : []
 
-                        width: parent.cardW
-                        height: parent.cardH
+                        width: wsGrid.cardW
+                        height: wsGrid.cardH
                         radius: Theme.radius
                         color: isActive ? Theme.alpha(Theme.primaryContainer, 0.34)
                              : (wsCardMa.containsMouse ? Theme.bgHover : Theme.bgTile)
@@ -201,6 +191,7 @@ PanelWindow {
 
                         // Live window ScreencopyView tiles inside workspace card
                         Grid {
+                            id: winGrid
                             visible: wsCard.wins.length > 0
                             anchors.fill: parent
                             anchors.topMargin: 28
@@ -229,8 +220,8 @@ PanelWindow {
                                         return (modelData.wayland && modelData.wayland.appId) || (o && o.class) || modelData.title || "Window";
                                     }
 
-                                    width: parent.cellW
-                                    height: parent.cellH
+                                    width: winGrid.cellW
+                                    height: winGrid.cellH
                                     radius: 6
                                     color: Theme.surfaceLow
                                     border.width: 1
@@ -354,7 +345,7 @@ PanelWindow {
 
                     Text {
                         visible: root.scratchpadWindows.length === 0
-                        text: "No hidden scratchpad windows right now — press Toggle Term or Super+Grave."
+                        text: "No hidden scratchpad windows right now — press Toggle Term or Super+Shift+Return."
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                         color: Theme.subtext

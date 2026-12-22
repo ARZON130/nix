@@ -23,7 +23,7 @@ Singleton {
         return Math.min(64, best);
     }
 
-    readonly property bool shouldRun: Prefs.cavaEnabled && root.bars > 0 && (MediaService.playing || AudioService.apps.length > 0)
+    readonly property bool shouldRun: Prefs.cavaEnabled && root.bars > 0
 
     function want(uid, count) {
         if (!uid)

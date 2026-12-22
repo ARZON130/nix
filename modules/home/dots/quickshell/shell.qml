@@ -340,7 +340,6 @@ ShellRoot {
         function closeAll(): void {
             root.closeAllPanels();
             settingsHub.open = false;
-            Quickshell.execDetached([Quickshell.env("HOME") + "/.config/eww-wayland/scripts/popup-toggle.sh", "close"]);
         }
 
         function status(): string {

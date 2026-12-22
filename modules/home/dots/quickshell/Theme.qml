@@ -29,10 +29,13 @@ Singleton {
     property color tertiary: "#86cbd0"
     property color error: "#e2574c"
     property color fgError: "#fff4f2"
-    property color success: "#98c38b"
-    property color warning: "#e6b450"
     property color outline: "#8d8fa3"
     property color outlineVariant: "#444659"
+    property color scrim: "#000000"
+
+    // Semantic accents derived dynamically from active Material 3 palette
+    readonly property color success: root.mix(root.primary, root.tertiary, 0.55)
+    readonly property color warning: root.mix(root.primary, root.error, 0.45)
 
     // Derived Glass & wallpaper-tinted UI roles
     readonly property real blurAmount: Prefs.blurAmount
@@ -122,6 +125,7 @@ Singleton {
             root.fgError = root.pickHex(colors, "on_error", root.fgError);
             root.outline = root.pickHex(colors, "outline", root.outline);
             root.outlineVariant = root.pickHex(colors, "outline_variant", root.outlineVariant);
+            root.scrim = root.pickHex(colors, "scrim", root.scrim);
             root.paletteLoaded = true;
             root.recoloured();
         } catch (e) {

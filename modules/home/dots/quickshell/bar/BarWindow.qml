@@ -46,44 +46,6 @@ PanelWindow {
     implicitHeight: Prefs.barHeight
     exclusiveZone: bar.visible ? (Prefs.barHeight + Prefs.effectiveTopMargin) : 0
 
-    // Native Quickshell 0.3 Hyprland/Wayland compositor blur over exact visible pill rectangles
-    BackgroundEffect.blurRegion: Theme.blurAmount > 0 ? blurArea : null
-
-    Region {
-        id: blurArea
-
-        Region {
-            x: 0
-            y: 0
-            width: Prefs.barFull ? bar.width : 0
-            height: Prefs.barFull ? bar.height : 0
-        }
-
-        Region {
-            x: Math.floor(leftGroup.x)
-            y: Math.floor(leftGroup.y)
-            width: Prefs.barFull ? 0 : Math.ceil(leftGroup.width)
-            height: Prefs.barFull ? 0 : Math.ceil(leftGroup.height)
-            radius: Prefs.barCapsule ? Math.min(Theme.radius, Math.round(bar.height * 0.42)) : Math.min(Theme.radius, Math.round(bar.height / 2))
-        }
-
-        Region {
-            x: Math.floor(centerPill.x)
-            y: Math.floor(centerPill.y)
-            width: Prefs.barFull ? 0 : Math.ceil(centerPill.width)
-            height: Prefs.barFull ? 0 : Math.ceil(centerPill.height)
-            radius: Prefs.barCapsule ? Math.min(Theme.radius, Math.round(bar.height * 0.42)) : Math.min(Theme.radius, Math.round(bar.height / 2))
-        }
-
-        Region {
-            x: Math.floor(rightGroup.x)
-            y: Math.floor(rightGroup.y)
-            width: Prefs.barFull ? 0 : Math.ceil(rightGroup.width)
-            height: Prefs.barFull ? 0 : Math.ceil(rightGroup.height)
-            radius: Prefs.barCapsule ? Math.min(Theme.radius, Math.round(bar.height * 0.42)) : Math.min(Theme.radius, Math.round(bar.height / 2))
-        }
-    }
-
     // Full-bar background strip (only rendered in "full" mode)
     Rectangle {
         visible: Prefs.barFull

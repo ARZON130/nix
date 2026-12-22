@@ -99,28 +99,11 @@ PopupSurface {
                     width: parent.width
                     spacing: 11
 
-                    Rectangle {
+                    RoundedArt {
                         width: root.activeTab === "player" ? 72 : 52
                         height: root.activeTab === "player" ? 72 : 52
-                        radius: Theme.radiusSm
-                        color: Theme.surfaceHigh
-                        clip: true
-
-                        Icon {
-                            anchors.centerIn: parent
-                            text: "󰎈"
-                            size: root.activeTab === "player" ? 26 : 18
-                            color: Theme.accent
-                            visible: artImg.status !== Image.Ready
-                        }
-
-                        Image {
-                            id: artImg
-                            anchors.fill: parent
-                            source: MediaService.art
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                        }
+                        source: MediaService.art
+                        iconSize: root.activeTab === "player" ? 26 : 18
                     }
 
                     Column {
@@ -546,11 +529,20 @@ PopupSurface {
                                 anchors.fill: parent
                                 anchors.leftMargin: 6
                                 anchors.rightMargin: 4
-                                spacing: 6
+                                spacing: 7
+
+                                RoundedArt {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 26
+                                    height: 26
+                                    radius: 5
+                                    source: MediaService.artUri(modelData.art || "")
+                                    iconSize: 11
+                                }
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 62
+                                    width: parent.width - 96
                                     spacing: 0
 
                                     Text {
@@ -656,12 +648,27 @@ PopupSurface {
             // FULL NATIVE QML LISTVIEW (all 150+ tracks, NEVER resets scroll when clicking a track!)
             ListView {
                 id: libraryList
+                property real savedScrollY: 0
                 width: parent.width
                 height: Math.max(120, parent.height - (searchCard.visible ? searchCard.height + 8 : 0) - (activeBar.visible ? 38 : 0) - 72)
                 clip: true
                 spacing: 3
                 boundsBehavior: Flickable.StopAtBounds
                 model: MediaService.filteredLibrary
+
+                onContentYChanged: {
+                    if (contentY > 0 || moving)
+                        savedScrollY = contentY;
+                }
+                onModelChanged: {
+                    const targetY = savedScrollY;
+                    if (targetY > 0) {
+                        Qt.callLater(() => {
+                            const maxY = Math.max(0, libraryList.contentHeight - libraryList.height);
+                            libraryList.contentY = Math.min(targetY, maxY);
+                        });
+                    }
+                }
 
                 delegate: Rectangle {
                     required property var modelData
@@ -671,7 +678,7 @@ PopupSurface {
                     readonly property bool isCurrent: modelData.id === currentTid
 
                     width: ListView.view.width
-                    height: 38
+                    height: 40
                     radius: Theme.radiusSm
                     color: isCurrent ? Theme.accentTint : (rowMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHigh, 0.36))
                     border.width: isCurrent ? 1 : 0
@@ -679,13 +686,13 @@ PopupSurface {
 
                     Row {
                         anchors.fill: parent
-                        anchors.leftMargin: 8
+                        anchors.leftMargin: 6
                         anchors.rightMargin: 6
-                        spacing: 8
+                        spacing: 7
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 24
+                            width: 22
                             horizontalAlignment: Text.AlignRight
                             text: isCurrent ? "󰐊" : String(index + 1)
                             font.family: isCurrent ? Theme.iconFont : Theme.fontFamily
@@ -694,9 +701,18 @@ PopupSurface {
                             color: isCurrent ? Theme.accent : Theme.subtext
                         }
 
+                        RoundedArt {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            radius: 5
+                            source: MediaService.artUri(modelData.art || "")
+                            iconSize: 11
+                        }
+
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 96
+                            width: parent.width - 126
                             spacing: 1
 
                             Text {

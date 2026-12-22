@@ -15,24 +15,29 @@ Pill {
 
     onClicked: root.openMedia()
     onRightClicked: MediaService.playPause()
-
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.MiddleButton
-        propagateComposedEvents: true
-        onClicked: MediaService.playPause()
-        onWheel: (wheel) => {
-            if (wheel.angleDelta.y > 0)
-                MediaService.next();
-            else
-                MediaService.prev();
-        }
+    onMiddleClicked: MediaService.playPause()
+    onWheeled: (deltaY) => {
+        if (deltaY > 0)
+            MediaService.next();
+        else
+            MediaService.prev();
     }
 
     Row {
         spacing: MediaService.hasPlayer ? 6 : 0
 
+        RoundedArt {
+            visible: MediaService.hasPlayer && MediaService.art !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            width: 18
+            height: 18
+            radius: 5
+            source: MediaService.art
+            iconSize: 10
+        }
+
         Icon {
+            visible: !MediaService.hasPlayer || MediaService.art === ""
             anchors.verticalCenter: parent.verticalCenter
             size: 13
             color: MediaService.playing ? Theme.accent : Theme.tertiary

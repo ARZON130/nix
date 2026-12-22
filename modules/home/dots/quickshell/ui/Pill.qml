@@ -18,32 +18,19 @@ Rectangle {
     implicitWidth: inner.implicitWidth + pill.horizontalPadding * 2
     implicitHeight: Prefs.barHeight
 
-    radius: Prefs.barFull ? 0
+    readonly property int pillRad: Prefs.barFull ? 0
           : (Prefs.barCapsule ? Math.min(Theme.radius, Math.round(height * 0.42)) : Math.min(Theme.radius, Math.round(height / 2)))
+
+    topLeftRadius: (Prefs.barCapsule && !Prefs.barBottom) ? 0 : pill.pillRad
+    topRightRadius: (Prefs.barCapsule && !Prefs.barBottom) ? 0 : pill.pillRad
+    bottomLeftRadius: (Prefs.barCapsule && Prefs.barBottom) ? 0 : pill.pillRad
+    bottomRightRadius: (Prefs.barCapsule && Prefs.barBottom) ? 0 : pill.pillRad
 
     color: Prefs.barFull ? "transparent"
          : (pill.active ? Theme.accentTint : Theme.pillBg)
     border.width: Prefs.barFull ? 0 : 1
     border.color: pill.active ? Theme.accentBorder
                 : (pill.interactive && ma.containsMouse ? Theme.accentBorder : Theme.pillBorder)
-
-    // For Capsule (notch) style, square off the edge touching the screen border
-    Rectangle {
-        visible: Prefs.barCapsule && !Prefs.barBottom
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: pill.radius
-        color: pill.color
-    }
-    Rectangle {
-        visible: Prefs.barCapsule && Prefs.barBottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: pill.radius
-        color: pill.color
-    }
 
     Behavior on color {
         ColorAnimation { duration: 180 }
@@ -66,6 +53,10 @@ Rectangle {
         hovered: ma.containsMouse
         pressed: ma.pressed
         tint: pill.active ? Theme.accent : Theme.text
+        topLeftRadius: pill.topLeftRadius
+        topRightRadius: pill.topRightRadius
+        bottomLeftRadius: pill.bottomLeftRadius
+        bottomRightRadius: pill.bottomRightRadius
     }
 
     MouseArea {

@@ -34,17 +34,6 @@ PanelWindow {
     implicitWidth: 920
     implicitHeight: root.mode === "wallpapers" ? 268 : 340
 
-    BackgroundEffect.blurRegion: Theme.blurAmount > 0 ? drawerBlur : null
-
-    Region {
-        id: drawerBlur
-        x: 0
-        y: 0
-        width: root.width
-        height: root.height
-        radius: Theme.radius + 4
-    }
-
     HyprlandFocusGrab {
         active: root.open && root.visible
         windows: [root]
