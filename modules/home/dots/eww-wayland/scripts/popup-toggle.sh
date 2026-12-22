@@ -311,9 +311,10 @@ apply_target_vars() {
     printf '%s\n' "$cp" > "$CONTROL_PAGE_FILE"
     update_args+=("control_page=${cp}")
   elif [ "$win" = "arzon-media" ]; then
-    local music_json
-    music_json="$("$EWW_CFG/scripts/media-ctl.sh" get 2>/dev/null 7>&- 8>&- 9>&- || echo '{"busy":false,"status_msg":"","synced_at":"","library_count":0,"shown_count":0,"favorites_count":0,"search_results":[],"library_items":[]}')"
-    update_args+=("music_data=${music_json}")
+    local music_json music_st
+    music_json="$("$EWW_CFG/scripts/media-ctl.sh" get 2>/dev/null 7>&- 8>&- 9>&- || echo '{"busy":false,"shuffle_on":false,"status_msg":"","synced_at":"","library_count":0,"shown_count":0,"favorites_count":0,"windowed":false,"window_start":0,"window_end":0,"has_prev":false,"has_next":false,"window_label":"","active_pos":0,"active_track":{"id":"","title":"","artist":"","art":"","fav":false},"search_results":[],"library_items":[]}')"
+    music_st="$(printf '%s' "$music_json" | jq -r '.status_msg // ""' 2>/dev/null || true)"
+    update_args+=("music_data=${music_json}" "music_status=${music_st}")
   elif [ "$win" = "arzon-themes" ]; then
     local themes_json
     themes_json="$("$EWW_CFG/scripts/themes-ctl.sh" list "" 2>/dev/null 7>&- 8>&- 9>&- || echo '{"total_count":0,"shown_count":0,"current":"","items":[]}')"

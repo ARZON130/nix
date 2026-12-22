@@ -288,10 +288,11 @@
             (scale :class {audio_data.master.mute ? "cp-thick-scale muted" : (audio_data.master.over_100 ? "cp-thick-scale over-100" : "cp-thick-scale")}
                    :hexpand true
                    :min 0
-                   :max 151
-                   :round-digits 0
-                   :value {audio_data.master.volume}
-                   :onchange "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh master-vol {} </dev/null >/dev/null 2>&1")
+                   :max 100
+                   :round-digits 2
+                   :value {audio_data.master.slider_val}
+                   :timeout "2s"
+                   :onchange "$HOME/.config/eww-wayland/scripts/audio-ctl.sh master-vol-norm {}")
             (button :class {audio_data.mic.mute ? "cp-slider-icon muted" : "cp-slider-icon active"}
                     :onclick "setsid -f $HOME/.config/eww-wayland/scripts/audio-ctl.sh mic-mute </dev/null >/dev/null 2>&1"
               {audio_data.mic.mute ? "󰍭" : "󰍬"})))

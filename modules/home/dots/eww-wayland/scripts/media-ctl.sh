@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Async media controller for arzon-media:
-# - MPRIS player selector & playback controls (mpv, firefox, kdeconnect, etc.)
+# - MPRIS player selector, playback controls, interactive seek (mpv IPC + playerctl), and 0-150% stream volume
 # - Inline YouTube Music search (yt-dlp ytsearch8)
 # - Liked Music sync (yt-dlp + Firefox cookies copied to /tmp to avoid DB lock) + ~/Music fallback
 # - Async square-cropped 160x160 local cover cache (~/.cache/arzon/music-thumbs/)
-# - Background mpv playback (--no-video + mpv-mpris + IPC socket for queue/shuffle/next)
+# - Pre-shuffled queue & scroll-preserving library selection so the playing track stays visible
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
@@ -15,21 +15,41 @@ EWW_CFG="${ARZON_EWW_WL_CFG:-$HOME/.config/eww-wayland}"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 THUMB_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon/music-thumbs"
+BOOST_FILE="$STATE_DIR/audio-boost"
 PLAYER_FILE="$STATE_DIR/media-player"
 CURRENT_ART_FILE="$STATE_DIR/media-current-art"
+CURRENT_ID_FILE="$STATE_DIR/media-current-id"
+QUEUE_FILE="$STATE_DIR/music-queue.json"
+SHUFFLE_FLAG_FILE="$STATE_DIR/music-shuffle"
 PLAYLIST_FILE="$STATE_DIR/current-playlist.m3u"
 LIB_FILE="$STATE_DIR/music-library.json"
 FAV_FILE="$STATE_DIR/music-favorites.json"
 SEARCH_FILE="/tmp/arzon-wl-music-search.json"
 FILTER_FILE="/tmp/arzon-wl-music-filter"
+WINDOW_FILE="/tmp/arzon-wl-music-window"
 STATUS_FILE="/tmp/arzon-wl-music-status"
 BUSY_FILE="/tmp/arzon-wl-music-busy"
+VISIBLE_IDS_FILE="/tmp/arzon-wl-music-visible-ids"
 PREFETCH_LOCK="/tmp/arzon-wl-thumb-prefetch.lock"
 PREFETCH_AGAIN="/tmp/arzon-wl-thumb-prefetch.again"
 MPV_PID_FILE="/tmp/arzon-wl-mpv.pid"
 MPV_SOCK="/tmp/arzon-mpv.sock"
 MEDIA_LISTEN_PID="/tmp/arzon-wl-media-listen.pid"
 MEDIA_VOL_DRAG_TS="/tmp/arzon-wl-media-vol-dragging.ts"
+MEDIA_SEEK_DRAG_TS="/tmp/arzon-wl-media-seek-dragging.ts"
+
+WINDOW_SIZE=60
+FULL_RENDER_MAX=200
+
+active_max_vol() {
+  if [ -r "$BOOST_FILE" ] && [ "$(tr -d '[:space:]' < "$BOOST_FILE" 2>/dev/null || true)" = "true" ]; then
+    printf '150'
+  else
+    printf '100'
+  fi
+}
+
+PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
 
 mkdir -p "$STATE_DIR" "$THUMB_CACHE_DIR" "$HOME/Music"
 
@@ -50,6 +70,7 @@ ensure_files() {
   [ -s "$LIB_FILE" ] || printf '{"synced_at":"","tracks":[]}\n' > "$LIB_FILE"
   [ -s "$FAV_FILE" ] || printf '[]\n' > "$FAV_FILE"
   [ -s "$SEARCH_FILE" ] || printf '[]\n' > "$SEARCH_FILE"
+  [ -s "$QUEUE_FILE" ] || printf '[]\n' > "$QUEUE_FILE"
 }
 
 # Derive a safe, deterministic cache key (<id>.jpg) from a track id or URL.
@@ -63,7 +84,6 @@ thumb_key_for() {
       ;;
     local:*)
       local rest="${tid#local:}"
-      # If already a hashed local id (16 hex chars), reuse it directly; else hash the path
       if [[ "$rest" =~ ^[0-9a-f]{16}$ ]]; then
         printf 'local-%s' "$rest"
       else
@@ -73,7 +93,6 @@ thumb_key_for() {
       ;;
   esac
 
-  # Extract YouTube video ID from URL if present
   if [[ "$url" =~ [\?\&]v=([A-Za-z0-9_-]{6,}) ]]; then
     printf '%s' "${BASH_REMATCH[1]}"
     return 0
@@ -107,7 +126,6 @@ crop_square_jpg() {
     fi
     rm -f "$tmp_jpg"
   fi
-  # Fallback: copy raw image if ffmpeg failed on an exotic format
   cp -f "$src" "$tmp_jpg" 2>/dev/null && [ -s "$tmp_jpg" ] && mv -f "$tmp_jpg" "$dst" && return 0
   rm -f "$tmp_jpg"
   return 1
@@ -122,7 +140,6 @@ fetch_one_thumb() {
 
   [ -s "$dst" ] && return 0
 
-  # Local audio file: extract embedded cover art via ffmpeg (if present)
   if [[ "$tid" == local:* ]] || [ -f "$url" ]; then
     [ -f "$noart" ] && return 1
     local src_file="$url"
@@ -143,7 +160,6 @@ fetch_one_thumb() {
     return 1
   fi
 
-  # Remote YouTube / YouTube Music thumbnail: try provided URL first, then hqdefault fallback
   local tmp_raw="/tmp/arzon-thumb-raw-${key}-$$.img"
   local ok=false
   if [ -n "$thumb_url" ]; then
@@ -219,25 +235,68 @@ cached_thumbs_map_json() {
     | jq -R . | jq -cs 'map({key: ., value: true}) | from_entries'
 }
 
+current_status_msg() {
+  local status_msg="" synced_at=""
+  [ -r "$STATUS_FILE" ] && IFS= read -r status_msg < "$STATUS_FILE" || status_msg=""
+  if [ -n "$status_msg" ]; then
+    printf '%s' "$status_msg"
+    return 0
+  fi
+  if [ -s "$LIB_FILE" ]; then
+    synced_at="$(jq -r '.synced_at // ""' "$LIB_FILE" 2>/dev/null || true)"
+  fi
+  if [ -n "$synced_at" ]; then
+    printf 'Synced · %s' "$synced_at"
+  else
+    printf 'Search YouTube Music or Sync Liked Music'
+  fi
+}
+
+push_music_status() {
+  local msg
+  msg="$(current_status_msg)"
+  timeout 2 eww -c "$EWW_CFG" update "music_status=${msg}" >/dev/null 2>&1 || true
+}
+
 emit_music_json() {
+  local mode="${1:-auto}"
   ensure_files
-  local busy=false status_msg="" filter_q=""
+  local busy=false status_msg="" filter_q="" current_id="" shuffle_on=false win_start="-1"
   [ -f "$BUSY_FILE" ] && busy=true
   [ -r "$STATUS_FILE" ] && IFS= read -r status_msg < "$STATUS_FILE" || status_msg=""
   [ -r "$FILTER_FILE" ] && IFS= read -r filter_q < "$FILTER_FILE" || filter_q=""
-  local local_json cached_map
+  [ -r "$CURRENT_ID_FILE" ] && IFS= read -r current_id < "$CURRENT_ID_FILE" || current_id=""
+  if [ -r "$SHUFFLE_FLAG_FILE" ] && [ "$(cat "$SHUFFLE_FLAG_FILE" 2>/dev/null || true)" = "true" ]; then
+    shuffle_on=true
+  fi
+  if [ "$mode" = "all" ]; then
+    rm -f "$WINDOW_FILE"
+    win_start="-1"
+  elif [ "$mode" != "focus" ] && [ -r "$WINDOW_FILE" ]; then
+    IFS= read -r win_start < "$WINDOW_FILE" || win_start="-1"
+    case "$win_start" in ''|*[!0-9]*) win_start="-1" ;; esac
+  fi
+
+  local local_json cached_map out_json
   local_json="$(scan_local_music_json)"
   cached_map="$(cached_thumbs_map_json)"
 
-  jq -cn \
+  out_json="$(jq -cn \
+    --arg mode "$mode" \
+    --argjson win_start "$win_start" \
+    --argjson win_size "$WINDOW_SIZE" \
+    --argjson full_max "$FULL_RENDER_MAX" \
     --argjson busy "$busy" \
+    --argjson shuffle_on "$shuffle_on" \
     --arg status_msg "$status_msg" \
     --arg filter_q "$filter_q" \
+    --arg current_id "$current_id" \
     --arg tdir "$THUMB_CACHE_DIR" \
     --argjson cached "$cached_map" \
     --slurpfile lib "$LIB_FILE" \
     --slurpfile fav "$FAV_FILE" \
     --slurpfile srch "$SEARCH_FILE" \
+    --slurpfile qids "$QUEUE_FILE" \
     --argjson loc "$local_json" '
     def thumb_fname:
       if (.thumb_path // "") != "" then
@@ -265,32 +324,96 @@ emit_music_json() {
         .out += [($t | with_art) + {fav: (($fav_ids | index($t.id)) != null)}]
       else . end
     )).out as $merged |
+    ($qids[0] // []) as $queue_order |
+    (if ($shuffle_on and ($queue_order | length) > 0 and (($filter_q | length) == 0)) then
+      ($merged | map({key: .id, value: .}) | from_entries) as $by_id |
+      ([ $queue_order[] | $by_id[.] | select(. != null) ]) as $in_q |
+      ($in_q | map(.id)) as $in_q_ids |
+      ($in_q + [ $merged[] | select(($in_q_ids | index(.id)) == null) ])
+     else
+      $merged
+     end) as $ordered |
     ($filter_q | ascii_downcase) as $fq |
     (if ($fq | length) > 0 then
-      [$merged[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
-     else $merged end) as $filtered |
+      [$ordered[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
+     else $ordered end) as $filtered |
+    ($filtered | length) as $flen |
+    (if ($current_id | length) > 0 then ([$ordered[].id] | index($current_id)) else null end) as $aidx |
+    (if $aidx != null then $ordered[$aidx] else {id:"", title:"", artist:"", art:"", fav:false} end) as $active_tr |
+    # Full render by default up to full_max (200) so user can freely scroll UP and DOWN (1..150).
+    # Windowed mode is used only when user explicitly clicks Focus (◎), navigates pages, or library > full_max.
+    (if ($fq | length) > 0 then
+      { windowed: false, start: 0, items: $filtered[:$full_max] }
+     elif ($mode == "focus" and $aidx != null) then
+      # Center window around active track (20 above + 40 below), clamped cleanly to bounds
+      ((($aidx - 20) | if . < 0 then 0 else . end) as $raw_s |
+       (if ($flen > $win_size and ($raw_s + $win_size) > $flen) then ($flen - $win_size) else $raw_s end) as $s |
+       { windowed: ($flen > $win_size), start: $s, items: $filtered[$s : ($s + $win_size)] })
+     elif ($win_start >= 0 and $flen > $win_size) then
+      ((if ($win_start + $win_size) > $flen then ($flen - $win_size) else $win_start end) | if . < 0 then 0 else . end) as $s |
+      { windowed: true, start: $s, items: $filtered[$s : ($s + $win_size)] }
+     elif ($flen > $full_max) then
+      (if $aidx != null then
+        ((($aidx - 20) | if . < 0 then 0 else . end) as $s |
+         { windowed: true, start: $s, items: $filtered[$s : ($s + $win_size)] })
+       else
+        { windowed: true, start: 0, items: $filtered[0 : $win_size] }
+       end)
+     else
+      { windowed: false, start: 0, items: $filtered }
+     end) as $win |
+    ($win.start) as $ws |
+    ($ws + ($win.items | length)) as $we |
     [($srch[0] // [])[] | (with_art + {fav: (($fav_ids | index(.id)) != null)})] as $sres |
     {
       busy: $busy,
+      shuffle_on: $shuffle_on,
       status_msg: (if ($status_msg | length) > 0 then $status_msg
                    elif (($lib[0].synced_at // "") | length) > 0 then ("Synced · " + ($lib[0].synced_at))
                    else "Search YouTube Music or Sync Liked Music" end),
       synced_at: ($lib[0].synced_at // ""),
-      library_count: ($merged | length),
-      shown_count: ($filtered | length),
+      library_count: ($ordered | length),
+      shown_count: $flen,
       favorites_count: ($favs | length),
+      windowed: $win.windowed,
+      window_start: $ws,
+      window_end: $we,
+      has_prev: ($win.windowed and $ws > 0),
+      has_next: ($win.windowed and $we < $flen),
+      window_label: (if $win.windowed then ("#" + (($ws + 1) | tostring) + "-" + ($we | tostring)) else "" end),
+      active_pos: (if $aidx != null then ($aidx + 1) else 0 end),
+      active_track: {
+        id: ($active_tr.id // ""),
+        title: ($active_tr.title // ""),
+        artist: ($active_tr.artist // ""),
+        art: ($active_tr.art // ""),
+        fav: ($active_tr.fav // false)
+      },
       search_results: ($sres[:8]),
-      library_items: ($filtered[:40])
-    }'
+      library_items: $win.items
+    }')"
+
+  # Save active window start if windowed, otherwise clear it
+  local is_win new_ws
+  is_win="$(printf '%s' "$out_json" | jq -r '.windowed // false' 2>/dev/null || echo false)"
+  if [ "$is_win" = "true" ]; then
+    new_ws="$(printf '%s' "$out_json" | jq -r '.window_start // 0' 2>/dev/null || echo 0)"
+    printf '%s\n' "$new_ws" > "$WINDOW_FILE" 2>/dev/null || true
+  else
+    rm -f "$WINDOW_FILE" 2>/dev/null || true
+  fi
+
+  printf '%s' "$out_json" | jq -r '.library_items[].id' > "$VISIBLE_IDS_FILE" 2>/dev/null || true
+  printf '%s\n' "$out_json"
 }
 
 push_music_ui() {
-  local payload
-  payload="$(emit_music_json)"
-  timeout 2 eww -c "$EWW_CFG" update "music_data=${payload}" >/dev/null 2>&1 || true
+  local mode="${1:-auto}" payload status_msg
+  payload="$(emit_music_json "$mode")"
+  status_msg="$(printf '%s' "$payload" | jq -r '.status_msg // ""' 2>/dev/null || current_status_msg)"
+  timeout 2 eww -c "$EWW_CFG" update "music_data=${payload}" "music_status=${status_msg}" >/dev/null 2>&1 || true
 }
 
-# Backfill thumb_path in music-library.json if any existing entries lack it.
 ensure_library_thumb_paths() {
   [ -s "$LIB_FILE" ] || return 0
   if jq -e '(.tracks // []) | any((.thumb_path // "") == "")' "$LIB_FILE" >/dev/null 2>&1; then
@@ -329,7 +452,6 @@ run_prefetch_worker() {
     local_json="$(scan_local_music_json)"
     missing_file="$(mktemp /tmp/arzon-thumbs-queue-XXXXXX)"
 
-    # Priority order: search results -> favorites -> synced library -> local ~/Music
     jq -r \
       --slurpfile srch "$SEARCH_FILE" \
       --slurpfile fav "$FAV_FILE" \
@@ -355,7 +477,6 @@ run_prefetch_worker() {
     done > "$missing_file"
 
     if [ -s "$missing_file" ]; then
-      # Process in small batches (12 items, 6 in parallel) and refresh Eww UI after each batch
       local batch_dir
       batch_dir="$(mktemp -d /tmp/arzon-thumbs-batch-XXXXXX)"
       local idx=0 bnum=0 bfile=""
@@ -374,7 +495,7 @@ run_prefetch_worker() {
         before_cnt="$(find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' 2>/dev/null | wc -l)"
         xargs -0 -P 6 -n 3 "$SCRIPT_DIR/media-ctl.sh" _fetch-one < "$bfile" >/dev/null 2>&1 || true
         after_cnt="$(find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' 2>/dev/null | wc -l)"
-        [ "$after_cnt" -gt "$before_cnt" ] && push_music_ui
+        [ "$after_cnt" -gt "$before_cnt" ] && push_music_ui false
       done
       rm -rf "$batch_dir"
     fi
@@ -430,10 +551,11 @@ play_track() {
   if ! command -v mpv >/dev/null 2>&1; then
     printf 'mpv not installed yet — run nh os switch\n' > "$STATUS_FILE"
     notify_low "Music" "mpv is not installed yet — run nh os switch first."
-    push_music_ui
+    push_music_status
     return 1
   fi
   stop_mpv
+  [ -n "$tid" ] && printf '%s\n' "$tid" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$tid" "$url" "$thumb"
   local display_title="$title"
   [ -n "$artist" ] && [ "$artist" != "YouTube Music" ] && display_title="${title} — ${artist}"
@@ -449,15 +571,14 @@ play_track() {
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing: %s\n' "$title" > "$STATUS_FILE"
-  push_music_ui
+  push_music_status
+  notify_media_listener
 }
 
 queue_track() {
   local url="$1" title="${2:-Track}" artist="${3:-YouTube Music}" thumb="${4:-}" tid="${5:-}"
-  if [ -S "$MPV_SOCK" ] && { command -v arzon-python-gtk3 >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; }; then
-    local pybin
-    pybin="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3)"
-    if "$pybin" - "$MPV_SOCK" "$url" <<'PY' 2>/dev/null
+  if [ -S "$MPV_SOCK" ] && [ -n "$PY_BIN" ]; then
+    if "$PY_BIN" - "$MPV_SOCK" "$url" <<'PY' 2>/dev/null
 import json, socket, sys
 sock_p, url = sys.argv[1], sys.argv[2]
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -469,7 +590,7 @@ PY
     then
       printf 'Queued: %s\n' "$title" > "$STATUS_FILE"
       notify_low "Music Queue" "Added to queue: ${title}"
-      push_music_ui
+      push_music_status
       return 0
     fi
   fi
@@ -477,14 +598,20 @@ PY
 }
 
 emit_filtered_library_array() {
+  local respect_queue="${1:-false}"
   ensure_files
-  local filter_q="" local_json
+  local filter_q="" local_json shuffle_on=false
   [ -r "$FILTER_FILE" ] && IFS= read -r filter_q < "$FILTER_FILE" || filter_q=""
+  if [ "$respect_queue" = "true" ] && [ -r "$SHUFFLE_FLAG_FILE" ] && [ "$(cat "$SHUFFLE_FLAG_FILE" 2>/dev/null || true)" = "true" ]; then
+    shuffle_on=true
+  fi
   local_json="$(scan_local_music_json)"
   jq -cn \
     --arg filter_q "$filter_q" \
+    --argjson shuffle_on "$shuffle_on" \
     --slurpfile lib "$LIB_FILE" \
     --slurpfile fav "$FAV_FILE" \
+    --slurpfile qids "$QUEUE_FILE" \
     --argjson loc "$local_json" '
     ($fav[0] // []) as $favs |
     (($lib[0].tracks // []) + $loc) as $raw_lib |
@@ -493,10 +620,17 @@ emit_filtered_library_array() {
         .seen += [$t.id] | .out += [$t]
       else . end
     )).out as $merged |
+    ($qids[0] // []) as $queue_order |
+    (if ($shuffle_on and ($queue_order | length) > 0 and (($filter_q | length) == 0)) then
+      ($merged | map({key: .id, value: .}) | from_entries) as $by_id |
+      ([ $queue_order[] | $by_id[.] | select(. != null) ]) as $in_q |
+      ($in_q | map(.id)) as $in_q_ids |
+      ($in_q + [ $merged[] | select(($in_q_ids | index(.id)) == null) ])
+     else $merged end) as $ordered |
     ($filter_q | ascii_downcase) as $fq |
     if ($fq | length) > 0 then
-      [$merged[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
-    else $merged end
+      [$ordered[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
+    else $ordered end
   '
 }
 
@@ -517,7 +651,7 @@ play_from_context() {
   if ! command -v mpv >/dev/null 2>&1; then
     printf 'mpv not installed yet — run nh os switch\n' > "$STATUS_FILE"
     notify_low "Music" "mpv is not installed yet — run nh os switch first."
-    push_music_ui
+    push_music_status
     return 1
   fi
   ensure_files
@@ -526,7 +660,7 @@ play_from_context() {
   if [ "$ctx" = "search" ]; then
     tracks_json="$(jq -c '. // []' "$SEARCH_FILE" 2>/dev/null || echo '[]')"
   else
-    tracks_json="$(emit_filtered_library_array)"
+    tracks_json="$(emit_filtered_library_array true)"
   fi
 
   local count start_idx tr_json
@@ -546,6 +680,7 @@ play_from_context() {
 
   write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
   stop_mpv
+  printf '%s\n' "$tid" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$tid" "$url" "$thumb"
 
   spawn_detached bash -c '
@@ -559,7 +694,26 @@ play_from_context() {
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing (%s/%s): %s\n' "$(( start_idx + 1 ))" "$count" "$title" > "$STATUS_FILE"
-  push_music_ui
+  # Do NOT rebuild music_data when clicking an already-visible library row so scroll never resets!
+  if [ "$ctx" = "library" ] && [ -r "$VISIBLE_IDS_FILE" ] && grep -Fqx "$tid" "$VISIBLE_IDS_FILE" 2>/dev/null; then
+    push_music_status
+  else
+    push_music_ui auto
+  fi
+  notify_media_listener
+}
+
+shuffle_tracks_json() {
+  local raw="$1"
+  if [ -n "$PY_BIN" ]; then
+    printf '%s' "$raw" | "$PY_BIN" -c '
+import json, random, sys
+items = json.load(sys.stdin)
+random.shuffle(items)
+json.dump(items, sys.stdout, separators=(",", ":"))
+' 2>/dev/null && return 0
+  fi
+  printf '%s' "$raw" | jq -c '.[]' | shuf | jq -cs '.'
 }
 
 play_library_list() {
@@ -567,40 +721,55 @@ play_library_list() {
   if ! command -v mpv >/dev/null 2>&1; then
     printf 'mpv not installed yet — run nh os switch\n' > "$STATUS_FILE"
     notify_low "Music" "mpv is not installed yet — run nh os switch first."
-    push_music_ui
+    push_music_status
     return 1
   fi
   ensure_files
   local tracks_json count
-  tracks_json="$(emit_filtered_library_array)"
+  tracks_json="$(emit_filtered_library_array false)"
   count="$(printf '%s' "$tracks_json" | jq 'length' 2>/dev/null || echo 0)"
   if [ "$count" -eq 0 ]; then
     printf 'Library empty — click Sync or favorite a track\n' > "$STATUS_FILE"
     notify_low "Music" "Your library is empty — Sync Liked Music or add tracks to ~/Music."
-    push_music_ui
+    push_music_status
     return 0
   fi
+
+  if [ "$do_shuffle" = "true" ]; then
+    tracks_json="$(shuffle_tracks_json "$tracks_json")"
+    printf '%s' "$tracks_json" | jq -c '[.[].id]' > "$QUEUE_FILE"
+    printf 'true\n' > "$SHUFFLE_FLAG_FILE"
+  else
+    printf '[]\n' > "$QUEUE_FILE"
+    printf 'false\n' > "$SHUFFLE_FLAG_FILE"
+  fi
+
+  local first_id first_url first_title first_thumb
+  IFS=$'\t' read -r first_id first_url first_title first_thumb < <(
+    printf '%s' "$tracks_json" | jq -r '.[0] | [.id // "", .url // "", .title // "Music", .thumb // ""] | @tsv'
+  )
+
   write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
   stop_mpv
-  rm -f "$CURRENT_ART_FILE"
-  local extra_arg=()
-  [ "$do_shuffle" = "true" ] && extra_arg=(--shuffle)
+  [ -n "$first_id" ] && printf '%s\n' "$first_id" > "$CURRENT_ID_FILE"
+  ensure_current_art_async "$first_id" "$first_url" "$first_thumb"
+
   spawn_detached bash -c '
     mpv --no-video --no-terminal \
       --input-ipc-server="'"$MPV_SOCK"'" \
       --ytdl-format="bestaudio/best" \
-      "$@" \
       --playlist="'"$PLAYLIST_FILE"'" </dev/null >/dev/null 2>&1 &
     printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
-  ' _ "${extra_arg[@]}"
+  '
 
   printf 'mpv\n' > "$PLAYER_FILE"
   if [ "$do_shuffle" = "true" ]; then
-    printf 'Shuffling %s tracks...\n' "$count" > "$STATUS_FILE"
+    printf 'Shuffled (%s tracks) · %s\n' "$count" "$first_title" > "$STATUS_FILE"
   else
-    printf 'Playing %s tracks...\n' "$count" > "$STATUS_FILE"
+    printf 'Playing (%s tracks) · %s\n' "$count" "$first_title" > "$STATUS_FILE"
   fi
-  push_music_ui
+  push_music_ui all
+  notify_media_listener
 }
 
 find_firefox_profile_dir() {
@@ -644,7 +813,7 @@ toggle_favorite() {
       [{id:$id, title:$title, artist:$artist, url:$url, thumb:$thumb, thumb_path:$tp, source:"favorite"}] + .
     end
   ' "$FAV_FILE" > "$tmp_f" && mv -f "$tmp_f" "$FAV_FILE"
-  push_music_ui
+  push_music_ui false
 }
 
 find_player_sink_input() {
@@ -675,7 +844,7 @@ find_player_sink_input() {
   ' 2>/dev/null
 }
 
-media_vol_now_ms() {
+media_now_ms() {
   local t
   t="$(date +%s%3N 2>/dev/null || true)"
   case "$t" in ''|*[!0-9]*) t=$(( $(date +%s) * 1000 )) ;; esac
@@ -690,41 +859,205 @@ notify_media_listener() {
   fi
 }
 
-coalesce_player_vol() {
-  local raw_val="$1" val pending="/tmp/arzon-wl-media-vol.pending" lock="/tmp/arzon-wl-media-vol.lock"
-  val="$(printf '%.0f' "$raw_val" 2>/dev/null || echo 0)"
-  case "$val" in ''|*[!0-9]*) val=0 ;; esac
-  [ "$val" -gt 150 ] && val=150
-  [ "$val" -lt 0 ] && val=0
+enqueue_player_vol() {
+  local raw_val="$1" is_norm="${2:-false}" max_v val
+  local pending="/tmp/arzon-wl-media-vol.pending" wlock="/tmp/arzon-wl-media-vol.wlock" lock="/tmp/arzon-wl-media-vol.lock"
+  max_v="$(active_max_vol)"
+  if [ "$is_norm" = "true" ]; then
+    val="$(awk -v r="$raw_val" -v m="$max_v" 'BEGIN { v = int(((r + 0.0) * m / 99.0) + 0.5); if (v < 0) v = 0; if (v > m) v = m; printf "%d", v }')"
+  else
+    val="$(printf '%.0f' "$raw_val" 2>/dev/null || echo 0)"
+    case "$val" in ''|*[!0-9]*) val=0 ;; esac
+    [ "$val" -gt "$max_v" ] && val="$max_v"
+    [ "$val" -lt 0 ] && val=0
+  fi
 
-  printf '%s\n' "$val" > "$pending"
-  printf '%s\n' "$(media_vol_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
+  if command -v flock >/dev/null 2>&1; then
+    exec 8>"$wlock"
+    flock -w 1 8 || true
+    printf '%s\n' "$val" > "$pending"
+    printf '%s\n' "$(media_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
+    exec 8>&- 2>/dev/null || true
 
+    exec 9>"$lock"
+    if flock -n 9; then
+      exec 9>&- 2>/dev/null || true
+      spawn_detached "$0" _vol-worker
+    else
+      exec 9>&- 2>/dev/null || true
+    fi
+  else
+    printf '%s\n' "$val" > "$pending"
+    run_player_vol_worker
+  fi
+}
+
+run_player_vol_worker() {
+  local pending="/tmp/arzon-wl-media-vol.pending" lock="/tmp/arzon-wl-media-vol.lock"
   if command -v flock >/dev/null 2>&1; then
     exec 9>"$lock"
     flock -n 9 || exit 0
   fi
 
-  local pl sid last="" cur=""
+  local pl sid last="" cur="" idle_ticks=0
   pl="$(active_player)"
   sid="$(find_player_sink_input "$pl" || true)"
-  sleep 0.04
   while true; do
     cur="$(cat "$pending" 2>/dev/null || true)"
     case "$cur" in ''|*[!0-9]*) break ;; esac
     if [ "$cur" != "$last" ]; then
-      printf '%s\n' "$(media_vol_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
+      printf '%s\n' "$(media_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
       if [ -n "$sid" ]; then
         timeout 1.5 pactl set-sink-input-volume "$sid" "${cur}%" >/dev/null 2>&1 || true
       else
         timeout 1.5 pactl set-sink-volume @DEFAULT_SINK@ "${cur}%" >/dev/null 2>&1 || true
       fi
       last="$cur"
+      idle_ticks=0
+    else
+      idle_ticks=$(( idle_ticks + 1 ))
+      [ "$idle_ticks" -ge 4 ] && break
     fi
-    sleep 0.06
-    cur="$(cat "$pending" 2>/dev/null || true)"
-    [ "$cur" = "$last" ] && break
+    sleep 0.04
   done
+
+  cur="$(cat "$pending" 2>/dev/null || true)"
+  case "$cur" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$cur" != "$last" ]; then
+        if [ -n "$sid" ]; then
+          timeout 1.5 pactl set-sink-input-volume "$sid" "${cur}%" >/dev/null 2>&1 || true
+        else
+          timeout 1.5 pactl set-sink-volume @DEFAULT_SINK@ "${cur}%" >/dev/null 2>&1 || true
+        fi
+      fi
+      ;;
+  esac
+
+  rm -f "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
+  notify_media_listener
+  exec 9>&- 2>/dev/null || true
+}
+
+apply_seek_exact() {
+  local secs="$1" pl="$2"
+  if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && [ -n "$PY_BIN" ]; then
+    "$PY_BIN" - "$MPV_SOCK" "$secs" <<'PY' 2>/dev/null && return 0
+import json, socket, sys
+sock_p, secs = sys.argv[1], float(sys.argv[2])
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1.0)
+s.connect(sock_p)
+s.sendall((json.dumps({"command": ["seek", secs, "absolute"]}) + "\n").encode())
+s.close()
+PY
+  fi
+  if [ -n "$pl" ]; then
+    timeout 1.5 playerctl -p "$pl" position "$secs" >/dev/null 2>&1 || true
+  fi
+}
+
+query_active_duration() {
+  local pl="$1" dur=0 raw_len=""
+  if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && [ -n "$PY_BIN" ]; then
+    dur="$(timeout 0.5 "$PY_BIN" - "$MPV_SOCK" <<'PY' 2>/dev/null || echo 0
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(0.4)
+s.connect(sys.argv[1])
+s.sendall((json.dumps({"command": ["get_property", "duration"]}) + "\n").encode())
+buf = b""
+while b"\n" not in buf:
+    c = s.recv(4096)
+    if not c: break
+    buf += c
+s.close()
+for line in buf.splitlines():
+    try:
+        o = json.loads(line.decode("utf-8", "ignore"))
+        if "error" in o and isinstance(o.get("data"), (int, float)):
+            print(int(round(o["data"])))
+            break
+    except Exception:
+        pass
+PY
+)"
+  fi
+  case "$dur" in ''|*[!0-9]*) dur=0 ;; esac
+  if [ "$dur" -le 0 ] && [ -n "$pl" ]; then
+    raw_len="$(timeout 0.8 playerctl -p "$pl" metadata mpris:length 2>/dev/null || true)"
+    case "$raw_len" in ''|*[!0-9]*) dur=0 ;; *) dur=$(( raw_len / 1000000 )) ;; esac
+  fi
+  printf '%s' "$dur"
+}
+
+enqueue_seek() {
+  local raw_val="$1" is_norm="${2:-false}" val pending="/tmp/arzon-wl-media-seek.pending" wlock="/tmp/arzon-wl-media-seek.wlock" lock="/tmp/arzon-wl-media-seek.lock"
+  if [ "$is_norm" = "true" ]; then
+    local pl dur
+    pl="$(active_player)"
+    dur="$(query_active_duration "$pl")"
+    [ "$dur" -gt 0 ] || return 0
+    val="$(awk -v r="$raw_val" -v d="$dur" 'BEGIN { v = int(((r + 0.0) * d / 99.0) + 0.5); if (v < 0) v = 0; if (v > d) v = d; printf "%d", v }')"
+  else
+    val="$(printf '%.0f' "$raw_val" 2>/dev/null || echo 0)"
+    case "$val" in ''|*[!0-9]*) val=0 ;; esac
+    [ "$val" -lt 0 ] && val=0
+  fi
+
+  if command -v flock >/dev/null 2>&1; then
+    exec 8>"$wlock"
+    flock -w 1 8 || true
+    printf '%s\n' "$val" > "$pending"
+    printf '%s\n' "$(media_now_ms)" > "$MEDIA_SEEK_DRAG_TS" 2>/dev/null || true
+    exec 8>&- 2>/dev/null || true
+
+    exec 9>"$lock"
+    if flock -n 9; then
+      exec 9>&- 2>/dev/null || true
+      spawn_detached "$0" _seek-worker
+    else
+      exec 9>&- 2>/dev/null || true
+    fi
+  else
+    printf '%s\n' "$val" > "$pending"
+    run_seek_worker
+  fi
+}
+
+run_seek_worker() {
+  local pending="/tmp/arzon-wl-media-seek.pending" lock="/tmp/arzon-wl-media-seek.lock"
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$lock"
+    flock -n 9 || exit 0
+  fi
+
+  local pl last="" cur="" idle_ticks=0
+  pl="$(active_player)"
+  while true; do
+    cur="$(cat "$pending" 2>/dev/null || true)"
+    case "$cur" in ''|*[!0-9]*) break ;; esac
+    if [ "$cur" != "$last" ]; then
+      printf '%s\n' "$(media_now_ms)" > "$MEDIA_SEEK_DRAG_TS" 2>/dev/null || true
+      apply_seek_exact "$cur" "$pl"
+      last="$cur"
+      idle_ticks=0
+    else
+      idle_ticks=$(( idle_ticks + 1 ))
+      [ "$idle_ticks" -ge 4 ] && break
+    fi
+    sleep 0.04
+  done
+
+  cur="$(cat "$pending" 2>/dev/null || true)"
+  case "$cur" in
+    ''|*[!0-9]*) ;;
+    *) [ "$cur" != "$last" ] && apply_seek_exact "$cur" "$pl" ;;
+  esac
+
+  rm -f "$MEDIA_SEEK_DRAG_TS" 2>/dev/null || true
+  notify_media_listener
   exec 9>&- 2>/dev/null || true
 }
 
@@ -737,6 +1070,7 @@ toggle_player_mute() {
   else
     timeout 1.5 pactl set-sink-mute @DEFAULT_SINK@ toggle >/dev/null 2>&1 || true
   fi
+  rm -f "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
   notify_media_listener
 }
 
@@ -744,7 +1078,7 @@ toggle_player_mute() {
 cmd="${1:-get}"
 case "$cmd" in
   get)
-    emit_music_json
+    emit_music_json auto
     ;;
 
   set-tab)
@@ -752,9 +1086,38 @@ case "$cmd" in
     case "$tab" in now|music) ;; *) tab="now" ;; esac
     timeout 2 eww -c "$EWW_CFG" update "media_tab=${tab}" >/dev/null 2>&1 || true
     if [ "$tab" = "music" ]; then
-      push_music_ui
+      push_music_ui auto
       spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
     fi
+    ;;
+
+  sync-active|focus-active)
+    [ -n "${2:-}" ] && printf '%s\n' "$2" > "$CURRENT_ID_FILE"
+    push_music_ui focus
+    ;;
+
+  page-prev)
+    cur_ws=0
+    [ -r "$WINDOW_FILE" ] && IFS= read -r cur_ws < "$WINDOW_FILE" || cur_ws=0
+    case "$cur_ws" in ''|*[!0-9]*) cur_ws=0 ;; esac
+    next_ws=$(( cur_ws - 30 ))
+    [ "$next_ws" -lt 0 ] && next_ws=0
+    printf '%s\n' "$next_ws" > "$WINDOW_FILE"
+    push_music_ui auto
+    ;;
+
+  page-next)
+    cur_ws=0
+    [ -r "$WINDOW_FILE" ] && IFS= read -r cur_ws < "$WINDOW_FILE" || cur_ws=0
+    case "$cur_ws" in ''|*[!0-9]*) cur_ws=0 ;; esac
+    next_ws=$(( cur_ws + 30 ))
+    printf '%s\n' "$next_ws" > "$WINDOW_FILE"
+    push_music_ui auto
+    ;;
+
+  show-all)
+    rm -f "$WINDOW_FILE"
+    push_music_ui all
     ;;
 
   prefetch)
@@ -775,9 +1138,17 @@ case "$cmd" in
       dst="$(thumb_path_for "$tid" "$url" || true)"
       if [ -n "$dst" ] && [ -s "$dst" ]; then
         printf '%s\n' "$dst" > "$CURRENT_ART_FILE"
-        push_music_ui
+        notify_media_listener
       fi
     fi
+    ;;
+
+  _vol-worker)
+    run_player_vol_worker
+    ;;
+
+  _seek-worker)
+    run_seek_worker
     ;;
 
   play-pause)
@@ -787,6 +1158,7 @@ case "$cmd" in
     else
       timeout 1.5 playerctl play-pause >/dev/null 2>&1 || true
     fi
+    notify_media_listener
     ;;
 
   next)
@@ -796,6 +1168,8 @@ case "$cmd" in
     else
       timeout 1.5 playerctl next >/dev/null 2>&1 || true
     fi
+    sleep 0.12
+    notify_media_listener
     ;;
 
   prev)
@@ -805,10 +1179,24 @@ case "$cmd" in
     else
       timeout 1.5 playerctl previous >/dev/null 2>&1 || true
     fi
+    sleep 0.12
+    notify_media_listener
+    ;;
+
+  seek)
+    enqueue_seek "${2:-0}" false
+    ;;
+
+  seek-norm)
+    enqueue_seek "${2:-0}" true
     ;;
 
   vol-set)
-    coalesce_player_vol "${2:-100}"
+    enqueue_player_vol "${2:-100}" false
+    ;;
+
+  vol-set-norm)
+    enqueue_player_vol "${2:-99}" true
     ;;
 
   vol-mute)
@@ -830,30 +1218,32 @@ case "$cmd" in
       fi
     done
     printf '%s\n' "${pls[$next_idx]}" > "$PLAYER_FILE"
+    notify_media_listener
     ;;
 
   set-player)
     [ -n "${2:-}" ] && printf '%s\n' "$2" > "$PLAYER_FILE"
+    notify_media_listener
     ;;
 
   filter)
     printf '%s\n' "${2:-}" > "$FILTER_FILE"
     timeout 2 eww -c "$EWW_CFG" update "music_filter=${2:-}" >/dev/null 2>&1 || true
-    push_music_ui
+    push_music_ui false
     ;;
 
   search)
     query="${2:-}"
     timeout 2 eww -c "$EWW_CFG" update "music_query=${query}" >/dev/null 2>&1 || true
-    [ -z "$query" ] && { printf '[]\n' > "$SEARCH_FILE"; push_music_ui; exit 0; }
+    [ -z "$query" ] && { printf '[]\n' > "$SEARCH_FILE"; push_music_ui false; exit 0; }
     if ! command -v yt-dlp >/dev/null 2>&1; then
       printf 'yt-dlp not installed yet — run nh os switch\n' > "$STATUS_FILE"
-      push_music_ui
+      push_music_status
       exit 0
     fi
     touch "$BUSY_FILE"
     printf 'Searching "%s"...\n' "$query" > "$STATUS_FILE"
-    push_music_ui
+    push_music_ui false
     spawn_detached "$0" _search-worker "$query"
     ;;
 
@@ -885,19 +1275,19 @@ case "$cmd" in
       printf 'No results for "%s"\n' "$query" > "$STATUS_FILE"
     fi
     rm -f "$BUSY_FILE"
-    push_music_ui
+    push_music_ui false
     ;;
 
   sync)
     if ! command -v yt-dlp >/dev/null 2>&1; then
       printf 'yt-dlp not installed yet — run nh os switch\n' > "$STATUS_FILE"
       notify_low "Music Sync" "yt-dlp not installed yet — run nh os switch first."
-      push_music_ui
+      push_music_status
       exit 0
     fi
     touch "$BUSY_FILE"
     printf 'Syncing YouTube Liked Music...\n' > "$STATUS_FILE"
-    push_music_ui
+    push_music_ui false
     spawn_detached "$0" _sync-worker
     ;;
 
@@ -907,11 +1297,10 @@ case "$cmd" in
     if [ -z "$ff_prof" ]; then
       printf 'Firefox profile not found — showing ~/Music & favorites\n' > "$STATUS_FILE"
       rm -f "$BUSY_FILE"
-      push_music_ui
+      push_music_ui false
       exit 0
     fi
     tmp_prof="$(mktemp -d /tmp/arzon-yt-cookies-XXXXXX)"
-    # Copy cookies DB (and WAL/SHM if open) to /tmp so an open Firefox never locks SQLite
     cp -f "$ff_prof/cookies.sqlite"* "$tmp_prof/" 2>/dev/null || true
     raw="$(timeout 45 yt-dlp \
       --cookies-from-browser "firefox:${tmp_prof}" \
@@ -953,7 +1342,7 @@ case "$cmd" in
       notify_low "Music Sync" "Could not read Liked Music — ensure you are signed in to YouTube Music in Firefox."
     fi
     rm -f "$BUSY_FILE"
-    push_music_ui
+    push_music_ui false
     ;;
 
   play)

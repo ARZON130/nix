@@ -2,7 +2,7 @@
 configuration {
     show-icons: true;
     click-to-exit: true;
-    hover-select: false;
+    hover-select: true;
     scroll-method: 0;
     ml-row-up: "ScrollUp";
     ml-row-down: "ScrollDown";
@@ -25,6 +25,7 @@ configuration {
     accent: #ded6cc;
     accent-fg: #111111;
     accent-tint: rgba(222, 214, 204, 0.18);
+    blue: #88a9d4;
     arzon-radius: 16px;
     arzon-tile-radius: 12px;
     arzon-inner-radius: 10px;
@@ -133,13 +134,15 @@ element alternate.normal {
     text-color: @fg;
 }
 
+/* Currently applied wallpaper when not hovered/focused: subtle secondary highlight */
 element normal.active,
 element alternate.active {
     background-color: @accent-tint;
-    border-color: @accent;
-    text-color: @accent;
+    border-color: @blue;
+    text-color: @fg;
 }
 
+/* Primary dynamic highlight that tracks mouse hover and keyboard navigation */
 element selected.normal,
 element selected.active {
     background-color: @bg-selected;
@@ -153,6 +156,7 @@ element-icon {
     vertical-align: 0.5;
     background-color: transparent;
     border-radius: @arzon-inner-radius;
+    cursor: inherit;
 }
 
 element-text {
@@ -161,4 +165,5 @@ element-text {
     background-color: transparent;
     text-color: inherit;
     font: @arzon-font-sm;
+    cursor: inherit;
 }

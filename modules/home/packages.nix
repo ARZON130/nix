@@ -28,16 +28,11 @@
     lm_sensors
     fastfetch
     vesktop
-    xclip
     megacmd
     megasync
 
-    # === Window Manager & Desktop Shell (X11 / bspwm) ===
-    bspwm
-    sxhkd
-    polybarFull
+    # === Desktop Shell & GTK Runtime ===
     eww
-    picom
     dunst
     rofi
     gtk3
@@ -73,23 +68,6 @@
     yt-dlp
     ffmpeg
 
-    # === X11 & Display Management ===
-    xrandr
-    xset
-    xprop
-    xdpyinfo
-    xsetroot
-    xkill
-    xinit
-    xauth
-    xhost
-    autorandr
-
-    # === Wallpaper & Screen Lock ===
-    nitrogen
-    feh
-    i3lock
-
     # === Audio & Media ===
     playerctl
     pulseaudio
@@ -104,17 +82,13 @@
     ddcutil
     zenity
 
-    # === Screenshots, Themes & Fonts ===
-    maim
-    slop
-    xcolor
-    xdotool
+    # === Themes, Cursors & Fonts ===
+    adw-gtk3
     gnome-themes-extra
     papirus-icon-theme
     bibata-cursors
     catppuccin-cursors.mochaDark
     nerd-fonts.jetbrains-mono
-    nerd-fonts.terminess-ttf
     font-awesome
   ];
 }

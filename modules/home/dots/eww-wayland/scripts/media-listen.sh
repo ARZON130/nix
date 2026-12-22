@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# Wayland MPRIS listener for Eww arzon-media with selectable active player
-# (~/.local/state/arzon/media-player) and local square-cropped album art cache.
+# Wayland MPRIS listener for Eww arzon-media with selectable active player,
+# live MM:SS progress/duration (mpv IPC + playerctl fallback), Boost-aware 0-100/150%
+# normalized sliders (0..99), track_id tracking, and local square-cropped album art cache.
 set -u
+export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 THUMB_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon/music-thumbs"
+BOOST_FILE="$STATE_DIR/audio-boost"
 PLAYER_FILE="$STATE_DIR/media-player"
 CURRENT_ART_FILE="$STATE_DIR/media-current-art"
+CURRENT_ID_FILE="$STATE_DIR/media-current-id"
+VISIBLE_IDS_FILE="/tmp/arzon-wl-music-visible-ids"
+MPV_SOCK="/tmp/arzon-mpv.sock"
 PID_FILE="/tmp/arzon-wl-media-listen.pid"
 LOCK_FILE="/tmp/arzon-wl-media-listen.lock"
 VOL_DRAG_TS_FILE="/tmp/arzon-wl-media-vol-dragging.ts"
+SEEK_DRAG_TS_FILE="/tmp/arzon-wl-media-seek-dragging.ts"
 mkdir -p "$STATE_DIR" "$THUMB_CACHE_DIR"
+
+PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
 
 ORIG_PPID="${PPID:-1}"
 WATCH_PID="$ORIG_PPID"
@@ -65,6 +74,79 @@ exec 9>"$LOCK_FILE"
 flock -n 9 || exit 0
 printf '%s\n' "$$" > "$PID_FILE"
 
+fmt_mmss() {
+  local s="${1:-0}"
+  case "$s" in ''|*[!0-9]*) s=0 ;; esac
+  if [ "$s" -ge 3600 ]; then
+    printf '%d:%02d:%02d' $(( s / 3600 )) $(( (s % 3600) / 60 )) $(( s % 60 ))
+  else
+    printf '%02d:%02d' $(( s / 60 )) $(( s % 60 ))
+  fi
+}
+
+to_norm_99() {
+  local val="${1:-0}" max_v="${2:-100}"
+  awk -v v="$val" -v m="$max_v" 'BEGIN {
+    if (m <= 0) { printf "0"; exit }
+    if (v < 0) v = 0
+    if (v > m) v = m
+    printf "%.2f", (v * 99.0 / m)
+  }'
+}
+
+derive_track_id() {
+  local media_url="${1:-}" vid="" fpath=""
+  [ -n "$media_url" ] || return 0
+  if [[ "$media_url" =~ [\?\&]v=([A-Za-z0-9_-]{6,}) ]]; then
+    vid="${BASH_REMATCH[1]}"
+    printf 'yt:%s' "$vid"
+    return 0
+  elif [[ "$media_url" =~ youtu\.be/([A-Za-z0-9_-]{6,}) ]]; then
+    vid="${BASH_REMATCH[1]}"
+    printf 'yt:%s' "$vid"
+    return 0
+  fi
+  fpath="$media_url"
+  [[ "$fpath" == file://* ]] && fpath="${fpath#file://}"
+  if [ -f "$fpath" ]; then
+    printf 'local:%s' "$(printf '%s' "$fpath" | sha256sum | cut -c1-16)"
+  fi
+}
+
+query_mpv_timing_and_path() {
+  [ -S "$MPV_SOCK" ] && [ -n "$PY_BIN" ] || return 1
+  timeout 0.6 "$PY_BIN" - "$MPV_SOCK" <<'PY' 2>/dev/null
+import json, socket, sys
+sock_p = sys.argv[1]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(0.4)
+s.connect(sock_p)
+def get_prop(name):
+    s.sendall((json.dumps({"command": ["get_property", name]}) + "\n").encode())
+    buf = b""
+    while b"\n" not in buf:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    for line in buf.splitlines():
+        try:
+            obj = json.loads(line.decode("utf-8", "ignore"))
+            if "error" in obj:
+                return obj.get("data")
+        except Exception:
+            pass
+    return None
+pos = get_prop("time-pos")
+dur = get_prop("duration")
+path = get_prop("path") or ""
+s.close()
+pos_i = int(round(pos)) if isinstance(pos, (int, float)) and pos >= 0 else 0
+dur_i = int(round(dur)) if isinstance(dur, (int, float)) and dur >= 0 else 0
+print(f"{pos_i}\t{dur_i}\t{path}")
+PY
+}
+
 fetch_art() {
   local url="$1"
   [ -z "$url" ] && echo "" && return
@@ -100,7 +182,6 @@ fetch_art() {
   esac
 }
 
-# Resolve local cached cover directly from xesam:url (YouTube video ID or local file path)
 resolve_track_cache_art() {
   local media_url="$1" vid="" key="" dst=""
   [ -n "$media_url" ] || return 1
@@ -165,16 +246,15 @@ now_ms() {
   printf '%s' "$t"
 }
 
-is_vol_dragging() {
-  local ts="" now
-  [ -r "$VOL_DRAG_TS_FILE" ] || return 1
-  IFS= read -r ts < "$VOL_DRAG_TS_FILE" || true
+is_dragging_file() {
+  local f="$1" ts="" now
+  [ -r "$f" ] || return 1
+  IFS= read -r ts < "$f" || true
   case "$ts" in ''|*[!0-9]*) return 1 ;; esac
   now="$(now_ms)"
-  [ $(( now - ts )) -lt 320 ]
+  [ $(( now - ts )) -lt 700 ]
 }
 
-# Read active player's PipeWire stream volume (0..150) & mute, falling back to default sink.
 read_player_vol() {
   local pl="${1:-}" title_hint="${2:-}" match_key="" apps_json="" out=""
   case "$pl" in
@@ -213,7 +293,6 @@ read_player_vol() {
     return 0
   fi
 
-  # Fallback to default sink volume & mute
   local v m_raw m="false"
   v="$(timeout 1 pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | awk -F'/' 'NR==1 {gsub(/[^0-9]/,"",$2); print $2}' || echo 100)"
   case "$v" in ''|*[!0-9]*) v=100 ;; esac
@@ -226,8 +305,23 @@ read_player_vol() {
 last_payload=""
 last_vol=100
 last_mute=false
+last_pos=0
+last_dur=0
+last_track_id=""
+initialized_track=0
+
 emit_snapshot() {
-  local raw_list players=() pref="" chosen="" p st title artist art_url media_url art_path pl_lbl players_json payload vol="$last_vol" mute="$last_mute" vol_over=false
+  local raw_list players=() pref="" chosen="" p st title artist art_url media_url art_path pl_lbl players_json payload
+  local boost=false max_vol=100
+  local vol="$last_vol" mute="$last_mute" vol_over=false vol_label="100%" vol_norm="99.00"
+  local pos="$last_pos" dur="$last_dur" pos_norm="0.00" pos_str="00:00" dur_str="00:00"
+  local track_id="" mpv_path=""
+
+  if [ -r "$BOOST_FILE" ] && [ "$(tr -d '[:space:]' < "$BOOST_FILE" 2>/dev/null || true)" = "true" ]; then
+    boost=true
+    max_vol=150
+  fi
+
   raw_list="$(timeout 1.5 playerctl -l 2>/dev/null || true)"
   if [ -n "$raw_list" ]; then
     mapfile -t players <<< "$raw_list"
@@ -237,7 +331,6 @@ emit_snapshot() {
     IFS= read -r pref < "$PLAYER_FILE" || pref=""
   fi
 
-  # Pick preferred player if still present; otherwise prefer Playing player, then mpv, then first
   if [ -n "$pref" ]; then
     for p in "${players[@]}"; do
       if [ "$p" = "$pref" ]; then chosen="$p"; break; fi
@@ -264,15 +357,26 @@ emit_snapshot() {
   fi
 
   if [ -z "$chosen" ]; then
-    if ! is_vol_dragging; then
+    if ! is_dragging_file "$VOL_DRAG_TS_FILE"; then
       IFS=$'\t' read -r vol mute < <(read_player_vol "" "")
       case "$vol" in ''|*[!0-9]*) vol=100 ;; esac
       [ "$mute" = "true" ] || mute=false
       last_vol="$vol"; last_mute="$mute"
     fi
     [ "$vol" -gt 100 ] && vol_over=true || vol_over=false
-    payload="$(jq -cn --argjson pls "$players_json" --argjson vol "$vol" --argjson mute "$mute" --argjson over "$vol_over" \
-      '{status:"Stopped", player:"", player_label:"No player", player_count:($pls|length), players:$pls, title:"Nothing playing", artist:"Search YouTube Music or sync library", art:"", volume:$vol, mute:$mute, over_100:$over}')"
+    [ "$mute" = "true" ] && vol_label="MUTE" || vol_label="${vol}%"
+    vol_norm="$(to_norm_99 "$vol" "$max_vol")"
+    last_pos=0; last_dur=0
+    payload="$(jq -cn \
+      --argjson pls "$players_json" \
+      --argjson boost "$boost" \
+      --argjson max_vol "$max_vol" \
+      --argjson vol "$vol" \
+      --argjson vol_norm "$vol_norm" \
+      --argjson mute "$mute" \
+      --argjson over "$vol_over" \
+      --arg vol_label "$vol_label" \
+      '{status:"Stopped", player:"", player_label:"No player", player_count:($pls|length), players:$pls, title:"Nothing playing", artist:"Search YouTube Music or sync library", art:"", track_id:"", boost:$boost, max_vol:$max_vol, volume:$vol, vol_norm:$vol_norm, mute:$mute, over_100:$over, vol_label:$vol_label, position:0, duration:0, pos_norm:0, pos_str:"00:00", dur_str:"00:00"}')"
   else
     st="$(timeout 1 playerctl -p "$chosen" status 2>/dev/null || echo Stopped)"
     title="$(timeout 1 playerctl -p "$chosen" metadata title 2>/dev/null || true)"
@@ -285,27 +389,75 @@ emit_snapshot() {
     pl_lbl="$(short_player_name "$chosen")"
     [ -z "$artist" ] && artist="$pl_lbl"
 
-    if ! is_vol_dragging; then
+    if ! is_dragging_file "$SEEK_DRAG_TS_FILE"; then
+      local q_pos="" q_dur=""
+      if [[ "$chosen" == mpv* ]] && [ -S "$MPV_SOCK" ]; then
+        IFS=$'\t' read -r q_pos q_dur mpv_path < <(query_mpv_timing_and_path || true)
+        [ -z "$media_url" ] && [ -n "$mpv_path" ] && media_url="$mpv_path"
+      fi
+      if [ -z "$q_dur" ] || [ "$q_dur" = "0" ]; then
+        local raw_pos raw_len
+        raw_pos="$(timeout 0.8 playerctl -p "$chosen" position 2>/dev/null || true)"
+        raw_len="$(timeout 0.8 playerctl -p "$chosen" metadata mpris:length 2>/dev/null || true)"
+        if [ -n "$raw_pos" ]; then
+          q_pos="$(printf '%.0f' "$raw_pos" 2>/dev/null || echo 0)"
+        fi
+        case "$raw_len" in
+          ''|*[!0-9]*) q_dur="${q_dur:-0}" ;;
+          *) q_dur=$(( raw_len / 1000000 )) ;;
+        esac
+      fi
+      case "${q_pos:-}" in ''|*[!0-9]*) q_pos=0 ;; esac
+      case "${q_dur:-}" in ''|*[!0-9]*) q_dur=0 ;; esac
+      [ "$q_dur" -gt 0 ] && [ "$q_pos" -gt "$q_dur" ] && q_pos="$q_dur"
+      pos="$q_pos"
+      dur="$q_dur"
+      last_pos="$pos"
+      last_dur="$dur"
+    fi
+    if [ "$dur" -gt 0 ]; then
+      pos_norm="$(to_norm_99 "$pos" "$dur")"
+    else
+      pos_norm="0.00"
+      pos=0
+    fi
+    pos_str="$(fmt_mmss "$pos")"
+    dur_str="$(fmt_mmss "$dur")"
+
+    if ! is_dragging_file "$VOL_DRAG_TS_FILE"; then
       IFS=$'\t' read -r vol mute < <(read_player_vol "$chosen" "$title")
       case "$vol" in ''|*[!0-9]*) vol=100 ;; esac
       [ "$mute" = "true" ] || mute=false
       last_vol="$vol"; last_mute="$mute"
     fi
     [ "$vol" -gt 100 ] && vol_over=true || vol_over=false
+    [ "$mute" = "true" ] && vol_label="MUTE" || vol_label="${vol}%"
+    vol_norm="$(to_norm_99 "$vol" "$max_vol")"
+
+    track_id="$(derive_track_id "$media_url")"
+    if [ -n "$track_id" ]; then
+      printf '%s\n' "$track_id" > "$CURRENT_ID_FILE" 2>/dev/null || true
+      if [ "$initialized_track" -eq 1 ] && [ "$track_id" != "$last_track_id" ]; then
+        # Only re-center if the new track is NOT already rendered in VISIBLE_IDS_FILE
+        # (in full 1..150 library mode all tracks are already visible, so scroll is never reset).
+        if [ -r "$VISIBLE_IDS_FILE" ] && ! grep -Fqx "$track_id" "$VISIBLE_IDS_FILE" 2>/dev/null; then
+          setsid -f "$SCRIPT_DIR/media-ctl.sh" sync-active "$track_id" </dev/null >/dev/null 2>&1 9>&- || true
+        fi
+      fi
+      last_track_id="$track_id"
+      initialized_track=1
+    fi
 
     art_path=""
     if [[ "$chosen" == mpv* ]]; then
-      # 1) Exact match via xesam:url (covers Play All / Shuffle / Queue / Next / Prev transitions)
       art_path="$(resolve_track_cache_art "$media_url" || true)"
       if [ -n "$art_path" ] && [ -s "$art_path" ]; then
         printf '%s\n' "$art_path" > "$CURRENT_ART_FILE" 2>/dev/null || true
       fi
-      # 2) Direct local cover saved by media-ctl.sh play
       if [ -z "$art_path" ] && [ -r "$CURRENT_ART_FILE" ]; then
         IFS= read -r art_path < "$CURRENT_ART_FILE" || art_path=""
         [ -s "$art_path" ] || art_path=""
       fi
-      # 3) Fallback to mpris:artUrl cached locally
       if [ -z "$art_path" ] && [ -n "$art_url" ]; then
         art_path="$(fetch_art "$art_url")"
       fi
@@ -324,10 +476,20 @@ emit_snapshot() {
       --arg title "$title" \
       --arg artist "$artist" \
       --arg art "$art_path" \
+      --arg track_id "$track_id" \
+      --argjson boost "$boost" \
+      --argjson max_vol "$max_vol" \
       --argjson vol "$vol" \
+      --argjson vol_norm "$vol_norm" \
       --argjson mute "$mute" \
       --argjson over "$vol_over" \
-      '{status:$status, player:$player, player_label:$player_label, player_count:($pls|length), players:$pls, title:$title, artist:$artist, art:$art, volume:$vol, mute:$mute, over_100:$over}')"
+      --arg vol_label "$vol_label" \
+      --argjson pos "$pos" \
+      --argjson dur "$dur" \
+      --argjson pos_norm "$pos_norm" \
+      --arg pos_str "$pos_str" \
+      --arg dur_str "$dur_str" \
+      '{status:$status, player:$player, player_label:$player_label, player_count:($pls|length), players:$pls, title:$title, artist:$artist, art:$art, track_id:$track_id, boost:$boost, max_vol:$max_vol, volume:$vol, vol_norm:$vol_norm, mute:$mute, over_100:$over, vol_label:$vol_label, position:$pos, duration:$dur, pos_norm:$pos_norm, pos_str:$pos_str, dur_str:$dur_str}')"
   fi
 
   if [ "$payload" != "$last_payload" ]; then

@@ -41,6 +41,10 @@ window * {
 .replay-dot,
 .net-down-icon,
 .net-up-icon,
+.pill-title-icon,
+.cal-title-icon,
+.boost-chip,
+.music-pinned-badge,
 .sidebar-toggle-btn {
   font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
 }
@@ -128,7 +132,9 @@ window * {
   font-size: 15px;
 }
 
-/* Polished slim sliders: 6px trough + vertically centered 14px circular thumb */
+/* Dynamic palette-driven slim sliders: 6px trough + vertically centered 14px circular thumb
+ * Uses theme/wallpaper palette tokens exclusively (no hardcoded #fff or #000).
+ */
 .cp-thick-scale,
 .arzon-scale {
   padding: 6px 0;
@@ -136,7 +142,7 @@ window * {
 
 .cp-thick-scale trough,
 .arzon-scale trough {
-  background-color: rgba(158, 150, 141, 0.24);
+  background-color: $arzon-track;
   border-radius: 999px;
   min-height: 6px;
   min-width: 0;
@@ -168,48 +174,181 @@ window * {
 
 .cp-thick-scale trough slider,
 .arzon-scale trough slider {
-  background-color: $arzon-fg;
-  border: 2px solid $arzon-bg;
+  background-color: $arzon-accent;
+  border: 2px solid $arzon-surface;
   border-radius: 999px;
   min-width: 14px;
   min-height: 14px;
   margin: -4px 0;
   padding: 0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  box-shadow: none;
 }
 
-.cp-thick-scale trough slider:hover,
-.arzon-scale trough slider:hover {
-  background-color: #ffffff;
-  border-color: $arzon-accent;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+.arzon-scale.cyan trough slider {
+  background-color: $arzon-cyan;
+  border-color: $arzon-surface;
+}
+
+.cp-thick-scale.muted trough slider,
+.arzon-scale.muted trough slider {
+  background-color: $arzon-muted;
+  border-color: $arzon-surface;
 }
 
 .cp-thick-scale.over-100 trough slider,
 .arzon-scale.over-100 trough slider,
 .arzon-scale.cyan.over-100 trough slider {
+  background-color: $arzon-alert;
+  border-color: $arzon-surface;
+}
+
+.cp-thick-scale trough slider:hover,
+.arzon-scale trough slider:hover {
+  background-color: $arzon-fg;
+  border-color: $arzon-accent;
+  box-shadow: 0 0 0 3px $arzon-accent-tint;
+}
+
+.arzon-scale.cyan trough slider:hover {
+  background-color: $arzon-fg;
+  border-color: $arzon-cyan;
+  box-shadow: 0 0 0 3px $arzon-cyan-tint;
+}
+
+.cp-thick-scale.muted trough slider:hover,
+.arzon-scale.muted trough slider:hover {
+  background-color: $arzon-fg;
+  border-color: $arzon-muted;
+  box-shadow: none;
+}
+
+.cp-thick-scale.over-100 trough slider:hover,
+.arzon-scale.over-100 trough slider:hover,
+.arzon-scale.cyan.over-100 trough slider:hover {
+  background-color: $arzon-fg;
   border-color: $arzon-alert;
+  box-shadow: 0 0 0 3px $arzon-alert-tint;
 }
 
 .metric-val.over-100,
 .value-accent.over-100,
-.app-vol.over-100 {
+.app-vol.over-100,
+.media-vol-pct.over-100 {
   color: $arzon-alert;
   font-weight: 700;
 }
 
-/* Compact player volume control inside arzon-media */
-.media-vol-box {
-  margin-left: 4px;
+/* Clean Audio Mixer hierarchy & dynamic palette controls (no hardcoded cyan/white/black) */
+.pill-title-icon,
+.cal-title-icon {
+  color: $arzon-accent;
+  font-size: 14px;
+}
+
+.boost-chip {
+  padding: 3px 9px;
+  border-radius: $arzon-inner-radius;
+  background-color: $arzon-surface;
+  border: 1px solid $arzon-border-soft;
+  color: $arzon-muted;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.boost-chip:hover {
+  background-color: $arzon-surface-hover;
+  border-color: $arzon-accent-border;
+  color: $arzon-fg;
+}
+
+.boost-chip.active,
+.boost-chip.active:hover {
+  background-color: $arzon-accent;
+  border-color: $arzon-accent;
+  color: $arzon-accent-fg;
+}
+
+.boost-chip.active label,
+.boost-chip.active:hover label {
+  color: $arzon-accent-fg;
+}
+
+.audio-master-card {
+  padding: 11px 12px;
+}
+
+.vol-badge {
+  min-width: 38px;
+}
+
+.mute-btn {
+  background-color: $arzon-accent-tint;
+  border: 1px solid $arzon-border-soft;
+  color: $arzon-accent;
+}
+
+.mute-btn.small {
+  min-width: 24px;
+  min-height: 24px;
+  background-color: $arzon-accent-tint;
+  border: 1px solid $arzon-border-soft;
+  color: $arzon-accent;
+  font-size: 12px;
+}
+
+.mute-btn:hover {
+  background-color: $arzon-surface-hover;
+  border-color: $arzon-accent-border;
+  color: $arzon-fg;
+}
+
+.mute-btn.muted {
+  background-color: $arzon-alert-tint;
+  border-color: $arzon-alert-border;
+  color: $arzon-alert;
+}
+
+.app-vol {
+  color: $arzon-accent;
+}
+
+.app-row {
+  padding: 8px 10px;
+}
+
+.audio-apps-scroll {
+  padding-right: 4px;
+}
+
+/* Media Player dedicated Progress (MM:SS) & Volume (XX%) bars */
+.media-now-card {
+  padding: 11px 12px;
+}
+
+.media-bar-row {
+  padding: 0 2px;
+}
+
+.media-time-lbl {
+  min-width: 36px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: $arzon-muted;
+}
+
+.media-vol-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: $arzon-accent;
 }
 
 .media-vol-btn {
   min-width: 24px;
   min-height: 24px;
   border-radius: 999px;
-  background-color: $arzon-surface;
+  background-color: $arzon-bg;
   border: 1px solid $arzon-border-soft;
-  color: $arzon-muted;
+  color: $arzon-accent;
   font-size: 12px;
 }
 
@@ -220,13 +359,158 @@ window * {
 }
 
 .media-vol-btn.muted {
-  background-color: rgba(226, 52, 42, 0.20);
-  border-color: rgba(226, 52, 42, 0.55);
+  background-color: $arzon-alert-tint;
+  border-color: $arzon-alert-border;
   color: $arzon-alert;
 }
 
+.media-progress-scale,
 .media-vol-scale {
   min-width: 82px;
+}
+
+.bt-chip.active,
+.bt-chip.active:hover {
+  background-color: $arzon-accent;
+  border-color: $arzon-accent;
+  color: $arzon-accent-fg;
+  font-weight: 700;
+}
+
+.bt-chip.active label,
+.bt-chip.active:hover label {
+  color: $arzon-accent-fg;
+  font-weight: 700;
+}
+
+.music-row.playing {
+  background-color: $arzon-accent-tint;
+  border-color: $arzon-accent-border;
+}
+
+.bt-name.playing {
+  color: $arzon-accent;
+  font-weight: 700;
+}
+
+.music-pinned-row {
+  background-color: $arzon-accent-tint;
+  border: 1px solid $arzon-accent-border;
+  border-radius: $arzon-inner-radius;
+  padding: 6px 8px;
+}
+
+.music-pinned-badge {
+  min-width: 20px;
+  font-size: 12px;
+  color: $arzon-accent;
+}
+
+.music-nav-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: $arzon-bg;
+  border: 1px solid $arzon-border-soft;
+  color: $arzon-muted;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.music-nav-chip:hover {
+  border-color: $arzon-accent-border;
+  color: $arzon-accent;
+}
+
+.music-page-bar {
+  padding: 2px 0;
+}
+
+.music-page-btn {
+  padding: 5px 8px;
+  border-radius: $arzon-inner-radius;
+  background-color: $arzon-bg;
+  border: 1px solid $arzon-border-soft;
+  color: $arzon-muted;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.music-page-btn:hover {
+  background-color: $arzon-surface-hover;
+  border-color: $arzon-accent-border;
+  color: $arzon-accent;
+}
+
+/* === Clock & Calendar Visual Polish (Dynamic Palette) === */
+.cal-clock-box {
+  background-color: $arzon-surface;
+  border: 1px solid $arzon-border-soft;
+  border-radius: $arzon-tile-radius;
+  padding: 12px 14px;
+  box-shadow: none;
+}
+
+.cal-big-time {
+  font-size: 27px;
+  font-weight: 700;
+  color: $arzon-accent;
+}
+
+.cal-ampm {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: $arzon-muted;
+  padding-bottom: 4px;
+}
+
+.cal-full-date {
+  font-size: 11.5px;
+  color: $arzon-muted;
+}
+
+.arzon-calendar {
+  background-color: $arzon-surface;
+  border: 1px solid $arzon-border-soft;
+  border-radius: $arzon-tile-radius;
+  padding: 12px 12px 16px 12px;
+  font-size: 12px;
+  color: $arzon-fg;
+  box-shadow: none;
+}
+
+.arzon-calendar.header {
+  color: $arzon-accent;
+  font-weight: 700;
+  padding-bottom: 6px;
+}
+
+.arzon-calendar.button {
+  color: $arzon-muted;
+  border-radius: $arzon-inner-radius;
+}
+
+.arzon-calendar.button:hover {
+  color: $arzon-accent;
+  background-color: $arzon-surface-hover;
+}
+
+.arzon-calendar.highlight {
+  color: $arzon-muted;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.arzon-calendar:selected {
+  background-color: $arzon-accent;
+  color: $arzon-accent-fg;
+  border: none;
+  border-radius: $arzon-inner-radius;
+  padding: 3px 6px;
+  font-weight: 700;
+}
+
+.arzon-calendar:indeterminate {
+  color: $arzon-cal-other;
 }
 
 /* Recording card & indicator pulse animations */

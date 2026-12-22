@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Wayland PipeWire/PulseAudio live state listener for Eww Audio Mixer & Control Center.
-# Supports 0-150% volume range on Master & Active Apps with over_100 flags, clean mpv track titles,
-# SIGUSR1 immediate refresh, and drag-loop prevention.
+# Supports toggleable Boost (100% default / 150% boosted), normalized 0..99 slider_val
+# (fixing Eww 0.6.0's set_value-before-set_upper clamp), grouped multi-stream apps,
+# ghost corked stream filtering, SIGUSR1 immediate sync, and drag protection.
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
+BOOST_FILE="$STATE_DIR/audio-boost"
 PID_FILE="/tmp/arzon-wl-audio-listen.pid"
 PACTL_PID_FILE="/tmp/arzon-wl-audio-pactl.pid"
 LOCK_FILE="/tmp/arzon-wl-audio-listen.lock"
 INIT_LOCK_FILE="/tmp/arzon-wl-audio-listen-init.lock"
 DRAG_TS_FILE="/tmp/arzon-wl-vol-dragging.ts"
 
-MIN_INTERVAL_MS=160
-DRAG_QUIET_MS=300
+MIN_INTERVAL_MS=140
+DRAG_QUIET_MS=700
 
 ORIG_PPID="${PPID:-1}"
 WATCH_PID="$ORIG_PPID"
@@ -112,7 +115,12 @@ exec 8>&-
 
 emit() {
   local force="${1:-0}"
-  local dsink sinks apps dsource mic_mute_raw mic_mute mpv_title="" payload
+  local dsink sinks apps dsource mic_mute_raw mic_mute mpv_title="" boost=false max_vol=100 payload
+  if [ -r "$BOOST_FILE" ] && [ "$(tr -d '[:space:]' < "$BOOST_FILE" 2>/dev/null || true)" = "true" ]; then
+    boost=true
+    max_vol=150
+  fi
+
   dsink="$(timeout 2 pactl get-default-sink 2>/dev/null || echo '')"
   sinks="$(timeout 2 pactl -f json list sinks 2>/dev/null || echo '[]')"
   apps="$(timeout 2 pactl -f json list sink-inputs 2>/dev/null || echo '[]')"
@@ -123,7 +131,6 @@ emit() {
   [ -z "$sinks" ] && sinks='[]'
   [ -z "$apps" ] && apps='[]'
 
-  # If mpv is present in sink-inputs (often reports media.name="(null)"), grab clean MPRIS title
   if printf '%s' "$apps" | grep -qi '"mpv"'; then
     mpv_title="$(timeout 0.8 playerctl -p mpv metadata title 2>/dev/null | tr -d '\r\n' || true)"
   fi
@@ -132,6 +139,8 @@ emit() {
     --arg dsink "$dsink" \
     --arg dsource "$dsource" \
     --arg mpv_title "$mpv_title" \
+    --argjson boost "$boost" \
+    --argjson max_vol "$max_vol" \
     --argjson mic_mute "$mic_mute" \
     --argjson sinks "$sinks" \
     --argjson apps "$apps" '
@@ -141,15 +150,51 @@ emit() {
       | if length > 0 then (add / length | round) else 0 end
       | if . > 150 then 150 elif . < 0 then 0 else . end;
 
+    # Map volume (0..max_vol) onto [0.00, 99.00] so Eww GtkScale (initial upper=100, page_size=1)
+    # never clamps values > 99 and always reaches the exact far right edge at max_vol.
+    def to_slider($v):
+      (if $v > $max_vol then $max_vol elif $v < 0 then 0 else $v end) as $c |
+      ((($c * 9900 / $max_vol) | round) / 100);
+
     def clean_str($n):
-      tostring | gsub("^\\([0-9]+\\)\\s*"; "") | if length > $n then .[0:$n] + "…" else . end;
+      tostring
+      | gsub("^\\([0-9]+\\)\\s*"; "")
+      | gsub("[[:space:]]+"; " ")
+      | sub("^ "; "") | sub(" $"; "")
+      | if length > $n then .[0:($n - 1)] + "…" else . end;
+
+    def pretty_app:
+      tostring
+      | gsub("[[:space:]]+"; " ")
+      | sub("^ "; "") | sub(" $"; "")
+      | (ascii_downcase) as $lc
+      | if $lc == "vesktop" then "Vesktop"
+        elif $lc == "firefox" then "Firefox"
+        elif $lc == "spotify" then "Spotify"
+        elif $lc == "chromium" then "Chromium"
+        elif $lc == "discord" then "Discord"
+        elif $lc == "mpv" then "mpv"
+        else . end
+      | clean_str(20);
+
+    def is_noise_media($raw; $app_lc):
+      ($raw | ascii_downcase) as $mlc |
+      ($raw == "" or $mlc == "(null)" or $mlc == "null" or $mlc == "n/a"
+        or $mlc == "playback" or $mlc == "audiostream" or $mlc == "audio stream"
+        or ($mlc | test("^audio stream #[0-9]+$"))
+        or ($mlc | test("^alsa plug-in"))
+        or ($mlc | test("^webrtc"))
+        or ($mlc == $app_lc));
 
     def clean_media($app_name):
-      (tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $raw |
-      if ($raw == "" or $raw == "(null)" or $raw == "null" or $raw == "N/A") then
-        (if (($app_name | ascii_downcase) == "mpv" and ($mpv_title | length) > 0) then
-          ($mpv_title | clean_str(22))
+      ($app_name | ascii_downcase) as $alc |
+      (tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | gsub("\\s+[-—]\\s+mpv$"; "")) as $raw |
+      if $alc == "mpv" then
+        (if ($mpv_title | length) > 0 then ($mpv_title | clean_str(22))
+         elif (is_noise_media($raw; $alc) | not) then ($raw | clean_str(22))
          else "" end)
+      elif is_noise_media($raw; $alc) then
+        ""
       else
         ($raw | clean_str(22))
       end;
@@ -167,15 +212,75 @@ emit() {
       | if length > 15 then .[0:14] + "…" else . end;
 
     ($sinks | map(select(.name == $dsink)) | .[0] // ($sinks[0] // null)) as $cur |
+    (
+      [
+        $apps[] |
+        ((.properties["application.name"] // .properties["node.name"] // .properties["application.process.binary"] // ("Stream #" + (.index | tostring))) | pretty_app) as $aname |
+        ($aname | ascii_downcase) as $alc |
+        ((.properties["media.name"] // "") | clean_media($aname)) as $med |
+        (.corked // false) as $corked |
+        select(($corked | not) or ($med != "") or ($alc == "mpv" or $alc == "spotify" or $alc == "vlc")) |
+        {
+          id: .index,
+          gkey: (if $med != "" then ($alc + "|" + ($med | ascii_downcase)) else $alc end),
+          name: $aname,
+          media: $med,
+          volume: (avg_pct),
+          mute: (.mute // false),
+          corked: $corked
+        }
+      ]
+      | reduce .[] as $item ({order: [], map: {}};
+          ($item.gkey) as $k |
+          if (.map[$k] // null) == null then
+            .order += [$k] |
+            .map[$k] = {
+              id: $item.id,
+              ids_arr: [$item.id],
+              name: $item.name,
+              media: $item.media,
+              vols: [$item.volume],
+              all_muted: $item.mute,
+              all_corked: $item.corked
+            }
+          else
+            .map[$k].ids_arr += [$item.id] |
+            .map[$k].vols += [$item.volume] |
+            .map[$k].all_muted = (.map[$k].all_muted and $item.mute) |
+            .map[$k].all_corked = (.map[$k].all_corked and $item.corked)
+          end
+        )
+      | [ .order[] as $k | .map[$k] |
+          ((.vols | add) / (.vols | length) | round) as $v |
+          (.all_muted) as $m |
+          (.ids_arr | length) as $cnt |
+          {
+            id: .id,
+            ids: (.ids_arr | map(tostring) | join(",")),
+            stream_count: $cnt,
+            name: .name,
+            media_suffix: (if .media != "" then " · " + .media else "" end),
+            volume: $v,
+            slider_val: to_slider($v),
+            over_100: ($v > 100),
+            mute: $m,
+            vol_label: (if $m then "MUTE" else (($v | tostring) + "%") end),
+            corked: .all_corked
+          }
+        ]
+    ) as $grouped_apps |
     {
+      boost: $boost,
+      max_vol: $max_vol,
       master: (
         if $cur == null then
-          {volume: 0, mute: true, over_100: false, vol_label: "MUTE", desc: "No output", short_desc: "No output", name: ""}
+          {volume: 0, slider_val: 0, mute: true, over_100: false, vol_label: "MUTE", desc: "No output", short_desc: "No output", name: ""}
         else
           ($cur | avg_pct) as $v |
           ($cur.mute // false) as $m |
           {
             volume: $v,
+            slider_val: to_slider($v),
             mute: $m,
             over_100: ($v > 100),
             vol_label: (if $m then "MUTE" else (($v | tostring) + "%") end),
@@ -198,25 +303,9 @@ emit() {
           active: (.name == $dsink)
         }
       ],
-      apps: [
-        $apps[] |
-        (avg_pct) as $v |
-        (.mute // false) as $m |
-        ((.properties["application.name"] // .properties["node.name"] // .properties["application.process.binary"] // ("Stream #" + (.index | tostring))) | clean_str(18)) as $aname |
-        ((.properties["media.name"] // "") | clean_media($aname)) as $med |
-        {
-          id: .index,
-          name: $aname,
-          media_suffix: (if $med != "" then " · " + $med else "" end),
-          volume: $v,
-          over_100: ($v > 100),
-          mute: $m,
-          vol_label: (if $m then "MUTE" else (($v | tostring) + "%") end),
-          corked: (.corked // false)
-        }
-      ]
+      apps: $grouped_apps
     }
-  ' 2>/dev/null || echo '{"master":{"volume":0,"mute":true,"over_100":false,"vol_label":"MUTE","desc":"Unavailable","short_desc":"Unavailable","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}')"
+  ' 2>/dev/null || echo '{"boost":false,"max_vol":100,"master":{"volume":0,"slider_val":0,"mute":true,"over_100":false,"vol_label":"MUTE","desc":"Unavailable","short_desc":"Unavailable","name":""},"mic":{"mute":false,"label":"Mic","name":""},"sinks":[],"apps":[]}')"
 
   if [ "$force" = "1" ] || [ "$payload" != "$LAST_PAYLOAD" ]; then
     printf '%s\n' "$payload" || exit 0
@@ -245,12 +334,12 @@ while true; do
   fi
 
   read_wait=1
-  [ "$pending_emit" -eq 1 ] && read_wait=0.16
+  [ "$pending_emit" -eq 1 ] && read_wait=0.14
 
   if IFS= read -r -t "$read_wait" -u 3 line; then
     case "$line" in
       *sink*|*source*|*server*)
-        while IFS= read -r -t 0.14 -u 3 _; do :; done
+        while IFS= read -r -t 0.10 -u 3 _; do :; done
         pending_emit=1
         ;;
     esac
@@ -259,6 +348,7 @@ while true; do
     if [ "$FORCE_REFRESH" -eq 1 ]; then
       FORCE_REFRESH=0
       emit 1
+      pending_emit=0
       continue
     fi
     if [ "$rc" -le 128 ]; then

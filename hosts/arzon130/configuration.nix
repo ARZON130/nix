@@ -4,7 +4,12 @@
   # === Imports ===
   imports = [
     ./hardware-configuration.nix
+    ../../modules/nixos/gtk-overlay.nix
+    ../../modules/nixos/x11-legacy.nix
   ];
+
+  # Legacy X11 + bspwm session (set to true to re-enable xserver, bspwm, polybar, picom, sxhkd, i3lock & X11 tools)
+  arzon.x11Legacy.enable = false;
 
   # === Bootloader & Initrd ===
   boot.loader.systemd-boot.enable = true;
@@ -59,23 +64,11 @@
   services.displayManager.ly.enable = true;
   services.desktopManager.gnome.enable = true;
 
-  services.xserver = {
-    enable = true;
-    windowManager.bspwm.enable = true;
-
-    # Brazilian ABNT2 keyboard layout for X11
-    xkb = {
-      layout = "br";
-      variant = "";
-    };
-  };
-
   # Touchpad/pointer input and virtual console ABNT2 keymap
   services.libinput.enable = true;
   console.keyMap = "br-abnt2";
 
-  # Allow i3lock (X11) and hyprlock (Wayland) to authenticate via PAM
-  security.pam.services.i3lock.enable = true;
+  # Allow hyprlock (Wayland) to authenticate via PAM
   security.pam.services.hyprlock = {};
 
   # === Audio (PipeWire) ===
@@ -190,15 +183,6 @@
       common.default = pkgs.lib.mkDefault "*";
       hyprland.default = [ "hyprland" "gtk" ];
     };
-  };
-programs.obs-studio = {
-    enable = true;
-    enableVirtualCamera = true;
-    plugins = with pkgs.obs-studio-plugins; [
-      obs-vaapi
-      obs-pipewire-audio-capture
-      obs-vkcapture
-    ];
   };
 }
 

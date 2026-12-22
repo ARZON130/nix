@@ -4,6 +4,7 @@
   # === Imports & User Identity ===
   imports = [
     ./packages.nix
+    ./x11-legacy.nix
   ];
 
   home.username = "arzon130";
@@ -112,38 +113,9 @@
   };
 
   # === GTK & Qt Theming ===
-  # Cursor theme & size are managed live by Hub (settings-ctl.sh) via Hyprland,
-  # gsettings, and ~/.icons/default/index.theme so Home Manager never pins read-only cursor overrides.
-  gtk = {
-    enable = true;
-
-    theme = {
-      name = "Adwaita-dark";
-      package = pkgs.gnome-themes-extra;
-    };
-
-    iconTheme = {
-      name = "Papirus-Dark";
-      package = pkgs.papirus-icon-theme;
-    };
-
-    gtk2.extraConfig = ''
-      gtk-application-prefer-dark-theme = true
-    '';
-
-    gtk3.extraConfig = {
-      gtk-application-prefer-dark-theme = 1;
-      gtk-enable-tooltips = 0;
-    };
-
-    gtk4.extraConfig = {
-      gtk-application-prefer-dark-theme = 1;
-    };
-  };
-
-  xdg.configFile."gtk-3.0/settings.ini".force = true;
-  xdg.configFile."gtk-4.0/settings.ini".force = true;
-
+  # ~/.config/gtk-3.0/ and ~/.config/gtk-4.0/ (settings.ini & gtk.css) are intentionally
+  # left unmanaged by Home Manager so Hub (settings-ctl.sh) can write them atomically
+  # for live theme/cursor/font reload via the patched gtk-overlay.
   qt = {
     enable = true;
     platformTheme.name = "gtk";
@@ -154,19 +126,18 @@
   dconf.settings = {
     "org/gnome/desktop/interface" = {
       color-scheme = "prefer-dark";
-      gtk-theme = "Adwaita-dark";
+      gtk-theme = "adw-gtk3-dark";
       icon-theme = "Papirus-Dark";
     };
   };
 
   # === Dotfiles (Out-of-Store Symlinks) ===
-  # Link directly to the repository so dotfile edits apply live without rebuilding
+  # Link directly to the repository so dotfile edits apply live without rebuilding.
+  # Note: .config/eww stays always active because eww-wayland imports ../eww/eww.scss
+  # and calls shared scripts in ~/.config/eww/scripts/.
   home.file = {
     ".config/alacritty".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/alacritty";
-
-    ".config/bspwm".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/bspwm";
 
     ".config/dunst".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/dunst";
@@ -177,23 +148,14 @@
     ".config/hypr".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/hypr";
 
-    ".config/picom".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/picom";
-
     ".config/eww".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/eww";
 
     ".config/eww-wayland".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/eww-wayland";
 
-    ".config/polybar".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/polybar";
-
     ".config/rofi".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/rofi";
-
-    ".config/sxhkd".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/sxhkd";
 
     ".config/wal".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/wal";
