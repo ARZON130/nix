@@ -35,7 +35,7 @@ Pill {
         Icon {
             anchors.verticalCenter: parent.verticalCenter
             size: 13
-            color: MediaService.playing ? Theme.accent : Theme.subtext
+            color: MediaService.playing ? Theme.accent : Theme.tertiary
             text: MediaService.playing ? "󰎈" : (MediaService.hasPlayer ? "󰏤" : "󰝚")
         }
 
@@ -46,7 +46,7 @@ Pill {
             font.family: Theme.fontFamily
             font.pixelSize: 12
             font.weight: MediaService.playing ? Font.DemiBold : Font.Normal
-            color: MediaService.playing ? Theme.text : Theme.subtext
+            color: Theme.text
             elide: Text.ElideRight
             maximumLineCount: 1
             width: Math.min(implicitWidth, 170)

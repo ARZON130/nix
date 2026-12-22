@@ -103,9 +103,17 @@ ensure_contrast_hex() {
 }
 
 detect_active_wallpaper() {
+  local w=""
   if command -v awww >/dev/null 2>&1; then
-    timeout 2 awww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true
+    w="$(timeout 2 awww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true)"
   fi
+  if [ -z "$w" ] && command -v swww >/dev/null 2>&1; then
+    w="$(timeout 2 swww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true)"
+  fi
+  if [ -z "$w" ] && [ -s "$SETTINGS_JSON" ]; then
+    w="$(jq -r '.wallpaper_source // ""' "$SETTINGS_JSON" 2>/dev/null || true)"
+  fi
+  printf '%s' "$w"
 }
 
 # Step 1: Resolve wallpaper & generate ~/.cache/arzon/matugen.json
@@ -113,7 +121,51 @@ if [ "$USE_EXISTING_JSON" != true ]; then
   [ -z "$WALLPAPER" ] && WALLPAPER="$(detect_active_wallpaper)"
   if [ -n "$WALLPAPER" ] && [ -f "$WALLPAPER" ] && command -v matugen >/dev/null 2>&1; then
     tmp_json="$(mktemp "${MATUGEN_JSON}.tmp.XXXXXX")"
-    if timeout 12 matugen image "$WALLPAPER" -m dark -t scheme-tonal-spot -j hex > "$tmp_json" 2>/dev/null && jq -e '.colors' "$tmp_json" >/dev/null 2>&1; then
+    tmp_tagged="$(mktemp "${MATUGEN_JSON}.tagged.XXXXXX")"
+    if timeout 12 matugen image "$WALLPAPER" --source-color-index 0 -m dark -t scheme-vibrant -j hex </dev/null > "$tmp_json" 2>/dev/null \
+       && jq -e '.colors' "$tmp_json" >/dev/null 2>&1; then
+      if jq --arg wp "$WALLPAPER" '. + {_source_wallpaper: $wp}' "$tmp_json" > "$tmp_tagged" 2>/dev/null && [ -s "$tmp_tagged" ]; then
+        mv -f "$tmp_tagged" "$MATUGEN_JSON"
+      else
+        mv -f "$tmp_json" "$MATUGEN_JSON"
+      fi
+    fi
+    rm -f "$tmp_json" "$tmp_tagged"
+  elif [ -s "$SETTINGS_JSON" ] && jq -e '.wallpaper_palette.accent_hex' "$SETTINGS_JSON" >/dev/null 2>&1; then
+    # Fallback when matugen is not on PATH: mirror the real active wallpaper_palette from settings.json
+    tmp_json="$(mktemp "${MATUGEN_JSON}.tmp.XXXXXX")"
+    if jq --arg wp "$WALLPAPER" '
+      .wallpaper_palette as $p |
+      def h($v; $d):
+        (($v // $d) | tostring) as $s |
+        if ($s | startswith("#")) then $s
+        elif ($s | test("^[0-9a-fA-F]{6}$")) then ("#" + $s)
+        else $d end;
+      {
+        _source_wallpaper: ($wp | if length > 0 then . else (.wallpaper_source // "") end),
+        colors: {
+          dark: {
+            surface: h($p.bg_hex; "#12131c"),
+            surface_container_low: h($p.bg_hex; "#161722"),
+            surface_container: "#1c1d28",
+            surface_container_high: "#252635",
+            surface_container_highest: "#303144",
+            on_surface: h($p.fg_hex; "#e2e1ef"),
+            on_surface_variant: h($p.muted_hex; "#a8a7bc"),
+            primary: h($p.accent_hex; "#8074d8"),
+            on_primary: h($p.accent_fg; "#111111"),
+            primary_container: h($p.accent_hex; "#453d7a"),
+            on_primary_container: h($p.fg_hex; "#ecebf7"),
+            secondary: h($p.blue_hex; "#8aadd6"),
+            tertiary: h($p.cyan_hex; "#86cbd0"),
+            error: h($p.alert_hex; "#e15047"),
+            on_error: "#fff4f2",
+            outline: h($p.muted_hex; "#8e8da2"),
+            outline_variant: "#434257"
+          }
+        }
+      }
+    ' "$SETTINGS_JSON" > "$tmp_json" 2>/dev/null && [ -s "$tmp_json" ]; then
       mv -f "$tmp_json" "$MATUGEN_JSON"
     else
       rm -f "$tmp_json"
@@ -121,29 +173,30 @@ if [ "$USE_EXISTING_JSON" != true ]; then
   fi
 fi
 
-# Fallback: synthesize a valid M3 matugen.json if none exists yet (e.g. before matugen is installed)
+# Final safety fallback only if matugen.json still does not exist
 if [ ! -s "$MATUGEN_JSON" ] || ! jq -e '.colors' "$MATUGEN_JSON" >/dev/null 2>&1; then
   write_file_atomic "$MATUGEN_JSON" <<'EOF'
 {
+  "_source_wallpaper": "",
   "colors": {
     "dark": {
-      "surface": "#121113",
-      "surface_container_low": "#18171a",
-      "surface_container": "#1d1b1f",
-      "surface_container_high": "#27252a",
-      "surface_container_highest": "#322f36",
-      "on_surface": "#e6e1e5",
-      "on_surface_variant": "#a69fa8",
-      "primary": "#d7c3d5",
-      "on_primary": "#1d181d",
-      "primary_container": "#4a3c4a",
-      "on_primary_container": "#f4dff2",
-      "secondary": "#88a9d4",
-      "tertiary": "#8dc4c7",
+      "surface": "#12131c",
+      "surface_container_low": "#171824",
+      "surface_container": "#1d1e2b",
+      "surface_container_high": "#262838",
+      "surface_container_highest": "#313347",
+      "on_surface": "#e2e1ef",
+      "on_surface_variant": "#a8a7bc",
+      "primary": "#9fa8ff",
+      "on_primary": "#14162b",
+      "primary_container": "#363e75",
+      "on_primary_container": "#e4e6ff",
+      "secondary": "#8aadd6",
+      "tertiary": "#86cbd0",
       "error": "#e2574c",
       "on_error": "#fff4f2",
-      "outline": "#908a94",
-      "outline_variant": "#48444c"
+      "outline": "#8d8fa3",
+      "outline_variant": "#444659"
     }
   }
 }

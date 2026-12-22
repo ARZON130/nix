@@ -41,7 +41,8 @@ Pill {
                 height: 22
                 radius: Theme.radiusPill
                 color: isActive ? Theme.accent
-                     : (wsMa.containsMouse ? Theme.bgHover : "transparent")
+                     : (wsMa.containsMouse ? Theme.bgHover
+                     : (isOccupied ? Theme.alpha(Theme.secondary, 0.18) : "transparent"))
 
                 Behavior on width {
                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }

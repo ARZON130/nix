@@ -23,7 +23,7 @@ Pill {
             size: 14
             text: HardwareService.dndPaused ? "󰂛" : "󰂚"
             color: HardwareService.dndPaused ? Theme.warning
-                 : (HardwareService.notifCount > 0 ? Theme.accent : Theme.subtext)
+                 : (HardwareService.notifCount > 0 ? Theme.accent : Theme.secondary)
         }
 
         Rectangle {

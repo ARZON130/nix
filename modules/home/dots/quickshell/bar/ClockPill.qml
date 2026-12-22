@@ -66,7 +66,7 @@ Pill {
             text: "·"
             font.family: Theme.fontFamily
             font.pixelSize: 12
-            color: Theme.subtext
+            color: Theme.accent
         }
 
         Text {
@@ -75,7 +75,7 @@ Pill {
             font.family: Theme.fontFamily
             font.pixelSize: 12
             font.weight: Font.Medium
-            color: Theme.subtext
+            color: Theme.secondary
         }
     }
 }

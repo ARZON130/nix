@@ -22,9 +22,10 @@ Rectangle {
           : (Prefs.barCapsule ? Math.min(Theme.radius, Math.round(height * 0.42)) : Math.min(Theme.radius, Math.round(height / 2)))
 
     color: Prefs.barFull ? "transparent"
-         : (pill.active ? Theme.accentTint : Theme.bg)
+         : (pill.active ? Theme.accentTint : Theme.pillBg)
     border.width: Prefs.barFull ? 0 : 1
-    border.color: pill.active ? Theme.accentBorder : Theme.border
+    border.color: pill.active ? Theme.accentBorder
+                : (pill.interactive && ma.containsMouse ? Theme.accentBorder : Theme.pillBorder)
 
     // For Capsule (notch) style, square off the edge touching the screen border
     Rectangle {

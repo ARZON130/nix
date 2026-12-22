@@ -37,7 +37,7 @@ Pill {
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
                     size: 14
-                    color: root.muted || root.over100 ? Theme.error : Theme.accent
+                    color: root.muted || root.over100 ? Theme.error : Theme.tertiary
                     text: root.muted ? "󰝟" : (root.volPct < 35 ? "󰕿" : (root.volPct < 75 ? "󰖀" : "󰕾"))
                 }
 
@@ -80,7 +80,7 @@ Pill {
                 anchors.centerIn: parent
                 text: "󰕮"
                 size: 14
-                color: ccMa.containsMouse ? Theme.accent : Theme.text
+                color: Theme.accent
             }
 
             MouseArea {
@@ -109,7 +109,7 @@ Pill {
                 anchors.centerIn: parent
                 text: "⏻"
                 size: 14
-                color: pwrMa.containsMouse ? Theme.error : Theme.subtext
+                color: Theme.error
             }
 
             MouseArea {

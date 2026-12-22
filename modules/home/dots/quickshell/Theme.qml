@@ -4,48 +4,52 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Material 3 + Glass palette singleton driven by ~/.cache/arzon/matugen.json
+// Material 3 + Glass palette singleton driven live by ~/.cache/arzon/matugen.json
 // (written by scripts/apply-palette.sh alongside GTK3/GTK4 gtk-overlay & Nautilus folders).
 Singleton {
     id: root
 
     readonly property string palettePath: Quickshell.env("HOME") + "/.cache/arzon/matugen.json"
     property bool paletteLoaded: false
+    property string sourceWallpaper: ""
 
-    // Raw Material 3 tokens (Editorial dark fallbacks before first matugen load)
-    property color surface: "#121113"
-    property color surfaceLow: "#18171a"
-    property color surfaceContainer: "#1d1b1f"
-    property color surfaceHigh: "#27252a"
-    property color surfaceHighest: "#322f36"
-    property color text: "#e6e1e5"
-    property color subtext: "#a69fa8"
-    property color primary: "#d7c3d5"
-    property color fgPrimary: "#1d181d"
-    property color primaryContainer: "#4a3c4a"
-    property color fgPrimaryContainer: "#f4dff2"
-    property color secondary: "#88a9d4"
-    property color tertiary: "#8dc4c7"
+    // Raw Material 3 tokens (clean neutral-indigo fallbacks until matugen.json loads)
+    property color surface: "#12131c"
+    property color surfaceLow: "#171824"
+    property color surfaceContainer: "#1d1e2b"
+    property color surfaceHigh: "#262838"
+    property color surfaceHighest: "#313347"
+    property color text: "#e2e1ef"
+    property color subtext: "#a8a7bc"
+    property color primary: "#9fa8ff"
+    property color fgPrimary: "#14162b"
+    property color primaryContainer: "#363e75"
+    property color fgPrimaryContainer: "#e4e6ff"
+    property color secondary: "#8aadd6"
+    property color tertiary: "#86cbd0"
     property color error: "#e2574c"
     property color fgError: "#fff4f2"
-    property color success: "#98b88a"
+    property color success: "#98c38b"
     property color warning: "#e6b450"
-    property color outline: "#908a94"
-    property color outlineVariant: "#48444c"
+    property color outline: "#8d8fa3"
+    property color outlineVariant: "#444659"
 
-    // Derived Glass & UI roles
+    // Derived Glass & wallpaper-tinted UI roles
     readonly property real blurAmount: Prefs.blurAmount
-    readonly property color bg: root.alpha(root.surfaceContainer, Math.max(0.56, 1.0 - root.blurAmount * 0.48))
+    readonly property real glassAlpha: Math.max(0.58, 1.0 - root.blurAmount * 0.44)
+    readonly property color bg: root.alpha(root.mix(root.surfaceContainer, root.primaryContainer, 0.08), root.glassAlpha)
+    readonly property color pillBg: root.alpha(root.mix(root.surfaceLow, root.primaryContainer, 0.14), Math.min(0.94, root.glassAlpha + 0.03))
     readonly property color bgSolid: root.surfaceContainer
-    readonly property color bgTile: root.alpha(root.surfaceHigh, Math.max(0.68, 1.0 - root.blurAmount * 0.30))
-    readonly property color bgHover: root.surfaceHighest
-    readonly property color bgTrack: root.alpha(root.outline, 0.24)
+    readonly property color bgTile: root.alpha(root.mix(root.surfaceHigh, root.primaryContainer, 0.06), Math.max(0.70, 1.0 - root.blurAmount * 0.28))
+    readonly property color bgHover: root.mix(root.surfaceHighest, root.primary, 0.10)
+    readonly property color bgTrack: root.alpha(root.outline, 0.26)
     readonly property color accent: root.primary
     readonly property color fgAccent: root.fgPrimary
-    readonly property color accentTint: root.alpha(root.primary, 0.18)
-    readonly property color accentBorder: root.alpha(root.primary, 0.52)
-    readonly property color border: root.alpha(root.outline, 0.24)
-    readonly property color borderSoft: root.alpha(root.outlineVariant, 0.45)
+    readonly property color accentTint: root.alpha(root.primary, 0.20)
+    readonly property color accentBorder: root.alpha(root.primary, 0.56)
+    readonly property color border: root.alpha(root.mix(root.outlineVariant, root.primary, 0.36), 0.42)
+    readonly property color pillBorder: root.alpha(root.mix(root.outlineVariant, root.primary, 0.44), 0.44)
+    readonly property color borderSoft: root.alpha(root.mix(root.outlineVariant, root.primary, 0.22), 0.44)
 
     // Typography & radii helpers
     readonly property string fontFamily: Prefs.fontFamily
@@ -58,6 +62,16 @@ Singleton {
 
     function alpha(col, a) {
         return Qt.rgba(col.r, col.g, col.b, Math.max(0, Math.min(1, a)));
+    }
+
+    function mix(c1, c2, t) {
+        const k = Math.max(0, Math.min(1, t));
+        return Qt.rgba(
+            c1.r + (c2.r - c1.r) * k,
+            c1.g + (c2.g - c1.g) * k,
+            c1.b + (c2.b - c1.b) * k,
+            1.0
+        );
     }
 
     function dp(n) {
@@ -88,6 +102,7 @@ Singleton {
     function applyMatugenJson(text) {
         try {
             const parsed = JSON.parse(text);
+            root.sourceWallpaper = (typeof parsed._source_wallpaper === "string") ? parsed._source_wallpaper : "";
             const colors = (parsed.colors && parsed.colors.dark) ? parsed.colors.dark
                          : (parsed.colors ? parsed.colors : parsed);
             root.surface = root.pickHex(colors, "surface", root.surface);
