@@ -1,0 +1,5 @@
+ActiveWindowPill 1.0 ActiveWindowPill.qml
+BarWindow 1.0 BarWindow.qml
+ClockPill 1.0 ClockPill.qml
+SystemPill 1.0 SystemPill.qml
+WorkspacesPill 1.0 WorkspacesPill.qml

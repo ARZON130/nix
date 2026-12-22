@@ -1,0 +1,447 @@
+#!/usr/bin/env bash
+# Unified Material 3 palette engine for Arzon Quickshell:
+# 1) Extracts Material 3 palette from the active wallpaper via matugen (writes ~/.cache/arzon/matugen.json)
+# 2) Updates GTK3 & GTK4 user CSS (triggering gtk-overlay live reload in Nautilus & GTK3 apps)
+# 3) Generates dynamic wallpaper-tinted Nautilus folder icons (~/.local/share/icons/arzon-dynamic/)
+# 4) Syncs Hyprlock, Alacritty, Dunst, and live Hyprland border colors
+set -u
+export LC_NUMERIC=C
+export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
+MATUGEN_JSON="$CACHE_DIR/matugen.json"
+QS_PREFS="$STATE_DIR/qs-prefs.json"
+SETTINGS_JSON="$STATE_DIR/settings.json"
+GTK3_DIR="$HOME/.config/gtk-3.0"
+GTK4_DIR="$HOME/.config/gtk-4.0"
+HYPRLOCK_COLORS="$STATE_DIR/hyprlock-colors.conf"
+ALACRITTY_THEME="$STATE_DIR/alacritty-theme.toml"
+DUNST_THEME="$STATE_DIR/dunst-theme.conf"
+DUNST_DROPIN_DIR="$HOME/.config/dunst/dunstrc.d"
+ICON_THEME_DYNAMIC="arzon-dynamic"
+GTK_THEME_NAME="adw-gtk3-dark"
+
+mkdir -p "$CACHE_DIR" "$STATE_DIR" "$GTK3_DIR" "$GTK4_DIR"
+
+WALLPAPER=""
+USE_EXISTING_JSON=false
+DO_FOLDERS=true
+DRY_RUN=false
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --wallpaper) WALLPAPER="${2:-}"; shift 2 ;;
+    --json)      USE_EXISTING_JSON=true; shift ;;
+    --no-folders) DO_FOLDERS=false; shift ;;
+    --dry-run)   DRY_RUN=true; shift ;;
+    *) shift ;;
+  esac
+done
+
+ensure_gsettings_env() {
+  local extra="" d
+  for d in \
+    /nix/store/*-gsettings-desktop-schemas-*/share/gsettings-schemas/* \
+    /nix/store/*-gtk+3-*/share/gsettings-schemas/* \
+    /run/current-system/sw/share \
+    "/etc/profiles/per-user/$USER/share"; do
+    [ -d "$d" ] || continue
+    case ":${XDG_DATA_DIRS:-}:${extra}:" in *":${d}:"*) continue ;; esac
+    extra="${extra:+${extra}:}${d}"
+  done
+  [ -n "$extra" ] && export XDG_DATA_DIRS="${XDG_DATA_DIRS:+${XDG_DATA_DIRS}:}${extra}"
+}
+ensure_gsettings_env
+
+write_file_atomic() {
+  local target="$1" tmp
+  mkdir -p "$(dirname "$target")"
+  tmp="$(mktemp "${target}.tmp.XXXXXX")" || return 1
+  if cat > "$tmp" && [ -s "$tmp" ]; then
+    mv -f "$tmp" "$target"
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+hex_to_rgb_csv() {
+  local hex="${1#\#}"
+  awk -v h="$hex" 'BEGIN {
+    if (length(h) != 6) h = "18171a"
+    printf "%d, %d, %d", strtonum("0x" substr(h,1,2)), strtonum("0x" substr(h,3,2)), strtonum("0x" substr(h,5,2))
+  }'
+}
+
+detect_active_wallpaper() {
+  if command -v awww >/dev/null 2>&1; then
+    timeout 2 awww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true
+  fi
+}
+
+# Step 1: Resolve wallpaper & generate ~/.cache/arzon/matugen.json
+if [ "$USE_EXISTING_JSON" != true ]; then
+  [ -z "$WALLPAPER" ] && WALLPAPER="$(detect_active_wallpaper)"
+  if [ -n "$WALLPAPER" ] && [ -f "$WALLPAPER" ] && command -v matugen >/dev/null 2>&1; then
+    tmp_json="$(mktemp "${MATUGEN_JSON}.tmp.XXXXXX")"
+    if timeout 12 matugen image "$WALLPAPER" -m dark -t scheme-tonal-spot -j hex > "$tmp_json" 2>/dev/null && jq -e '.colors' "$tmp_json" >/dev/null 2>&1; then
+      mv -f "$tmp_json" "$MATUGEN_JSON"
+    else
+      rm -f "$tmp_json"
+    fi
+  fi
+fi
+
+# Fallback: synthesize a valid M3 matugen.json if none exists yet (e.g. before matugen is installed)
+if [ ! -s "$MATUGEN_JSON" ] || ! jq -e '.colors' "$MATUGEN_JSON" >/dev/null 2>&1; then
+  write_file_atomic "$MATUGEN_JSON" <<'EOF'
+{
+  "colors": {
+    "dark": {
+      "surface": "#121113",
+      "surface_container_low": "#18171a",
+      "surface_container": "#1d1b1f",
+      "surface_container_high": "#27252a",
+      "surface_container_highest": "#322f36",
+      "on_surface": "#e6e1e5",
+      "on_surface_variant": "#a69fa8",
+      "primary": "#d7c3d5",
+      "on_primary": "#1d181d",
+      "primary_container": "#4a3c4a",
+      "on_primary_container": "#f4dff2",
+      "secondary": "#88a9d4",
+      "tertiary": "#8dc4c7",
+      "error": "#e2574c",
+      "on_error": "#fff4f2",
+      "outline": "#908a94",
+      "outline_variant": "#48444c"
+    }
+  }
+}
+EOF
+fi
+
+# Read Material 3 roles out of matugen.json (supports both matugen v3/v4 dark object and flat object)
+eval_lines="$(jq -r '
+  def pick($k; $def):
+    ((.colors.dark[$k] // .colors[$k].dark // .colors[$k].default // .colors[$k] // $def) | tostring);
+  "BG_HEX=" + (pick("surface"; "#121113") | @sh),
+  "SURF_HEX=" + (pick("surface_container"; "#1d1b1f") | @sh),
+  "SURF_HIGH_HEX=" + (pick("surface_container_high"; "#27252a") | @sh),
+  "SURF_HOV_HEX=" + (pick("surface_container_highest"; "#322f36") | @sh),
+  "FG_HEX=" + (pick("on_surface"; "#e6e1e5") | @sh),
+  "MUTED_HEX=" + (pick("on_surface_variant"; "#a69fa8") | @sh),
+  "ACCENT_HEX=" + (pick("primary"; "#d7c3d5") | @sh),
+  "ACCENT_FG=" + (pick("on_primary"; "#1d181d") | @sh),
+  "BLUE_HEX=" + (pick("secondary"; "#88a9d4") | @sh),
+  "CYAN_HEX=" + (pick("tertiary"; "#8dc4c7") | @sh),
+  "ALERT_HEX=" + (pick("error"; "#e2574c") | @sh),
+  "BORDER_HEX=" + (pick("outline"; "#908a94") | @sh)
+' "$MATUGEN_JSON" 2>/dev/null || true)"
+eval "$eval_lines"
+
+BG_RGB="$(hex_to_rgb_csv "$BG_HEX")"
+SURF_RGB="$(hex_to_rgb_csv "$SURF_HEX")"
+BORDER_RGB="$(hex_to_rgb_csv "$BORDER_HEX")"
+
+# Read typography, rounding, opacity & cursor prefs cleanly
+FONT_FAMILY="Iosevka Nerd Font"
+BORDER_RADIUS=14
+BLUR_AMOUNT="0.22"
+CURSOR_THEME="Bibata-Modern-Classic"
+CURSOR_SIZE=24
+if [ -s "$QS_PREFS" ]; then
+  FONT_FAMILY="$(jq -r '.fontFamily // "Iosevka Nerd Font"' "$QS_PREFS" 2>/dev/null || echo "Iosevka Nerd Font")"
+  BORDER_RADIUS="$(jq -r '.cornerRadius // 14' "$QS_PREFS" 2>/dev/null || echo 14)"
+  BLUR_AMOUNT="$(jq -r '.blurAmount // 0.22' "$QS_PREFS" 2>/dev/null || echo 0.22)"
+fi
+if [ -s "$SETTINGS_JSON" ]; then
+  CURSOR_THEME="$(jq -r '.cursor_theme // "Bibata-Modern-Classic"' "$SETTINGS_JSON" 2>/dev/null || echo "Bibata-Modern-Classic")"
+  CURSOR_SIZE="$(jq -r '.cursor_size // 24' "$SETTINGS_JSON" 2>/dev/null || echo 24)"
+fi
+
+GTK_ALPHA="$(awk -v b="$BLUR_AMOUNT" 'BEGIN { v = 1.0 - (b * 0.14); if (v < 0.86) v = 0.86; if (v > 1.0) v = 1.0; printf "%.2f", v }')"
+WIN_BG="rgba(${BG_RGB}, ${GTK_ALPHA})"
+SURF_BG="rgba(${SURF_RGB}, ${GTK_ALPHA})"
+BORDER_COL="rgba(${BORDER_RGB}, 0.22)"
+SHADE_COL="rgba(0, 0, 0, 0.36)"
+SCROLL_OUT="rgba(${BG_RGB}, 0.50)"
+ICON_THEME="Papirus-Dark"
+[ "$DO_FOLDERS" = true ] && ICON_THEME="$ICON_THEME_DYNAMIC"
+
+if [ "$DRY_RUN" = true ]; then
+  printf 'DRY_RUN ok: bg=%s surf=%s accent=%s fg=%s icon_theme=%s\n' "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$ICON_THEME"
+  exit 0
+fi
+
+# Step 2: Write GTK3 & GTK4 user CSS (triggers gtk-overlay GFileMonitor live reload!)
+write_file_atomic "$GTK3_DIR/gtk.css" <<EOF
+/* Auto-generated by quickshell/scripts/apply-palette.sh */
+@define-color accent_bg_color ${ACCENT_HEX};
+@define-color accent_fg_color ${ACCENT_FG};
+@define-color accent_color ${ACCENT_HEX};
+@define-color destructive_bg_color ${ALERT_HEX};
+@define-color destructive_fg_color #f4f1ec;
+@define-color destructive_color ${ALERT_HEX};
+@define-color success_bg_color ${CYAN_HEX};
+@define-color success_fg_color ${BG_HEX};
+@define-color success_color ${CYAN_HEX};
+@define-color warning_bg_color ${BLUE_HEX};
+@define-color warning_fg_color ${ACCENT_FG};
+@define-color warning_color ${BLUE_HEX};
+@define-color error_bg_color ${ALERT_HEX};
+@define-color error_fg_color #f4f1ec;
+@define-color error_color ${ALERT_HEX};
+
+@define-color window_bg_color ${WIN_BG};
+@define-color window_fg_color ${FG_HEX};
+@define-color view_bg_color ${BG_HEX};
+@define-color view_fg_color ${FG_HEX};
+@define-color headerbar_bg_color ${SURF_BG};
+@define-color headerbar_fg_color ${FG_HEX};
+@define-color headerbar_border_color ${BORDER_COL};
+@define-color headerbar_backdrop_color ${WIN_BG};
+@define-color headerbar_shade_color ${SHADE_COL};
+@define-color headerbar_darker_shade_color ${SHADE_COL};
+@define-color sidebar_bg_color ${SURF_BG};
+@define-color sidebar_fg_color ${FG_HEX};
+@define-color sidebar_backdrop_color ${WIN_BG};
+@define-color sidebar_border_color ${BORDER_COL};
+@define-color sidebar_shade_color ${SHADE_COL};
+@define-color secondary_sidebar_bg_color ${SURF_HIGH_HEX};
+@define-color secondary_sidebar_fg_color ${FG_HEX};
+@define-color secondary_sidebar_backdrop_color ${SURF_HEX};
+@define-color secondary_sidebar_border_color ${BORDER_COL};
+@define-color secondary_sidebar_shade_color ${SHADE_COL};
+@define-color card_bg_color ${SURF_HEX};
+@define-color card_fg_color ${FG_HEX};
+@define-color card_shade_color ${SHADE_COL};
+@define-color dialog_bg_color ${SURF_HEX};
+@define-color dialog_fg_color ${FG_HEX};
+@define-color popover_bg_color ${SURF_HEX};
+@define-color popover_fg_color ${FG_HEX};
+@define-color popover_shade_color ${SHADE_COL};
+@define-color thumbnail_bg_color ${SURF_HEX};
+@define-color thumbnail_fg_color ${FG_HEX};
+@define-color shade_color ${SHADE_COL};
+@define-color scrollbar_outline_color ${SCROLL_OUT};
+@define-color borders ${BORDER_COL};
+@define-color theme_bg_color ${BG_HEX};
+@define-color theme_fg_color ${FG_HEX};
+@define-color theme_base_color ${BG_HEX};
+@define-color theme_text_color ${FG_HEX};
+@define-color theme_selected_bg_color ${ACCENT_HEX};
+@define-color theme_selected_fg_color ${ACCENT_FG};
+EOF
+
+write_file_atomic "$GTK4_DIR/gtk.css" <<EOF
+/* Auto-generated by quickshell/scripts/apply-palette.sh */
+@define-color accent_bg_color ${ACCENT_HEX};
+@define-color accent_fg_color ${ACCENT_FG};
+@define-color accent_color ${ACCENT_HEX};
+@define-color destructive_bg_color ${ALERT_HEX};
+@define-color destructive_fg_color #f4f1ec;
+@define-color destructive_color ${ALERT_HEX};
+@define-color success_bg_color ${CYAN_HEX};
+@define-color success_fg_color ${BG_HEX};
+@define-color success_color ${CYAN_HEX};
+@define-color warning_bg_color ${BLUE_HEX};
+@define-color warning_fg_color ${ACCENT_FG};
+@define-color warning_color ${BLUE_HEX};
+@define-color error_bg_color ${ALERT_HEX};
+@define-color error_fg_color #f4f1ec;
+@define-color error_color ${ALERT_HEX};
+
+@define-color window_bg_color ${WIN_BG};
+@define-color window_fg_color ${FG_HEX};
+@define-color view_bg_color ${BG_HEX};
+@define-color view_fg_color ${FG_HEX};
+@define-color headerbar_bg_color ${SURF_BG};
+@define-color headerbar_fg_color ${FG_HEX};
+@define-color headerbar_border_color ${BORDER_COL};
+@define-color headerbar_backdrop_color ${WIN_BG};
+@define-color headerbar_shade_color ${SHADE_COL};
+@define-color headerbar_darker_shade_color ${SHADE_COL};
+@define-color sidebar_bg_color ${SURF_BG};
+@define-color sidebar_fg_color ${FG_HEX};
+@define-color sidebar_backdrop_color ${WIN_BG};
+@define-color sidebar_border_color ${BORDER_COL};
+@define-color sidebar_shade_color ${SHADE_COL};
+@define-color secondary_sidebar_bg_color ${SURF_HIGH_HEX};
+@define-color secondary_sidebar_fg_color ${FG_HEX};
+@define-color secondary_sidebar_backdrop_color ${SURF_HEX};
+@define-color secondary_sidebar_border_color ${BORDER_COL};
+@define-color secondary_sidebar_shade_color ${SHADE_COL};
+@define-color card_bg_color ${SURF_HEX};
+@define-color card_fg_color ${FG_HEX};
+@define-color card_shade_color ${SHADE_COL};
+@define-color dialog_bg_color ${SURF_HEX};
+@define-color dialog_fg_color ${FG_HEX};
+@define-color popover_bg_color ${SURF_HEX};
+@define-color popover_fg_color ${FG_HEX};
+@define-color popover_shade_color ${SHADE_COL};
+@define-color thumbnail_bg_color ${SURF_HEX};
+@define-color thumbnail_fg_color ${FG_HEX};
+@define-color shade_color ${SHADE_COL};
+@define-color scrollbar_outline_color ${SCROLL_OUT};
+@define-color borders ${BORDER_COL};
+
+:root {
+  --accent-bg-color: ${ACCENT_HEX};
+  --accent-fg-color: ${ACCENT_FG};
+  --accent-color: ${ACCENT_HEX};
+  --destructive-bg-color: ${ALERT_HEX};
+  --destructive-fg-color: #f4f1ec;
+  --destructive-color: ${ALERT_HEX};
+  --window-bg-color: ${WIN_BG};
+  --window-fg-color: ${FG_HEX};
+  --view-bg-color: ${BG_HEX};
+  --view-fg-color: ${FG_HEX};
+  --headerbar-bg-color: ${SURF_BG};
+  --headerbar-fg-color: ${FG_HEX};
+  --headerbar-border-color: ${BORDER_COL};
+  --headerbar-backdrop-color: ${WIN_BG};
+  --sidebar-bg-color: ${SURF_BG};
+  --sidebar-fg-color: ${FG_HEX};
+  --sidebar-backdrop-color: ${WIN_BG};
+  --sidebar-border-color: ${BORDER_COL};
+  --secondary-sidebar-bg-color: ${SURF_HIGH_HEX};
+  --secondary-sidebar-fg-color: ${FG_HEX};
+  --card-bg-color: ${SURF_HEX};
+  --card-fg-color: ${FG_HEX};
+  --dialog-bg-color: ${SURF_HEX};
+  --dialog-fg-color: ${FG_HEX};
+  --popover-bg-color: ${SURF_HEX};
+  --popover-fg-color: ${FG_HEX};
+  --thumbnail-bg-color: ${SURF_HEX};
+  --thumbnail-fg-color: ${FG_HEX};
+  --border-color: ${BORDER_COL};
+  --shade-color: ${SHADE_COL};
+  --scrollbar-outline-color: ${SCROLL_OUT};
+}
+
+window.csd {
+  border-radius: ${BORDER_RADIUS}px;
+}
+EOF
+
+# Step 3: Keep writable GTK settings.ini aligned with adw-gtk3-dark + dynamic folder theme + tooltips=0
+write_file_atomic "$GTK3_DIR/settings.ini" <<EOF
+[Settings]
+gtk-application-prefer-dark-theme=1
+gtk-cursor-theme-name=${CURSOR_THEME}
+gtk-cursor-theme-size=${CURSOR_SIZE}
+gtk-enable-tooltips=0
+gtk-font-name=${FONT_FAMILY} 10
+gtk-icon-theme-name=${ICON_THEME}
+gtk-theme-name=${GTK_THEME_NAME}
+EOF
+
+write_file_atomic "$GTK4_DIR/settings.ini" <<EOF
+[Settings]
+gtk-application-prefer-dark-theme=1
+gtk-cursor-theme-name=${CURSOR_THEME}
+gtk-cursor-theme-size=${CURSOR_SIZE}
+gtk-font-name=${FONT_FAMILY} 10
+gtk-icon-theme-name=${ICON_THEME}
+gtk-theme-name=${GTK_THEME_NAME}
+EOF
+
+# Step 4: Generate dynamic wallpaper-colored Nautilus folder icons inheriting Papirus-Dark
+if [ "$DO_FOLDERS" = true ]; then
+  PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
+  if [ -n "$PY_BIN" ] && [ -r "$SCRIPT_DIR/gen-folder-icons.py" ]; then
+    "$PY_BIN" "$SCRIPT_DIR/gen-folder-icons.py" --accent "$ACCENT_HEX" --glyph "$ACCENT_FG" --apply >/dev/null 2>&1 || true
+  fi
+fi
+
+# Step 5: Sync Hyprlock, Alacritty, Dunst & Hyprland border colors
+write_file_atomic "$HYPRLOCK_COLORS" <<EOF
+# Auto-generated by quickshell/scripts/apply-palette.sh
+\$arzon_bg = rgb(${BG_HEX#\#})
+\$arzon_surface = rgba(${SURF_RGB}, 0.88)
+\$arzon_border = rgba(${BORDER_RGB}, 0.28)
+\$arzon_fg = rgb(${FG_HEX#\#})
+\$arzon_muted = rgb(${MUTED_HEX#\#})
+\$arzon_accent = rgb(${ACCENT_HEX#\#})
+\$arzon_blue = rgb(${BLUE_HEX#\#})
+\$arzon_alert = rgb(${ALERT_HEX#\#})
+\$arzon_font = ${FONT_FAMILY}
+\$arzon_radius = ${BORDER_RADIUS}
+EOF
+
+write_file_atomic "$ALACRITTY_THEME" <<EOF
+# Auto-generated by quickshell/scripts/apply-palette.sh
+[font]
+normal = { family = "${FONT_FAMILY}" }
+
+[colors.primary]
+background = "${BG_HEX}"
+foreground = "${FG_HEX}"
+
+[colors.cursor]
+text = "${ACCENT_FG}"
+cursor = "${ACCENT_HEX}"
+
+[colors.selection]
+text = "${FG_HEX}"
+background = "${SURF_HOV_HEX}"
+
+[colors.normal]
+black = "${SURF_HEX}"
+red = "${ALERT_HEX}"
+green = "${CYAN_HEX}"
+yellow = "${ACCENT_HEX}"
+blue = "${BLUE_HEX}"
+magenta = "${ACCENT_HEX}"
+cyan = "${CYAN_HEX}"
+white = "${FG_HEX}"
+EOF
+
+write_file_atomic "$DUNST_THEME" <<EOF
+# Auto-generated by quickshell/scripts/apply-palette.sh
+[global]
+    font = ${FONT_FAMILY} 9.5
+    corner_radius = ${BORDER_RADIUS}
+    frame_color = "${ACCENT_HEX}"
+    highlight = "${ACCENT_HEX}"
+    format = "<span size='85%' foreground='${MUTED_HEX}'>%a</span>\n<b>%s</b>\n%b"
+
+[urgency_low]
+    background = "${BG_HEX}e8"
+    foreground = "${MUTED_HEX}"
+    frame_color = "${BLUE_HEX}"
+    highlight = "${BLUE_HEX}"
+    timeout = 5
+
+[urgency_normal]
+    background = "${BG_HEX}ec"
+    foreground = "${FG_HEX}"
+    frame_color = "${ACCENT_HEX}"
+    highlight = "${ACCENT_HEX}"
+    timeout = 7
+
+[urgency_critical]
+    background = "${BG_HEX}f2"
+    foreground = "${FG_HEX}"
+    frame_color = "${ALERT_HEX}"
+    highlight = "${ALERT_HEX}"
+    timeout = 0
+EOF
+mkdir -p "$DUNST_DROPIN_DIR"
+ln -sfn "$DUNST_THEME" "$DUNST_DROPIN_DIR/99-arzon-theme.conf"
+command -v dunstctl >/dev/null 2>&1 && timeout 2 dunstctl reload >/dev/null 2>&1 || true
+
+if command -v hyprctl >/dev/null 2>&1; then
+  timeout 2 hyprctl --batch "\
+    keyword decoration:rounding ${BORDER_RADIUS};\
+    keyword general:col.active_border rgba(${ACCENT_HEX#\#}ff);\
+    keyword general:col.inactive_border rgba(${SURF_HOV_HEX#\#}aa)" >/dev/null 2>&1 || true
+fi
+
+if command -v gsettings >/dev/null 2>&1; then
+  timeout 2 gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" 2>/dev/null || true
+  timeout 2 gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_NAME" 2>/dev/null || true
+fi

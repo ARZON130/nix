@@ -1,0 +1,2 @@
+singleton HyprService 1.0 HyprService.qml
+singleton ThemeBridge 1.0 ThemeBridge.qml

@@ -5,6 +5,7 @@
   imports = [
     ./packages.nix
     ./x11-legacy.nix
+    ./quickshell.nix
   ];
 
   home.username = "arzon130";
