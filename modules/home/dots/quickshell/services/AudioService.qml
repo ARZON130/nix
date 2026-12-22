@@ -1,0 +1,194 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Services.Pipewire
+
+// Live PipeWire + PulseAudio (pactl) audio state with 150% Boost toggle & grouped app streams.
+Singleton {
+    id: root
+
+    readonly property string homeDir: Quickshell.env("HOME")
+    readonly property string boostPath: homeDir + "/.local/state/arzon/audio-boost"
+    readonly property string audioCtl: homeDir + "/.config/eww-wayland/scripts/audio-ctl.sh"
+
+    // Boost state (persisted in ~/.local/state/arzon/audio-boost)
+    property bool boostEnabled: false
+    readonly property int maxVolumePct: root.boostEnabled ? 150 : 100
+
+    // Live default sink/source via Quickshell PipeWire (instant bar updates)
+    readonly property var defaultSink: Pipewire.defaultAudioSink
+    readonly property var defaultSource: Pipewire.defaultAudioSource
+    readonly property bool sinkReady: !!root.defaultSink && !!root.defaultSink.audio
+    readonly property bool sourceReady: !!root.defaultSource && !!root.defaultSource.audio
+
+    // Fallback/snapshot state populated by pactl when mixer or CC is open
+    property int snapMasterVol: 50
+    property bool snapMasterMuted: false
+    property bool snapMicMuted: false
+    property string masterDesc: "Audio Output"
+    property var sinks: []
+    property var apps: []
+
+    // Active polling demand (set true while AudioMixerPanel or ControlCenter is open)
+    property bool mixerActive: false
+    property bool dragging: false
+
+    readonly property int masterVolumePct: {
+        const raw = root.sinkReady ? Math.round((root.defaultSink.audio.volume || 0) * 100) : root.snapMasterVol;
+        return Math.max(0, Math.min(150, raw));
+    }
+    readonly property bool masterMuted: root.sinkReady ? (root.defaultSink.audio.muted === true) : root.snapMasterMuted
+    readonly property bool micMuted: root.sourceReady ? (root.defaultSource.audio.muted === true) : root.snapMicMuted
+    readonly property bool over100: root.masterVolumePct > 100
+
+    PwObjectTracker {
+        objects: {
+            const list = [];
+            if (root.defaultSink) list.push(root.defaultSink);
+            if (root.defaultSource) list.push(root.defaultSource);
+            return list;
+        }
+    }
+
+    FileView {
+        id: boostFile
+        path: root.boostPath
+        watchChanges: true
+        printErrors: false
+        onLoaded: {
+            root.boostEnabled = (boostFile.text().trim() === "true");
+        }
+        onLoadFailed: {
+            root.boostEnabled = false;
+        }
+        onFileChanged: boostFile.reload()
+    }
+
+    onMixerActiveChanged: {
+        if (root.mixerActive)
+            root.refresh();
+    }
+
+    Timer {
+        id: pollTimer
+        interval: 1200
+        repeat: true
+        running: root.mixerActive && !root.dragging
+        onTriggered: root.refresh()
+    }
+
+    Timer {
+        id: postActionRefresh
+        interval: 180
+        repeat: false
+        onTriggered: root.refresh()
+    }
+
+    Process {
+        id: snapProc
+        command: [
+            "sh", "-c",
+            "dsink=$(timeout 2 pactl get-default-sink 2>/dev/null || echo ''); " +
+            "sinks=$(timeout 2 pactl -f json list sinks 2>/dev/null || echo '[]'); " +
+            "apps=$(timeout 2 pactl -f json list sink-inputs 2>/dev/null || echo '[]'); " +
+            "mic=$(timeout 2 pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null || echo ''); " +
+            "mic_m=false; case \"$mic\" in *yes*) mic_m=true ;; esac; " +
+            "mpv_t=''; case \"$apps\" in *mpv*|*MPV*) mpv_t=$(timeout 0.6 playerctl -p mpv metadata title 2>/dev/null | tr -d '\\r\\n' || true) ;; esac; " +
+            "[ -z \"$sinks\" ] && sinks='[]'; [ -z \"$apps\" ] && apps='[]'; " +
+            "jq -cn --arg ds \"$dsink\" --arg mpvt \"$mpv_t\" --argjson mm \"$mic_m\" --argjson sinks \"$sinks\" --argjson apps \"$apps\" '" +
+            "def avg_pct: [(.volume // {}) | to_entries[]?.value.value_percent // empty | rtrimstr(\"%\") | tonumber] | if length > 0 then (add / length | round) else 0 end | if . > 150 then 150 elif . < 0 then 0 else . end; " +
+            "def clean($n): tostring | gsub(\"^\\\\([0-9]+\\\\)\\\\s*\"; \"\") | gsub(\"[[:space:]]+\"; \" \") | sub(\"^ \"; \"\") | sub(\" $\"; \"\") | if length > $n then .[0:($n-1)] + \"…\" else . end; " +
+            "def pretty_app: tostring | gsub(\"[[:space:]]+\"; \" \") | sub(\"^ \"; \"\") | sub(\" $\"; \"\") | (ascii_downcase) as $lc | if $lc == \"vesktop\" then \"Vesktop\" elif $lc == \"firefox\" then \"Firefox\" elif $lc == \"spotify\" then \"Spotify\" elif $lc == \"chromium\" then \"Chromium\" elif $lc == \"discord\" then \"Discord\" elif $lc == \"mpv\" then \"mpv\" else . end | clean(22); " +
+            "def is_noise($r; $alc): ($r | ascii_downcase) as $m | ($r == \"\" or $m == \"(null)\" or $m == \"null\" or $m == \"n/a\" or $m == \"playback\" or $m == \"audiostream\" or $m == \"audio stream\" or ($m | test(\"^audio stream #[0-9]+$\")) or ($m | test(\"^alsa plug-in\")) or ($m | test(\"^webrtc\")) or ($m == $alc)); " +
+            "def clean_media($an): ($an | ascii_downcase) as $alc | (tostring | gsub(\"^[[:space:]]+|[[:space:]]+$\"; \"\") | gsub(\"\\\\s+[-—]\\\\s+mpv$\"; \"\")) as $r | if $alc == \"mpv\" then (if ($mpvt|length)>0 then ($mpvt|clean(26)) elif (is_noise($r;$alc)|not) then ($r|clean(26)) else \"\" end) elif is_noise($r;$alc) then \"\" else ($r|clean(26)) end; " +
+            "def clean_sink: tostring | gsub(\"\\\\s*\\\\((HDMI|DisplayPort|Analog|Digital)[^)]*\\\\)\"; \"\") | gsub(\"\\\\s+(Analog|Digital) Stereo$\"; \"\") | gsub(\"\\\\s+Digital Surround.*$\"; \"\") | clean(28); " +
+            "($sinks | map(select(.name == $ds)) | .[0] // $sinks[0] // null) as $cur | " +
+            "($apps | map(select((.corked // false) == false or ((.properties[\"application.name\"] // \"\") | ascii_downcase | test(\"firefox|chrom|brave|vesktop|discord|spotify|mpv|vlc\")))) " +
+            "| map({id: (.index | tostring), app: ((.properties[\"application.name\"] // .properties[\"media.name\"] // \"App\") | pretty_app), media: ((.properties[\"media.name\"] // \"\") | clean_media((.properties[\"application.name\"] // \"App\") | pretty_app)), vol: avg_pct, mute: (.mute // false), corked: (.corked // false)}) " +
+            "| group_by(.app | ascii_downcase) " +
+            "| map({ids: (map(.id) | join(\",\")), count: length, app: .[0].app, media: ((map(.media) | map(select(length > 0)) | .[0]) // \"\"), vol: (map(.vol) | max), mute: (all(.mute)), active: (any(.corked | not))}) " +
+            "| map(select(.active or .media != \"\")) | sort_by(.app | ascii_downcase)) as $grouped | " +
+            "{master_vol: (if $cur then ($cur | avg_pct) else 0 end), master_mute: (if $cur then ($cur.mute // false) else false end), master_desc: (if $cur then (($cur.description // $cur.name // \"Output\") | clean_sink) else \"No Output\" end), mic_mute: $mm, sinks: ($sinks | map({name: .name, desc: ((.description // .name) | clean_sink), active: (.name == $ds)})), apps: $grouped}'"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = text.trim();
+                if (!raw)
+                    return;
+                try {
+                    const obj = JSON.parse(raw);
+                    if (typeof obj.master_vol === "number")
+                        root.snapMasterVol = obj.master_vol;
+                    if (typeof obj.master_mute === "boolean")
+                        root.snapMasterMuted = obj.master_mute;
+                    if (typeof obj.mic_mute === "boolean")
+                        root.snapMicMuted = obj.mic_mute;
+                    if (typeof obj.master_desc === "string")
+                        root.masterDesc = obj.master_desc;
+                    if (Array.isArray(obj.sinks))
+                        root.sinks = obj.sinks;
+                    if (Array.isArray(obj.apps))
+                        root.apps = obj.apps;
+                } catch (e) {
+                }
+            }
+        }
+    }
+
+    function refresh() {
+        if (!snapProc.running)
+            snapProc.running = true;
+    }
+
+    function toggleBoost() {
+        root.boostEnabled = !root.boostEnabled;
+        Quickshell.execDetached([root.audioCtl, "toggle-boost"]);
+        postActionRefresh.restart();
+    }
+
+    function setMasterPct(pct) {
+        const clamped = Math.max(0, Math.min(root.maxVolumePct, Math.round(pct)));
+        root.snapMasterVol = clamped;
+        Quickshell.execDetached([root.audioCtl, "master-vol", String(clamped)]);
+    }
+
+    function stepMaster(delta) {
+        const act = delta >= 0 ? "step-up" : "step-down";
+        Quickshell.execDetached([root.audioCtl, act, String(Math.abs(Math.round(delta)))]);
+        postActionRefresh.restart();
+    }
+
+    function toggleMasterMute() {
+        Quickshell.execDetached([root.audioCtl, "master-mute"]);
+        postActionRefresh.restart();
+    }
+
+    function toggleMicMute() {
+        Quickshell.execDetached([root.audioCtl, "mic-mute"]);
+        postActionRefresh.restart();
+    }
+
+    function setAppGroupPct(ids, pct) {
+        const clamped = Math.max(0, Math.min(root.maxVolumePct, Math.round(pct)));
+        Quickshell.execDetached([root.audioCtl, "app-vol", String(ids), String(clamped)]);
+    }
+
+    function toggleAppGroupMute(ids) {
+        Quickshell.execDetached([root.audioCtl, "app-mute", String(ids)]);
+        postActionRefresh.restart();
+    }
+
+    function setSink(name) {
+        Quickshell.execDetached([root.audioCtl, "set-sink", String(name)]);
+        postActionRefresh.restart();
+    }
+
+    function nextSink() {
+        Quickshell.execDetached([root.audioCtl, "next-sink"]);
+        postActionRefresh.restart();
+    }
+
+    Component.onCompleted: root.refresh()
+}

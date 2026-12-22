@@ -1,2 +1,6 @@
+singleton AudioService 1.0 AudioService.qml
+singleton HardwareService 1.0 HardwareService.qml
 singleton HyprService 1.0 HyprService.qml
+singleton MediaService 1.0 MediaService.qml
 singleton ThemeBridge 1.0 ThemeBridge.qml
+singleton WeatherService 1.0 WeatherService.qml

@@ -1,34 +1,28 @@
 import QtQuick
-import Quickshell
-import Quickshell.Services.Pipewire
 import ".."
 import "../ui"
+import "../services"
 
-// System status cluster: live PipeWire volume + Control Center + Power trigger.
+// System status cluster: live PipeWire volume (Boost-aware) + Control Center + Power trigger.
 Pill {
     id: root
 
+    signal openAudio()
     signal openControl()
     signal openSettings()
     signal openPower()
 
-    readonly property var sink: Pipewire.defaultAudioSink
-    readonly property bool sinkReady: !!root.sink && !!root.sink.audio
-    readonly property bool muted: root.sinkReady ? (root.sink.audio.muted === true) : false
-    readonly property int volPct: root.sinkReady ? Math.round((root.sink.audio.volume || 0) * 100) : 0
-    readonly property bool over100: root.volPct > 100
-
-    PwObjectTracker {
-        objects: root.sink ? [root.sink] : []
-    }
+    readonly property bool muted: AudioService.masterMuted
+    readonly property int volPct: AudioService.masterVolumePct
+    readonly property bool over100: AudioService.over100
 
     horizontalPadding: 10
     interactive: false
 
     Row {
-        spacing: 8
+        spacing: 6
 
-        // Volume chip (scroll to adjust, click/middle-click to mute)
+        // Volume chip (click opens Audio Mixer, right/middle-click toggles mute, wheel adjusts volume)
         Rectangle {
             width: volRow.implicitWidth + 12
             height: 24
@@ -64,15 +58,13 @@ Pill {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 cursorShape: Qt.PointingHandCursor
                 onClicked: (mouse) => {
-                    if (mouse.button === Qt.RightButton || mouse.button === Qt.MiddleButton) {
-                        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/eww-wayland/scripts/audio-ctl.sh", "master-mute"]);
-                    } else {
-                        root.openControl();
-                    }
+                    if (mouse.button === Qt.RightButton || mouse.button === Qt.MiddleButton)
+                        AudioService.toggleMasterMute();
+                    else
+                        root.openAudio();
                 }
                 onWheel: (wheel) => {
-                    const act = wheel.angleDelta.y > 0 ? "step-up" : "step-down";
-                    Quickshell.execDetached([Quickshell.env("HOME") + "/.config/eww-wayland/scripts/audio-ctl.sh", act, "5"]);
+                    AudioService.stepMaster(wheel.angleDelta.y > 0 ? 5 : -5);
                 }
             }
         }

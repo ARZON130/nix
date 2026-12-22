@@ -73,8 +73,14 @@ Singleton {
         if (entry && typeof entry === "object") {
             if (typeof entry.dark === "string")
                 return entry.dark;
+            if (entry.dark && typeof entry.dark === "object" && typeof entry.dark.color === "string")
+                return entry.dark.color;
             if (typeof entry.default === "string")
                 return entry.default;
+            if (entry.default && typeof entry.default === "object" && typeof entry.default.color === "string")
+                return entry.default.color;
+            if (typeof entry.color === "string")
+                return entry.color;
         }
         return fallback;
     }

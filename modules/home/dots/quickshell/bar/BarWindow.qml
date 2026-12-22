@@ -14,6 +14,9 @@ PanelWindow {
     signal launcherRequested()
     signal overviewRequested()
     signal clockRequested()
+    signal mediaRequested()
+    signal notifRequested()
+    signal audioRequested()
     signal controlRequested()
     signal settingsRequested()
     signal powerRequested()
@@ -73,10 +76,10 @@ PanelWindow {
         }
 
         Region {
-            x: Math.floor(rightPill.x)
-            y: Math.floor(rightPill.y)
-            width: Prefs.barFull ? 0 : Math.ceil(rightPill.width)
-            height: Prefs.barFull ? 0 : Math.ceil(rightPill.height)
+            x: Math.floor(rightGroup.x)
+            y: Math.floor(rightGroup.y)
+            width: Prefs.barFull ? 0 : Math.ceil(rightGroup.width)
+            height: Prefs.barFull ? 0 : Math.ceil(rightGroup.height)
             radius: Prefs.barCapsule ? Math.min(Theme.radius, Math.round(bar.height * 0.42)) : Math.min(Theme.radius, Math.round(bar.height / 2))
         }
     }
@@ -134,14 +137,27 @@ PanelWindow {
         onToggleClock: bar.clockRequested()
     }
 
-    // Right Zone: Audio + Control Center + Power
-    SystemPill {
-        id: rightPill
+    // Right Zone: Media + Notifications + Audio/Control/Power
+    Row {
+        id: rightGroup
         anchors.right: parent.right
         anchors.rightMargin: Prefs.barFull ? 10 : 0
         anchors.verticalCenter: parent.verticalCenter
-        onOpenControl: bar.controlRequested()
-        onOpenSettings: bar.settingsRequested()
-        onOpenPower: bar.powerRequested()
+        spacing: Prefs.barFull ? 4 : 8
+
+        MediaPill {
+            onOpenMedia: bar.mediaRequested()
+        }
+
+        NotifPill {
+            onOpenNotifs: bar.notifRequested()
+        }
+
+        SystemPill {
+            onOpenAudio: bar.audioRequested()
+            onOpenControl: bar.controlRequested()
+            onOpenSettings: bar.settingsRequested()
+            onOpenPower: bar.powerRequested()
+        }
     }
 }

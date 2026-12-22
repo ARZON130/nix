@@ -75,6 +75,33 @@ hex_to_rgb_csv() {
   }'
 }
 
+ensure_dark_bg() {
+  local hex="${1#\#}" fallback="${2:-#141316}"
+  awk -v h="$hex" -v fb="$fallback" '
+    function srgb(c) { c /= 255.0; return (c <= 0.03928) ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
+    BEGIN {
+      if (length(h) != 6 || h ~ /[^0-9a-fA-F]/) { print fb; exit }
+      l = 0.2126 * srgb(strtonum("0x" substr(h,1,2))) + 0.7152 * srgb(strtonum("0x" substr(h,3,2))) + 0.0722 * srgb(strtonum("0x" substr(h,5,2)))
+      print (l <= 0.16) ? ("#" h) : fb
+    }'
+}
+
+ensure_contrast_hex() {
+  local fg="${1#\#}" bg="${2#\#}" min_ratio="${3:-7.0}" fallback="${4:-#f0ecf2}"
+  awk -v f="$fg" -v b="$bg" -v mr="$min_ratio" -v fb="$fallback" '
+    function srgb(c) { c /= 255.0; return (c <= 0.03928) ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
+    function luma(h) {
+      return 0.2126 * srgb(strtonum("0x" substr(h,1,2))) + 0.7152 * srgb(strtonum("0x" substr(h,3,2))) + 0.0722 * srgb(strtonum("0x" substr(h,5,2)))
+    }
+    BEGIN {
+      if (length(f) != 6 || f ~ /[^0-9a-fA-F]/ || length(b) != 6 || b ~ /[^0-9a-fA-F]/) { print fb; exit }
+      lf = luma(f); lb = luma(b)
+      hi = (lf > lb) ? lf : lb; lo = (lf > lb) ? lb : lf
+      ratio = (hi + 0.05) / (lo + 0.05)
+      print (ratio >= mr && lf > lb) ? ("#" f) : fb
+    }'
+}
+
 detect_active_wallpaper() {
   if command -v awww >/dev/null 2>&1; then
     timeout 2 awww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true
@@ -123,16 +150,21 @@ if [ ! -s "$MATUGEN_JSON" ] || ! jq -e '.colors' "$MATUGEN_JSON" >/dev/null 2>&1
 EOF
 fi
 
-# Read Material 3 roles out of matugen.json (supports both matugen v3/v4 dark object and flat object)
+# Read Material 3 roles out of matugen.json (supports matugen v3 flat strings AND matugen v4 {color:"#..."} objects)
 eval_lines="$(jq -r '
+  def unwrap:
+    if type == "object" then (.color // .hex // "")
+    elif type == "string" then .
+    else "" end;
   def pick($k; $def):
-    ((.colors.dark[$k] // .colors[$k].dark // .colors[$k].default // .colors[$k] // $def) | tostring);
+    ((.colors.dark[$k] // .colors[$k].dark // .colors[$k].default // .colors[$k]) | unwrap) as $v |
+    if ($v | type == "string" and test("^#[0-9a-fA-F]{6}$")) then $v else $def end;
   "BG_HEX=" + (pick("surface"; "#121113") | @sh),
   "SURF_HEX=" + (pick("surface_container"; "#1d1b1f") | @sh),
   "SURF_HIGH_HEX=" + (pick("surface_container_high"; "#27252a") | @sh),
   "SURF_HOV_HEX=" + (pick("surface_container_highest"; "#322f36") | @sh),
   "FG_HEX=" + (pick("on_surface"; "#e6e1e5") | @sh),
-  "MUTED_HEX=" + (pick("on_surface_variant"; "#a69fa8") | @sh),
+  "MUTED_HEX=" + (pick("on_surface_variant"; "#b8b1bc") | @sh),
   "ACCENT_HEX=" + (pick("primary"; "#d7c3d5") | @sh),
   "ACCENT_FG=" + (pick("on_primary"; "#1d181d") | @sh),
   "BLUE_HEX=" + (pick("secondary"; "#88a9d4") | @sh),
@@ -141,6 +173,14 @@ eval_lines="$(jq -r '
   "BORDER_HEX=" + (pick("outline"; "#908a94") | @sh)
 ' "$MATUGEN_JSON" 2>/dev/null || true)"
 eval "$eval_lines"
+
+# Enforce guaranteed WCAG readability for Dunst on dark/monochrome wallpapers
+DUNST_BG="$(ensure_dark_bg "$BG_HEX" "#141316")"
+DUNST_FG="$(ensure_contrast_hex "$FG_HEX" "$DUNST_BG" "9.0" "#f0ecf2")"
+DUNST_MUTED="$(ensure_contrast_hex "$MUTED_HEX" "$DUNST_BG" "5.5" "#cbc4cf")"
+DUNST_ACCENT="$(ensure_contrast_hex "$ACCENT_HEX" "$DUNST_BG" "4.0" "#d7c3d5")"
+DUNST_BLUE="$(ensure_contrast_hex "$BLUE_HEX" "$DUNST_BG" "4.0" "#9bb8dc")"
+DUNST_ALERT="$(ensure_contrast_hex "$ALERT_HEX" "$DUNST_BG" "4.0" "#f07167")"
 
 BG_RGB="$(hex_to_rgb_csv "$BG_HEX")"
 SURF_RGB="$(hex_to_rgb_csv "$SURF_HEX")"
@@ -172,7 +212,8 @@ ICON_THEME="Papirus-Dark"
 [ "$DO_FOLDERS" = true ] && ICON_THEME="$ICON_THEME_DYNAMIC"
 
 if [ "$DRY_RUN" = true ]; then
-  printf 'DRY_RUN ok: bg=%s surf=%s accent=%s fg=%s icon_theme=%s\n' "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$ICON_THEME"
+  printf 'DRY_RUN ok: bg=%s surf=%s accent=%s fg=%s dunst_bg=%s dunst_fg=%s dunst_muted=%s icon_theme=%s\n' \
+    "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$DUNST_BG" "$DUNST_FG" "$DUNST_MUTED" "$ICON_THEME"
   exit 0
 fi
 
@@ -405,29 +446,29 @@ write_file_atomic "$DUNST_THEME" <<EOF
 [global]
     font = ${FONT_FAMILY} 9.5
     corner_radius = ${BORDER_RADIUS}
-    frame_color = "${ACCENT_HEX}"
-    highlight = "${ACCENT_HEX}"
-    format = "<span size='85%' foreground='${MUTED_HEX}'>%a</span>\n<b>%s</b>\n%b"
+    frame_color = "${DUNST_ACCENT}"
+    highlight = "${DUNST_ACCENT}"
+    format = "<span size='85%' foreground='${DUNST_MUTED}'>%a</span>\n<span foreground='${DUNST_FG}'><b>%s</b></span>\n<span foreground='${DUNST_FG}'>%b</span>"
 
 [urgency_low]
-    background = "${BG_HEX}e8"
-    foreground = "${MUTED_HEX}"
-    frame_color = "${BLUE_HEX}"
-    highlight = "${BLUE_HEX}"
+    background = "${DUNST_BG}f0"
+    foreground = "${DUNST_FG}"
+    frame_color = "${DUNST_BLUE}"
+    highlight = "${DUNST_BLUE}"
     timeout = 5
 
 [urgency_normal]
-    background = "${BG_HEX}ec"
-    foreground = "${FG_HEX}"
-    frame_color = "${ACCENT_HEX}"
-    highlight = "${ACCENT_HEX}"
+    background = "${DUNST_BG}f4"
+    foreground = "${DUNST_FG}"
+    frame_color = "${DUNST_ACCENT}"
+    highlight = "${DUNST_ACCENT}"
     timeout = 7
 
 [urgency_critical]
-    background = "${BG_HEX}f2"
-    foreground = "${FG_HEX}"
-    frame_color = "${ALERT_HEX}"
-    highlight = "${ALERT_HEX}"
+    background = "${DUNST_BG}f8"
+    foreground = "${DUNST_FG}"
+    frame_color = "${DUNST_ALERT}"
+    highlight = "${DUNST_ALERT}"
     timeout = 0
 EOF
 mkdir -p "$DUNST_DROPIN_DIR"

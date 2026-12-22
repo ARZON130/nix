@@ -85,6 +85,34 @@ case "$cmd" in
     exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-control "$@"
     ;;
 
+  audio|mixer)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call audio toggle; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-audio "$@"
+    ;;
+
+  media|music)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call media toggle; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-media "$@"
+    ;;
+
+  clock|calendar)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call clock toggle; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-cal "$@"
+    ;;
+
+  notif|notifications)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call notif toggle; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-notif "$@"
+    ;;
+
   bluetooth)
     if [ "$SHELL_MODE" = "quickshell" ] && qs_call controlcentre openPage bluetooth; then
       exit 0
