@@ -13,7 +13,7 @@
   arzon.x11Legacy.enable = false;
 
   # Active Wayland desktop shell ("eww" = Waybar + Eww + Rofi; "quickshell" = Arzon Quickshell)
-  arzon.shell = "eww";
+  arzon.shell = "quickshell";
 
   # === Bootloader & Initrd ===
   boot.loader.systemd-boot.enable = true;
