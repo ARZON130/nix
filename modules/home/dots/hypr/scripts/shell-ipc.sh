@@ -160,15 +160,31 @@ case "$cmd" in
     exec rofi -show drun -theme "$HOME/.config/rofi/launcher.rasi"
     ;;
 
-  screenshot-menu)
+  screenshot-menu|shot)
     if [ "$SHELL_MODE" = "quickshell" ] && qs_call shot open; then
       exit 0
     fi
     exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-screenshot
     ;;
 
+  screenshot-smart)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call shot open; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/screenshot.sh" smart
+    ;;
+
   screenshot-instant)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call shot instant; then
+      exit 0
+    fi
     exec "$EWW_SCRIPTS/screenshot.sh" screen
+    ;;
+
+  edit|edit-widgets)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call edit toggle; then
+      exit 0
+    fi
     ;;
 
   reload)

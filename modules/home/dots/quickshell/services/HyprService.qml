@@ -9,6 +9,70 @@ Singleton {
 
     readonly property var workspaces: Hyprland.workspaces ? Hyprland.workspaces.values : []
     readonly property var monitors: Hyprland.monitors ? Hyprland.monitors.values : []
+    readonly property var toplevels: Hyprland.toplevels ? Hyprland.toplevels.values : []
+
+    readonly property string focusedMonitorName: {
+        for (let i = 0; i < root.monitors.length; i++) {
+            const m = root.monitors[i];
+            if (m && m.focused)
+                return m.name;
+        }
+        return root.monitors.length > 0 && root.monitors[0] ? root.monitors[0].name : "";
+    }
+
+    readonly property bool activeFullscreen: {
+        const t = Hyprland.activeToplevel;
+        if (!t || !t.lastIpcObject)
+            return false;
+        return !!t.lastIpcObject.fullscreen;
+    }
+
+    function toplevelsOnWorkspace(wsId) {
+        const list = [];
+        for (let i = 0; i < root.toplevels.length; i++) {
+            const t = root.toplevels[i];
+            if (!t)
+                continue;
+            const id = t.workspace ? t.workspace.id : (t.lastIpcObject && t.lastIpcObject.workspace ? t.lastIpcObject.workspace.id : 0);
+            if (id === wsId)
+                list.push(t);
+        }
+        return list;
+    }
+
+    function specialToplevels() {
+        const list = [];
+        for (let i = 0; i < root.toplevels.length; i++) {
+            const t = root.toplevels[i];
+            if (!t)
+                continue;
+            const ws = t.workspace || (t.lastIpcObject ? t.lastIpcObject.workspace : null);
+            const id = ws ? ws.id : 0;
+            const name = ws && ws.name ? String(ws.name) : "";
+            if (id < 0 || name.indexOf("special:") === 0)
+                list.push(t);
+        }
+        return list;
+    }
+
+    function focusWindow(addr) {
+        if (!addr)
+            return;
+        const a = String(addr);
+        Hyprland.dispatch("focuswindow address:" + (a.indexOf("0x") === 0 ? a : ("0x" + a)));
+    }
+
+    function closeWindow(addr) {
+        if (!addr)
+            return;
+        const a = String(addr);
+        Hyprland.dispatch("closewindow address:" + (a.indexOf("0x") === 0 ? a : ("0x" + a)));
+    }
+
+    function toggleSpecial(name) {
+        const clean = String(name || "term").replace(/^special:/, "");
+        Hyprland.dispatch("togglespecialworkspace " + clean);
+    }
 
     readonly property int activeWorkspaceId: {
         let fallback = 1;

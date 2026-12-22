@@ -36,7 +36,8 @@ while [ $# -gt 0 ]; do
     --json)      USE_EXISTING_JSON=true; shift ;;
     --no-folders) DO_FOLDERS=false; shift ;;
     --dry-run)   DRY_RUN=true; shift ;;
-    *) shift ;;
+    -*)          shift ;;
+    *)           [ -z "$WALLPAPER" ] && WALLPAPER="$1"; shift ;;
   esac
 done
 
