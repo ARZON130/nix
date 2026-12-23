@@ -3,6 +3,7 @@ singleton CavaService 1.0 CavaService.qml
 singleton HardwareService 1.0 HardwareService.qml
 singleton HyprService 1.0 HyprService.qml
 singleton MediaService 1.0 MediaService.qml
+singleton SoundService 1.0 SoundService.qml
 singleton ThemeBridge 1.0 ThemeBridge.qml
 singleton WallpaperService 1.0 WallpaperService.qml
 singleton WeatherService 1.0 WeatherService.qml

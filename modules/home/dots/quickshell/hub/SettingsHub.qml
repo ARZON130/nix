@@ -54,9 +54,9 @@ FloatingWindow {
         { id: "appearance", group: "LOOK & FEEL", icon: "󰏘", label: "Appearance & Theme", keywords: "color palette wallpaper glass blur radius nautilus folders matugen" },
         { id: "bar",        group: "LOOK & FEEL", icon: "󰕮", label: "Top Bar",            keywords: "bar islands capsule full top bottom height margin clock" },
         { id: "launcher",   group: "WORKFLOW",    icon: "󰀻", label: "Launcher & Drawer",  keywords: "launcher rofi classic dock drawer wallpaper carousel" },
-        { id: "widgets",    group: "WORKFLOW",    icon: "󰐰", label: "Widgets & Cava",     keywords: "desktop widgets cava visualizer edit mode clock media calendar" },
+        { id: "widgets",    group: "WORKFLOW",    icon: "󰐰", label: "Widgets & Cava",     keywords: "desktop widgets cava visualizer edit mode clock analog media calendar system notes resize" },
         { id: "weather",    group: "WORKFLOW",    icon: "󰖕", label: "Clock & Weather",    keywords: "clock 24h seconds weather sao luis open meteo city coordinates" },
-        { id: "hardware",   group: "SYSTEM",      icon: "󰕾", label: "Audio & Huion",      keywords: "audio boost 150 mixer media huion drawing tablet rotation" },
+        { id: "hardware",   group: "SYSTEM",      icon: "󰕾", label: "Audio, Sounds & Huion", keywords: "audio boost 150 mixer media sounds notifications rec recording huion drawing tablet rotation" },
         { id: "shot",       group: "SYSTEM",      icon: "󰹑", label: "Screenshots",        keywords: "screenshot capture freeze annotate instant print copy save" }
     ]
 
@@ -566,7 +566,7 @@ FloatingWindow {
                                     onMoved: (v) => {
                                         const r = Math.round(v);
                                         Prefs.set("cornerRadius", r);
-                                        HyprService.dispatch("keyword decoration:rounding " + r);
+                                        Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", String(r)]);
                                     }
                                 }
 
@@ -929,10 +929,18 @@ FloatingWindow {
                                 }
 
                                 ToggleRow {
-                                    title: "Clock Widget"
+                                    title: "Digital Clock Widget"
                                     prefKey: "widgetClock"
                                     checked: Prefs.widgetClock
                                     onToggled: Prefs.set("widgetClock", !Prefs.widgetClock)
+                                }
+
+                                ToggleRow {
+                                    title: "Analog Clock Widget"
+                                    desc: "Rounded square dial with fluid hands (Lucid style)"
+                                    prefKey: "widgetAnalogClock"
+                                    checked: Prefs.widgetAnalogClock
+                                    onToggled: Prefs.set("widgetAnalogClock", !Prefs.widgetAnalogClock)
                                 }
 
                                 ToggleRow {
@@ -944,6 +952,7 @@ FloatingWindow {
 
                                 ToggleRow {
                                     title: "Media Widget"
+                                    desc: "Cover art, transport controls & live progress wave"
                                     prefKey: "widgetMedia"
                                     checked: Prefs.widgetMedia
                                     onToggled: Prefs.set("widgetMedia", !Prefs.widgetMedia)
@@ -961,6 +970,22 @@ FloatingWindow {
                                     prefKey: "widgetCalendar"
                                     checked: Prefs.widgetCalendar
                                     onToggled: Prefs.set("widgetCalendar", !Prefs.widgetCalendar)
+                                }
+
+                                ToggleRow {
+                                    title: "System Monitor Widget"
+                                    desc: "Live CPU, RAM, Disk & GPU circular rings"
+                                    prefKey: "widgetSystem"
+                                    checked: Prefs.widgetSystem
+                                    onToggled: Prefs.set("widgetSystem", !Prefs.widgetSystem)
+                                }
+
+                                ToggleRow {
+                                    title: "Quick Notes Widget"
+                                    desc: "Persistent editable scratchpad on desktop"
+                                    prefKey: "widgetNotes"
+                                    checked: Prefs.widgetNotes
+                                    onToggled: Prefs.set("widgetNotes", !Prefs.widgetNotes)
                                 }
 
                                 ToggleRow {
@@ -986,7 +1011,7 @@ FloatingWindow {
                                     spacing: 8
                                     Chip {
                                         icon: "󰑐"
-                                        label: "Reset Widget Positions"
+                                        label: "Reset Positions & Sizes"
                                         onClicked: Prefs.resetWidgetPositions()
                                     }
                                 }
@@ -1155,7 +1180,7 @@ FloatingWindow {
                         spacing: 12
 
                         Text {
-                            text: "Audio, Media & Huion"
+                            text: "Audio, Sounds & Huion"
                             font.family: Theme.fontFamily
                             font.pixelSize: 20
                             font.weight: Font.Bold
@@ -1178,10 +1203,28 @@ FloatingWindow {
                                     onToggled: AudioService.toggleBoost()
                                 }
 
+                                ToggleRow {
+                                    title: "Notification Sounds"
+                                    desc: "Plays a subtle chime for real incoming notifications (muted in DND)"
+                                    prefKey: "soundNotif"
+                                    checked: Prefs.soundNotif
+                                    onToggled: Prefs.set("soundNotif", !Prefs.soundNotif)
+                                }
+
+                                ToggleRow {
+                                    title: "Screen Recording Sounds"
+                                    desc: "Plays distinct tones when screen recording starts and stops"
+                                    prefKey: "soundRec"
+                                    checked: Prefs.soundRec
+                                    onToggled: Prefs.set("soundRec", !Prefs.soundRec)
+                                }
+
                                 Row {
                                     spacing: 8
                                     Chip { icon: "󰕾"; label: "Open Audio Mixer"; onClicked: win.openAudioMixer() }
                                     Chip { icon: "󰎈"; label: "Open My Music"; onClicked: win.openMediaPlayer() }
+                                    Chip { icon: "󰂚"; label: "Test Notify"; onClicked: SoundService.preview("notify") }
+                                    Chip { icon: "󰑋"; label: "Test Rec"; onClicked: SoundService.preview("rec-start") }
                                 }
                             }
                         }

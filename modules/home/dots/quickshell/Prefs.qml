@@ -27,17 +27,36 @@ Singleton {
         weatherLat: -2.5307,
         weatherLon: -44.3068,
         launcherMode: "classic",
+        wallpaperViewMode: "carousel",
         dynamicFolders: true,
+        notifMode: "popups",
+        soundNotif: true,
+        soundRec: true,
         cavaEnabled: true,
         cavaBars: 32,
         widgetsEnabled: false,
         widgetClock: true,
+        widgetAnalogClock: false,
         widgetWeather: true,
-        widgetCalendar: false,
         widgetMedia: true,
         widgetCava: true,
+        widgetCalendar: false,
+        widgetSystem: false,
+        widgetNotes: false,
+        widgetNotesText: "",
         screenshotCopy: true,
         screenshotSave: true
+    })
+
+    readonly property var defaultWidgetGeoms: ({
+        clock:       { x: 40,  y: 76,  w: 280, h: 112, minW: 190, minH: 84,  maxW: 520, maxH: 240 },
+        analogClock: { x: 344, y: 76,  w: 196, h: 196, minW: 140, minH: 140, maxW: 360, maxH: 360 },
+        weather:     { x: 40,  y: 204, w: 280, h: 136, minW: 210, minH: 108, maxW: 480, maxH: 260 },
+        media:       { x: 40,  y: 356, w: 300, h: 144, minW: 240, minH: 118, maxW: 520, maxH: 240 },
+        cava:        { x: 40,  y: 516, w: 300, h: 100, minW: 200, minH: 72,  maxW: 640, maxH: 240 },
+        calendar:    { x: 344, y: 288, w: 256, h: 224, minW: 216, minH: 196, maxW: 420, maxH: 380 },
+        system:      { x: 616, y: 76,  w: 312, h: 138, minW: 244, minH: 112, maxW: 520, maxH: 220 },
+        notes:       { x: 616, y: 230, w: 280, h: 196, minW: 200, minH: 120, maxW: 520, maxH: 420 }
     })
 
     // Bar appearance & layout
@@ -59,28 +78,41 @@ Singleton {
     property real weatherLat: -2.5307
     property real weatherLon: -44.3068
 
-    // Launcher / Drawer mode ("classic" -> Rofi / standalone, "dock-drawer" -> unified bottom drawer)
+    // Launcher / Wallpaper Picker
     property string launcherMode: "classic"
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
+    property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
 
     // Dynamic Nautilus folder icon tinting
     property bool dynamicFolders: true
+
+    // Notifications & Sounds
+    property string notifMode: "popups"             // "popups" | "panel" | "dnd"
+    property bool soundNotif: true
+    property bool soundRec: true
 
     // Audio visualizer (Cava) & Desktop Widgets
     property bool cavaEnabled: true
     property int cavaBars: 32
     property bool widgetsEnabled: false
     property bool widgetClock: true
+    property bool widgetAnalogClock: false
     property bool widgetWeather: true
-    property bool widgetCalendar: false
     property bool widgetMedia: true
     property bool widgetCava: true
+    property bool widgetCalendar: false
+    property bool widgetSystem: false
+    property bool widgetNotes: false
+    property string widgetNotesText: ""
     property var widgetPositions: ({
-        clock:    { x: 40,  y: 76  },
-        weather:  { x: 40,  y: 204 },
-        media:    { x: 40,  y: 356 },
-        cava:     { x: 40,  y: 492 },
-        calendar: { x: 344, y: 76  }
+        clock:       { x: 40,  y: 76,  w: 280, h: 112 },
+        analogClock: { x: 344, y: 76,  w: 196, h: 196 },
+        weather:     { x: 40,  y: 204, w: 280, h: 136 },
+        media:       { x: 40,  y: 356, w: 300, h: 144 },
+        cava:        { x: 40,  y: 516, w: 300, h: 100 },
+        calendar:    { x: 344, y: 288, w: 256, h: 224 },
+        system:      { x: 616, y: 76,  w: 312, h: 138 },
+        notes:       { x: 616, y: 230, w: 280, h: 196 }
     })
 
     // Screenshot preferences
@@ -116,30 +148,54 @@ Singleton {
         return root[key] === root.defaults[key];
     }
 
-    function widgetPos(id) {
+    function widgetBounds(id) {
+        const d = root.defaultWidgetGeoms[id];
+        if (d)
+            return d;
+        return { x: 40, y: 80, w: 280, h: 120, minW: 180, minH: 80, maxW: 520, maxH: 360 };
+    }
+
+    function widgetGeom(id) {
+        const b = root.widgetBounds(id);
         const p = root.widgetPositions && root.widgetPositions[id];
-        if (p && typeof p.x === "number" && typeof p.y === "number")
-            return p;
-        return { x: 40, y: 80 };
+        const x = (p && typeof p.x === "number") ? Math.round(p.x) : b.x;
+        const y = (p && typeof p.y === "number") ? Math.round(p.y) : b.y;
+        const w = (p && typeof p.w === "number") ? Math.max(b.minW, Math.min(b.maxW, Math.round(p.w))) : b.w;
+        const h = (p && typeof p.h === "number") ? Math.max(b.minH, Math.min(b.maxH, Math.round(p.h))) : b.h;
+        return { x: x, y: y, w: w, h: h };
+    }
+
+    function widgetPos(id) {
+        return root.widgetGeom(id);
     }
 
     function setWidgetPos(id, nx, ny) {
+        const cur = root.widgetGeom(id);
+        root.setWidgetGeom(id, nx, ny, cur.w, cur.h);
+    }
+
+    function setWidgetGeom(id, nx, ny, nw, nh) {
+        const b = root.widgetBounds(id);
         const next = {};
         for (const k in root.widgetPositions)
             next[k] = root.widgetPositions[k];
-        next[id] = { x: Math.max(8, Math.round(nx)), y: Math.max(48, Math.round(ny)) };
+        next[id] = {
+            x: Math.max(8, Math.round(nx)),
+            y: Math.max(48, Math.round(ny)),
+            w: Math.max(b.minW, Math.min(b.maxW, Math.round(nw))),
+            h: Math.max(b.minH, Math.min(b.maxH, Math.round(nh)))
+        };
         root.widgetPositions = next;
         saveDebounce.restart();
     }
 
     function resetWidgetPositions() {
-        root.widgetPositions = {
-            clock:    { x: 40,  y: 76  },
-            weather:  { x: 40,  y: 204 },
-            media:    { x: 40,  y: 356 },
-            cava:     { x: 40,  y: 492 },
-            calendar: { x: 344, y: 76  }
-        };
+        const next = {};
+        for (const k in root.defaultWidgetGeoms) {
+            const d = root.defaultWidgetGeoms[k];
+            next[k] = { x: d.x, y: d.y, w: d.w, h: d.h };
+        }
+        root.widgetPositions = next;
         saveDebounce.restart();
     }
 
@@ -166,15 +222,23 @@ Singleton {
             weatherLon: root.weatherLon,
             launcherMode: root.launcherMode,
             wallpaperDir: root.wallpaperDir,
+            wallpaperViewMode: root.wallpaperViewMode,
             dynamicFolders: root.dynamicFolders,
+            notifMode: root.notifMode,
+            soundNotif: root.soundNotif,
+            soundRec: root.soundRec,
             cavaEnabled: root.cavaEnabled,
             cavaBars: root.cavaBars,
             widgetsEnabled: root.widgetsEnabled,
             widgetClock: root.widgetClock,
+            widgetAnalogClock: root.widgetAnalogClock,
             widgetWeather: root.widgetWeather,
             widgetCalendar: root.widgetCalendar,
             widgetMedia: root.widgetMedia,
             widgetCava: root.widgetCava,
+            widgetSystem: root.widgetSystem,
+            widgetNotes: root.widgetNotes,
+            widgetNotesText: root.widgetNotesText,
             widgetPositions: root.widgetPositions,
             screenshotDir: root.screenshotDir,
             screenshotCopy: root.screenshotCopy,
@@ -215,8 +279,16 @@ Singleton {
             root.launcherMode = obj.launcherMode;
         if (typeof obj.wallpaperDir === "string" && obj.wallpaperDir.trim() !== "")
             root.wallpaperDir = obj.wallpaperDir.trim();
+        if (obj.wallpaperViewMode === "carousel" || obj.wallpaperViewMode === "grid" || obj.wallpaperViewMode === "list")
+            root.wallpaperViewMode = obj.wallpaperViewMode;
         if (typeof obj.dynamicFolders === "boolean")
             root.dynamicFolders = obj.dynamicFolders;
+        if (obj.notifMode === "popups" || obj.notifMode === "panel" || obj.notifMode === "dnd")
+            root.notifMode = obj.notifMode;
+        if (typeof obj.soundNotif === "boolean")
+            root.soundNotif = obj.soundNotif;
+        if (typeof obj.soundRec === "boolean")
+            root.soundRec = obj.soundRec;
         if (typeof obj.cavaEnabled === "boolean")
             root.cavaEnabled = obj.cavaEnabled;
         if (typeof obj.cavaBars === "number")
@@ -225,6 +297,8 @@ Singleton {
             root.widgetsEnabled = obj.widgetsEnabled;
         if (typeof obj.widgetClock === "boolean")
             root.widgetClock = obj.widgetClock;
+        if (typeof obj.widgetAnalogClock === "boolean")
+            root.widgetAnalogClock = obj.widgetAnalogClock;
         if (typeof obj.widgetWeather === "boolean")
             root.widgetWeather = obj.widgetWeather;
         if (typeof obj.widgetCalendar === "boolean")
@@ -233,8 +307,30 @@ Singleton {
             root.widgetMedia = obj.widgetMedia;
         if (typeof obj.widgetCava === "boolean")
             root.widgetCava = obj.widgetCava;
-        if (obj.widgetPositions && typeof obj.widgetPositions === "object")
-            root.widgetPositions = obj.widgetPositions;
+        if (typeof obj.widgetSystem === "boolean")
+            root.widgetSystem = obj.widgetSystem;
+        if (typeof obj.widgetNotes === "boolean")
+            root.widgetNotes = obj.widgetNotes;
+        if (typeof obj.widgetNotesText === "string")
+            root.widgetNotesText = obj.widgetNotesText;
+        if (obj.widgetPositions && typeof obj.widgetPositions === "object") {
+            const merged = {};
+            for (const k in root.defaultWidgetGeoms) {
+                const d = root.defaultWidgetGeoms[k];
+                const saved = obj.widgetPositions[k];
+                if (saved && typeof saved === "object") {
+                    merged[k] = {
+                        x: typeof saved.x === "number" ? Math.round(saved.x) : d.x,
+                        y: typeof saved.y === "number" ? Math.round(saved.y) : d.y,
+                        w: typeof saved.w === "number" ? Math.max(d.minW, Math.min(d.maxW, Math.round(saved.w))) : d.w,
+                        h: typeof saved.h === "number" ? Math.max(d.minH, Math.min(d.maxH, Math.round(saved.h))) : d.h
+                    };
+                } else {
+                    merged[k] = { x: d.x, y: d.y, w: d.w, h: d.h };
+                }
+            }
+            root.widgetPositions = merged;
+        }
         if (typeof obj.screenshotDir === "string" && obj.screenshotDir.trim() !== "")
             root.screenshotDir = obj.screenshotDir.trim();
         if (typeof obj.screenshotCopy === "boolean")

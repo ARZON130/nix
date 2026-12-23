@@ -3,7 +3,8 @@ import ".."
 import "../ui"
 import "../services"
 
-// System status cluster: live PipeWire volume (Boost-aware) + Control Center + Power trigger.
+// System status cluster: live PipeWire volume (Boost-aware) + Control Center + Power trigger
+// with smooth hover/press micro-animations.
 Pill {
     id: root
 
@@ -27,7 +28,12 @@ Pill {
             width: volRow.implicitWidth + 12
             height: 24
             radius: Theme.radiusPill
-            color: volMa.containsMouse ? Theme.bgHover : "transparent"
+            color: volMa.pressed ? Theme.accentTint : (volMa.containsMouse ? Theme.bgHover : "transparent")
+            scale: volMa.pressed ? 0.93 : (volMa.containsMouse ? 1.04 : 1.0)
+
+            Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
             Row {
                 id: volRow
@@ -39,6 +45,7 @@ Pill {
                     size: 14
                     color: root.muted || root.over100 ? Theme.error : Theme.tertiary
                     text: root.muted ? "󰝟" : (root.volPct < 35 ? "󰕿" : (root.volPct < 75 ? "󰖀" : "󰕾"))
+                    Behavior on color { ColorAnimation { duration: 150 } }
                 }
 
                 Text {
@@ -48,6 +55,7 @@ Pill {
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     color: root.muted || root.over100 ? Theme.error : Theme.text
+                    Behavior on color { ColorAnimation { duration: 150 } }
                 }
             }
 
@@ -74,7 +82,11 @@ Pill {
             width: 26
             height: 24
             radius: Theme.radiusPill
-            color: ccMa.containsMouse ? Theme.bgHover : "transparent"
+            color: ccMa.pressed ? Theme.accentTint : (ccMa.containsMouse ? Theme.bgHover : "transparent")
+            scale: ccMa.pressed ? 0.90 : (ccMa.containsMouse ? 1.08 : 1.0)
+
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
             Icon {
                 anchors.centerIn: parent
@@ -103,7 +115,11 @@ Pill {
             width: 26
             height: 24
             radius: Theme.radiusPill
-            color: pwrMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
+            color: pwrMa.pressed ? Theme.alpha(Theme.error, 0.34) : (pwrMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent")
+            scale: pwrMa.pressed ? 0.90 : (pwrMa.containsMouse ? 1.08 : 1.0)
+
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
             Icon {
                 anchors.centerIn: parent

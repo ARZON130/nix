@@ -387,10 +387,10 @@ PopupSurface {
                 // Row 3 Left: Do Not Disturb
                 QuickTile {
                     width: parent.tileW
-                    icon: HardwareService.dndPaused ? "󰂛" : "󰂚"
+                    icon: Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚")
                     title: "Do Not Disturb"
-                    subtitle: HardwareService.dndPaused ? "Silenced" : "Active"
-                    active: HardwareService.dndPaused
+                    subtitle: Prefs.notifMode === "dnd" ? "Silenced" : (Prefs.notifMode === "panel" ? "Panel only" : "Active")
+                    active: Prefs.notifMode === "dnd"
                     onClicked: HardwareService.toggleDnd()
                 }
 

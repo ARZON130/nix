@@ -3,13 +3,14 @@ import ".."
 import "../ui"
 import "../services"
 
-// Notification history & Do Not Disturb popup backed by dunstctl / notif-ctl.sh.
+// Notification history & delivery mode popup ("Popups" | "Só no painel" | "DND")
+// backed by dunstctl with OSD spam filtering.
 PopupSurface {
     id: root
 
     align: "right"
-    panelWidth: 360
-    panelHeight: 460
+    panelWidth: 372
+    panelHeight: 492
     layerNamespace: "arzon-qs-notif"
 
     onOpenChanged: HardwareService.notifOpen = root.open
@@ -19,62 +20,76 @@ PopupSurface {
         spacing: 10
 
         // Header
-        Row {
+        Item {
             width: parent.width
             height: 28
-            spacing: 8
 
-            Icon {
+            Row {
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: HardwareService.dndPaused ? "󰂛" : "󰂚"
-                size: 16
-                color: HardwareService.dndPaused ? Theme.warning : Theme.accent
-            }
+                spacing: 8
 
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Notifications"
-                font.family: Theme.fontFamily
-                font.pixelSize: 15
-                font.weight: Font.Bold
-                color: Theme.text
-            }
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚")
+                    size: 16
+                    color: Prefs.notifMode === "dnd" ? Theme.warning : (Prefs.notifMode === "panel" ? Theme.tertiary : Theme.accent)
+                }
 
-            Item {
-                width: Math.max(8, parent.width - 252)
-                height: 1
-            }
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "DND"
-                font.family: Theme.fontFamily
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                color: Theme.subtext
-            }
-
-            Switch {
-                anchors.verticalCenter: parent.verticalCenter
-                checked: HardwareService.dndPaused
-                activeColor: Theme.warning
-                onToggled: HardwareService.toggleDnd()
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Notifications"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
             }
 
             Chip {
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 icon: "󰎟"
+                label: "Limpar"
+                fontSize: 11
                 chipHeight: 26
-                padX: 7
+                padX: 8
                 onClicked: HardwareService.clearNotifs()
             }
+        }
+
+        // Delivery mode segmented switcher: Popups na tela | Só no painel | DND
+        Tabs {
+            width: parent.width
+            height: 32
+            currentId: Prefs.notifMode
+            tabs: [
+                { id: "popups", label: "Na tela",      icon: "󰂚" },
+                { id: "panel",  label: "Só no painel", icon: "󰂞" },
+                { id: "dnd",    label: "DND",          icon: "󰂛" }
+            ]
+            onSelected: (mode) => HardwareService.setNotifMode(mode)
+        }
+
+        // Mode explanation hint
+        Text {
+            width: parent.width
+            text: Prefs.notifMode === "popups"
+                ? "Banners aparecem na tela e ficam salvos aqui."
+                : (Prefs.notifMode === "panel"
+                    ? "Banners ocultos na tela; avisos continuam registrados aqui."
+                    : "Não Perturbar ativo: banners e sons silenciados.")
+            font.family: Theme.fontFamily
+            font.pixelSize: 10
+            color: Theme.subtext
+            elide: Text.ElideRight
         }
 
         // Empty state
         Card {
             visible: HardwareService.notifications.length === 0
             width: parent.width
-            height: parent.height - 42
+            height: parent.height - 96
             padX: 16
             padY: 20
 
@@ -84,14 +99,15 @@ PopupSurface {
 
                 Icon {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: HardwareService.dndPaused ? "󰂛" : "󰂚"
+                    text: Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚")
                     size: 28
                     color: Theme.subtext
                 }
 
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: HardwareService.dndPaused ? "Do Not Disturb enabled" : "All caught up"
+                    text: Prefs.notifMode === "dnd" ? "Do Not Disturb enabled"
+                        : (Prefs.notifMode === "panel" ? "Silencioso na tela · Nenhuma pendente" : "All caught up")
                     font.family: Theme.fontFamily
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -104,13 +120,14 @@ PopupSurface {
         ListView {
             visible: HardwareService.notifications.length > 0
             width: parent.width
-            height: parent.height - 42
+            height: parent.height - 96
             clip: true
             spacing: 7
             boundsBehavior: Flickable.StopAtBounds
             model: HardwareService.notifications
 
             delegate: Card {
+                id: notifCard
                 required property var modelData
                 width: ListView.view.width
                 padX: 11
@@ -126,11 +143,11 @@ PopupSurface {
 
                         Text {
                             width: parent.width - 26
-                            text: modelData.app || "System"
+                            text: notifCard.modelData.app || "System"
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
                             font.weight: Font.Bold
-                            color: modelData.urgency === "CRITICAL" ? Theme.error : Theme.accent
+                            color: notifCard.modelData.urgency === "CRITICAL" ? Theme.error : Theme.accent
                             elide: Text.ElideRight
                         }
 
@@ -142,15 +159,15 @@ PopupSurface {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: HardwareService.removeNotif(modelData.id)
+                                onClicked: HardwareService.removeNotif(notifCard.modelData.id)
                             }
                         }
                     }
 
                     Text {
-                        visible: !!modelData.summary && modelData.summary !== ""
+                        visible: !!notifCard.modelData.summary && notifCard.modelData.summary !== ""
                         width: parent.width
-                        text: modelData.summary || ""
+                        text: notifCard.modelData.summary || ""
                         font.family: Theme.fontFamily
                         font.pixelSize: 12
                         font.weight: Font.Bold
@@ -161,9 +178,9 @@ PopupSurface {
                     }
 
                     Text {
-                        visible: !!modelData.body && modelData.body !== ""
+                        visible: !!notifCard.modelData.body && notifCard.modelData.body !== ""
                         width: parent.width
-                        text: modelData.body || ""
+                        text: notifCard.modelData.body || ""
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                         color: Theme.subtext

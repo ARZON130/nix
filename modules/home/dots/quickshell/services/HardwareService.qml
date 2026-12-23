@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import ".."
 
 // Hardware gauges (CPU, RAM, Disk, GPU/Temp), Control Center state (Brightness, Night Light,
 // Huion Drawing Mode, Recording, Bluetooth) and Dunst Notifications/DND bridge.
@@ -19,10 +20,11 @@ Singleton {
     readonly property string replayCtl: ewwScripts + "/replay-ctl.sh"
     readonly property string clipboardScript: ewwScripts + "/clipboard-picker.sh"
 
-    // Demand flags (only poll heavy telemetry while panels are open!)
+    // Demand flags (only poll heavy telemetry while panels or desktop system widget are open!)
     property bool ccOpen: false
     property bool btOpen: false
     property bool notifOpen: false
+    property bool sysWidgetActive: false
     property bool draggingBrightness: false
 
     // 4 Desktop hardware gauges (CPU, RAM, Disk, GPU/Temp)
@@ -76,13 +78,22 @@ Singleton {
     property string btActiveName: "Off"
     property var btDevices: []
 
-    // Notifications & DND (dunstctl)
+    // Notifications & DND (dunstctl + Popups / Panel-only / DND modes)
     property bool dndPaused: false
     property int notifCount: 0
+    property int notifWaiting: 0
     property var notifications: []
+    property int _lastNotifId: -1
+    property bool _notifsBooted: false
+    property bool _recBooted: false
 
     property real _prevCpuTotal: 0
     property real _prevCpuIdle: 0
+
+    onSysWidgetActiveChanged: {
+        if (root.sysWidgetActive)
+            root.refreshHardware();
+    }
 
     onCcOpenChanged: {
         if (root.ccOpen) {
@@ -105,10 +116,11 @@ Singleton {
         id: hwTimer
         interval: 2200
         repeat: true
-        running: root.ccOpen
+        running: root.ccOpen || root.sysWidgetActive
         onTriggered: {
             root.refreshHardware();
-            root.refreshControl();
+            if (root.ccOpen)
+                root.refreshControl();
         }
     }
 
@@ -274,6 +286,7 @@ Singleton {
                     return;
                 const parts = raw.split(/\s+/);
                 const active = parts[0] === "1";
+                const wasRec = root.recOn;
                 if (active) {
                     const startEpoch = parseInt(parts[1], 10) || 0;
                     const nowEpoch = parseInt(parts[2], 10) || Math.floor(Date.now() / 1000);
@@ -287,6 +300,13 @@ Singleton {
                     root._recStartEpoch = 0;
                     root.recSub = "Ready · 60fps";
                 }
+                if (root._recBooted && active !== wasRec) {
+                    if (active)
+                        SoundService.playRecStart();
+                    else
+                        SoundService.playRecStop();
+                }
+                root._recBooted = true;
             }
         }
     }
@@ -357,24 +377,32 @@ Singleton {
         }
     }
 
-    // Dunst notifications & DND
+    // Dunst notifications & DND (filters out transient OSD / volume / brightness / countdown spam)
     Process {
         id: notifProc
         command: [
             "sh", "-c",
-            "if ! command -v dunstctl >/dev/null 2>&1; then printf '{\"paused\":false,\"count\":0,\"items\":[]}\\n'; exit 0; fi; " +
+            "if ! command -v dunstctl >/dev/null 2>&1; then printf '{\"paused\":false,\"waiting\":0,\"count\":0,\"items\":[]}\\n'; exit 0; fi; " +
             "p=$(timeout 1 dunstctl is-paused 2>/dev/null || echo false); " +
+            "w=$(timeout 1 dunstctl count waiting 2>/dev/null | tr -dc '0-9' || echo 0); [ -z \"$w\" ] && w=0; " +
             "h=$(timeout 1.5 dunstctl history 2>/dev/null || echo '{}'); " +
             "[ -z \"$h\" ] && h='{}'; " +
-            "jq -cn --arg p \"$p\" --argjson h \"$h\" '" +
-            "  (($h.data[0] // []) | map({" +
+            "jq -cn --arg p \"$p\" --argjson w \"$w\" --argjson h \"$h\" '" +
+            "  def is_osd: " +
+            "    ((.appname.data // \"\") | ascii_downcase) as $a | " +
+            "    ((.summary.data // \"\") | ascii_downcase) as $s | " +
+            "    ((.stack_tag.data // \"\") | ascii_downcase) as $t | " +
+            "    ($a | test(\"^(osd|volume|brightness|backlight|arzon-osd|swayosd|avizo|wob|caps|kbd)$\")) or " +
+            "    ($t | test(\"osd|volume|brightness|backlight\")) or " +
+            "    ($s | test(\"(brightness|brilho|volume|muted|unmuted|capturing in [0-9]|recording in [0-9]|^osd)\")); " +
+            "  (($h.data[0] // []) | map(select(is_osd | not)) | map({" +
             "    id: (.id.data // 0), " +
             "    app: (.appname.data // \"System\"), " +
             "    summary: (.summary.data // \"\"), " +
             "    body: (.body.data // \"\"), " +
             "    urgency: (.urgency.data // \"NORMAL\")" +
             "  }) | .[0:25]) as $items | " +
-            "  {paused: ($p == \"true\"), count: ($items | length), items: $items}'"
+            "  {paused: ($p == \"true\"), waiting: $w, count: ($items | length), items: $items}'"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -384,9 +412,18 @@ Singleton {
                 try {
                     const o = JSON.parse(raw);
                     root.dndPaused = !!o.paused;
-                    root.notifCount = o.count || 0;
-                    if (Array.isArray(o.items))
-                        root.notifications = o.items;
+                    root.notifWaiting = o.waiting || 0;
+                    const items = Array.isArray(o.items) ? o.items : [];
+                    root.notifications = items;
+                    root.notifCount = items.length + (Prefs.notifMode === "panel" ? root.notifWaiting : 0);
+
+                    const topId = items.length > 0 ? (items[0].id || 0) : -1;
+                    if (root._notifsBooted && topId > 0 && topId !== root._lastNotifId && topId > root._lastNotifId) {
+                        SoundService.playNotify();
+                    }
+                    if (topId > 0)
+                        root._lastNotifId = Math.max(root._lastNotifId, topId);
+                    root._notifsBooted = true;
                 } catch (e) {
                 }
             }
@@ -416,7 +453,7 @@ Singleton {
     function setBrightness(val) {
         const clamped = Math.max(5, Math.min(100, Math.round(val)));
         root.brightness = clamped;
-        Quickshell.execDetached([root.controlCtl, "brightness-set", String(clamped)]);
+        Quickshell.execDetached([root.controlCtl, "brightness-set", String(clamped), "--no-osd"]);
     }
 
     function toggleNightLight() {
@@ -494,10 +531,37 @@ Singleton {
         Quickshell.execDetached([root.controlCtl, "net-config"]);
     }
 
-    function toggleDnd() {
-        root.dndPaused = !root.dndPaused;
-        Quickshell.execDetached([root.notifCtlScript, "dnd-toggle"]);
+    function setNotifMode(mode) {
+        if (mode !== "popups" && mode !== "panel" && mode !== "dnd")
+            return;
+        Prefs.set("notifMode", mode);
+        const shouldPause = (mode === "panel" || mode === "dnd");
+        root.dndPaused = shouldPause;
+        Quickshell.execDetached(["sh", "-c", "command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused \"$1\" >/dev/null 2>&1 || true", "arzon-dunst", shouldPause ? "true" : "false"]);
         postActionTimer.restart();
+    }
+
+    function cycleNotifMode() {
+        const order = ["popups", "panel", "dnd"];
+        const idx = order.indexOf(Prefs.notifMode);
+        root.setNotifMode(order[(idx + 1) % order.length]);
+    }
+
+    function toggleDnd() {
+        if (Prefs.notifMode === "dnd")
+            root.setNotifMode("popups");
+        else
+            root.setNotifMode("dnd");
+    }
+
+    Connections {
+        target: Prefs
+        function onLoadedChanged() {
+            if (Prefs.loaded) {
+                const shouldPause = (Prefs.notifMode === "panel" || Prefs.notifMode === "dnd");
+                Quickshell.execDetached(["sh", "-c", "command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused \"$1\" >/dev/null 2>&1 || true", "arzon-dunst", shouldPause ? "true" : "false"]);
+            }
+        }
     }
 
     function clearNotifs() {

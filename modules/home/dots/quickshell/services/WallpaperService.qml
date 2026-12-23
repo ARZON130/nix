@@ -5,8 +5,8 @@ import Quickshell
 import Quickshell.Io
 import ".."
 
-// Scans ~/Pictures/Wallpapers and applies wallpapers cleanly via awww + apply-palette.sh
-// (NEVER calls eww-wayland/scripts/settings-ctl.sh so legacy Waybar is never relaunched).
+// Scans ~/Pictures/Wallpapers (with cached ffprobe dimensions for List view)
+// and applies wallpapers cleanly via awww + ThemeBridge.applyWallpaper().
 Singleton {
     id: root
 
@@ -28,9 +28,23 @@ Singleton {
         root.scanning = true;
         scanProc.command = [
             "sh", "-c",
-            "dir=\"$1\"; [ -d \"$dir\" ] || { printf '[]\\n'; exit 0; }; " +
+            "dir=\"$1\"; cache='/tmp/arzon-qs-wp-dims.tsv'; " +
+            "[ -d \"$dir\" ] || { printf '[]\\n'; exit 0; }; " +
+            "touch \"$cache\" 2>/dev/null || true; " +
+            "has_ffp=0; command -v ffprobe >/dev/null 2>&1 && has_ffp=1; " +
+            "tmp_new=\"${cache}.tmp.$$\"; : > \"$tmp_new\"; " +
             "find \"$dir\" -maxdepth 2 -type f \\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.bmp' \\) | LC_ALL=C sort | " +
-            "jq -R -s 'split(\"\\n\") | map(select(length > 0)) | map({path: ., name: (split(\"/\") | last | sub(\"\\\\.[^.]+$\"; \"\"))})'",
+            "while IFS= read -r p; do " +
+            "  dims=''; " +
+            "  dims=$(awk -F'\\t' -v k=\"$p\" '$1==k {print $2; exit}' \"$cache\" 2>/dev/null || true); " +
+            "  if [ -z \"$dims\" ] && [ \"$has_ffp\" = '1' ]; then " +
+            "    dims=$(timeout 1 ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 \"$p\" 2>/dev/null | head -n 1 || true); " +
+            "    case \"$dims\" in [0-9]*x[0-9]*) ;; *) dims='' ;; esac; " +
+            "  fi; " +
+            "  [ -n \"$dims\" ] && printf '%s\\t%s\\n' \"$p\" \"$dims\" >> \"$tmp_new\"; " +
+            "  printf '%s\\t%s\\n' \"$p\" \"$dims\"; " +
+            "done | jq -R -s 'split(\"\\n\") | map(select(length > 0)) | map(split(\"\\t\") | {path: .[0], name: (.[0] | split(\"/\") | last | sub(\"\\\\.[^.]+$\"; \"\")), ext: (.[0] | split(\".\") | last | ascii_upcase), dims: ((.[1] // \"\") | gsub(\"x\"; \"×\"))})'; " +
+            "mv -f \"$tmp_new\" \"$cache\" 2>/dev/null || rm -f \"$tmp_new\"",
             "arzon-wp-scan", Prefs.wallpaperDir
         ];
         scanProc.running = true;

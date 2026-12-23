@@ -130,21 +130,17 @@ ShellRoot {
     }
 
     function openDrawerMode(mode) {
-        if (root.activePanel === "drawer" && dockDrawer.mode === mode) {
+        if (root.activePanel === "drawer") {
             root.activePanel = "";
             return;
         }
-        dockDrawer.mode = mode;
+        dockDrawer.mode = "wallpapers";
         root.activePanel = "drawer";
     }
 
     function triggerLauncher() {
-        if (Prefs.launcherMode === "dock-drawer") {
-            root.openDrawerMode("apps");
-        } else {
-            root.closeAllPanels();
-            Quickshell.execDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/launcher.rasi"]);
-        }
+        root.closeAllPanels();
+        Quickshell.execDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/launcher.rasi"]);
     }
 
     // Eagerly initialize core singletons
@@ -155,6 +151,7 @@ ShellRoot {
         void ThemeBridge.busy;
         void AudioService.masterVolumePct;
         void MediaService.hasPlayer;
+        void SoundService.soundsDir;
         void HardwareService.dndPaused;
         void WeatherService.loaded;
         void WallpaperService.scanning;

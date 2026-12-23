@@ -132,9 +132,9 @@ PanelWindow {
     Row {
         id: leftGroup
         anchors.left: parent.left
-        anchors.leftMargin: Prefs.barFull ? 10 : 0
+        anchors.leftMargin: Prefs.barFull ? 10 : (Prefs.barCapsule ? 12 : 0)
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Prefs.barFull ? 4 : 8
+        spacing: Prefs.barFull ? 4 : (Prefs.barCapsule ? 18 : 8)
 
         Pill {
             id: launcherPill
@@ -190,9 +190,9 @@ PanelWindow {
     Row {
         id: rightGroup
         anchors.right: parent.right
-        anchors.rightMargin: Prefs.barFull ? 10 : 0
+        anchors.rightMargin: Prefs.barFull ? 10 : (Prefs.barCapsule ? 12 : 0)
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Prefs.barFull ? 4 : 8
+        spacing: Prefs.barFull ? 4 : (Prefs.barCapsule ? 18 : 8)
 
         RecPill {
             id: recPill

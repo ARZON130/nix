@@ -37,18 +37,24 @@ Pill {
                 readonly property bool isActive: root.activeId === wsId
                 readonly property bool isOccupied: HyprService.isOccupied(wsId)
 
-                width: isActive ? 26 : 22
+                width: isActive ? 28 : 22
                 height: 22
                 radius: Theme.radiusPill
+                scale: wsMa.pressed ? 0.90 : (wsMa.containsMouse && !isActive ? 1.08 : 1.0)
                 color: isActive ? Theme.accent
                      : (wsMa.containsMouse ? Theme.bgHover
-                     : (isOccupied ? Theme.alpha(Theme.secondary, 0.18) : "transparent"))
+                     : (isOccupied ? Theme.alpha(Theme.secondary, 0.22) : "transparent"))
+                border.width: (!isActive && isOccupied) ? 1 : 0
+                border.color: Theme.alpha(Theme.secondary, 0.35)
 
                 Behavior on width {
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.25 }
+                }
+                Behavior on scale {
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
                 }
                 Behavior on color {
-                    ColorAnimation { duration: 150 }
+                    ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
 
                 Text {
@@ -59,6 +65,25 @@ Pill {
                     font.weight: wsChip.isActive ? Font.Bold : Font.Medium
                     color: wsChip.isActive ? Theme.fgAccent
                          : (wsChip.isOccupied ? Theme.text : Theme.alpha(Theme.subtext, 0.55))
+
+                    Behavior on color {
+                        ColorAnimation { duration: 150 }
+                    }
+                }
+
+                // Subtle occupancy pip under inactive occupied workspaces
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 2
+                    width: wsChip.isOccupied && !wsChip.isActive ? 4 : 0
+                    height: 2
+                    radius: 1
+                    color: Theme.accent
+                    opacity: wsChip.isOccupied && !wsChip.isActive ? 0.85 : 0.0
+
+                    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 }
 
                 MouseArea {
