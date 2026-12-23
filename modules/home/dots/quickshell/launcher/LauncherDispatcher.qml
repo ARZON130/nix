@@ -76,18 +76,21 @@ Item {
         frecencySaveTimer.restart();
     }
 
+    function _flushFrecencyNow() {
+        frecencySaveTimer.stop();
+        const payload = JSON.stringify(root.frecencyMap, null, 2) + "\n";
+        Quickshell.execDetached([
+            "sh", "-c",
+            "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+            "arzon-frecency", root.frecencyPath, payload
+        ]);
+    }
+
     Timer {
         id: frecencySaveTimer
         interval: 250
         repeat: false
-        onTriggered: {
-            const payload = JSON.stringify(root.frecencyMap, null, 2) + "\n";
-            Quickshell.execDetached([
-                "sh", "-c",
-                "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
-                "arzon-frecency", root.frecencyPath, payload
-            ]);
-        }
+        onTriggered: root._flushFrecencyNow()
     }
 
     FileView {
@@ -121,18 +124,21 @@ Item {
         cmdHistorySaveTimer.restart();
     }
 
+    function _flushCmdHistoryNow() {
+        cmdHistorySaveTimer.stop();
+        const payload = JSON.stringify(root.cmdHistory, null, 2) + "\n";
+        Quickshell.execDetached([
+            "sh", "-c",
+            "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+            "arzon-cmd-history", root.cmdHistoryPath, payload
+        ]);
+    }
+
     Timer {
         id: cmdHistorySaveTimer
         interval: 200
         repeat: false
-        onTriggered: {
-            const payload = JSON.stringify(root.cmdHistory, null, 2) + "\n";
-            Quickshell.execDetached([
-                "sh", "-c",
-                "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
-                "arzon-cmd-history", root.cmdHistoryPath, payload
-            ]);
-        }
+        onTriggered: root._flushCmdHistoryNow()
     }
 
     FileView {
@@ -260,6 +266,16 @@ Item {
                 fdProc.running = false;
             root.fileBusy = false;
         }
+    }
+
+    Component.onDestruction: {
+        fileDebounce.stop();
+        if (fdProc.running)
+            fdProc.running = false;
+        if (frecencySaveTimer.running)
+            root._flushFrecencyNow();
+        if (cmdHistorySaveTimer.running)
+            root._flushCmdHistoryNow();
     }
 
     onQueryChanged: root.syncAsyncProviders()

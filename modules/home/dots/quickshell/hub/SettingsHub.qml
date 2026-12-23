@@ -131,16 +131,24 @@ PanelWindow {
             Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", "0"]);
         } else if (mode === "fast") {
             Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", "1"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windows, 1, 1.8, arzonEase, popin 94%"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsOut, 1, 1.5, arzonEase, popin 94%"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "fade, 1, 1.8, arzonEase"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "workspaces, 1, 1.8, arzonEase, slide"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsIn, 1, 1.6, arzonOvershoot, popin 92%"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsOut, 1, 1.2, arzonExit, popin 94%"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsMove, 1, 1.7, arzonSnappy, slide"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "fadeIn, 1, 1.3, arzonOut"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "fadeOut, 1, 1.1, arzonExit"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "workspaces, 1, 1.7, arzonSnappy, slide"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "layersIn, 1, 1.3, arzonOut, fade"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "layersOut, 1, 1.0, arzonExit, fade"]);
         } else {
             Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", "1"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windows, 1, 3, arzonEase, popin 94%"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsOut, 1, 2.5, arzonEase, popin 94%"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "fade, 1, 3, arzonEase"]);
-            Quickshell.execDetached(["hyprctl", "keyword", "animation", "workspaces, 1, 3, arzonEase, slide"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsIn, 1, 2.4, arzonOvershoot, popin 92%"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsOut, 1, 1.8, arzonExit, popin 94%"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsMove, 1, 2.6, arzonSnappy, slide"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "fadeIn, 1, 2.0, arzonOut"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "fadeOut, 1, 1.6, arzonExit"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "workspaces, 1, 2.6, arzonSnappy, slide"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "layersIn, 1, 2.0, arzonOut, fade"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animation", "layersOut, 1, 1.5, arzonExit, fade"]);
         }
     }
 
@@ -325,6 +333,7 @@ PanelWindow {
             return { cat: "Workspaces", desc: "Switch to Workspace " + a };
         }
         if (d === "movetoworkspace") return { cat: "Workspaces", desc: "Move Window to Workspace " + a };
+        if (d === "movetoworkspacesilent") return { cat: "Workspaces", desc: "Move Window Silently to Workspace " + a };
         if (d === "exit") return { cat: "Lock & System", desc: "Exit Hyprland Session" };
         if (d === "submap") return { cat: "Lock & System", desc: "Submap: " + a };
         return { cat: sectionHint || "Lock & System", desc: d + (a ? (" " + a) : "") };
@@ -450,14 +459,29 @@ PanelWindow {
         } else {
             openTimer.stop();
             win._revealed = false;
-            if (win._shown)
-                closeTimer.restart();
+            if (win._shown) {
+                if (Prefs.animSpeed === "off")
+                    win._shown = false;
+                else
+                    closeTimer.restart();
+            }
         }
     }
 
     Component.onCompleted: {
         if (win.open)
             win._syncOpenState();
+    }
+
+    Component.onDestruction: {
+        openTimer.stop();
+        closeTimer.stop();
+        captureFeedbackTimer.stop();
+        snapshotFeedbackTimer.stop();
+        if (healthProc.running)
+            healthProc.running = false;
+        if (recentCapturesProc.running)
+            recentCapturesProc.running = false;
     }
 
     onOpenChanged: win._syncOpenState()
@@ -1542,7 +1566,7 @@ PanelWindow {
                                         clip: true
 
                                         property real shown: 1.0
-                                        readonly property bool moving: win.open && win.page === "appearance" && Prefs.animSpeed !== "off"
+                                        readonly property bool moving: win.open && win.page === "appearance" && Prefs.animSpeed !== "off" && !(Prefs.autoPauseFullscreen && HyprService.activeFullscreen) && !HardwareService.gameMode
                                         readonly property int loopSpan: Prefs.animSpeed === "fast" ? 210 : 380
 
                                         SequentialAnimation {

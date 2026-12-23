@@ -50,7 +50,11 @@ PanelWindow {
             root.statusText = "Ready · Esc or × to close";
             root.dragFileCount = 0;
             KdeConnectService.refreshFast();
-            if (!root._shown) {
+            if (Prefs.animSpeed === "off") {
+                openTimer.stop();
+                root._shown = true;
+                root._revealed = true;
+            } else if (!root._shown) {
                 root._revealed = false;
                 root._shown = true;
                 openTimer.restart();
@@ -60,22 +64,30 @@ PanelWindow {
         } else {
             openTimer.stop();
             root._revealed = false;
-            if (root._shown)
-                closeTimer.restart();
+            if (root._shown) {
+                if (Prefs.animSpeed === "off")
+                    root._shown = false;
+                else
+                    closeTimer.restart();
+            }
         }
     }
 
     Component.onCompleted: {
-        KdeConnectService.refreshFast();
         if (root.open)
             root._syncOpenState();
+        else
+            KdeConnectService.refreshFast();
+    }
+
+    Component.onDestruction: {
+        KdeConnectService.dropZoneOpen = false;
+        openTimer.stop();
+        closeTimer.stop();
+        statusResetTimer.stop();
     }
 
     onOpenChanged: root._syncOpenState()
-    onVisibleChanged: {
-        if (visible)
-            KdeConnectService.refreshFast();
-    }
 
     Connections {
         target: KdeConnectService

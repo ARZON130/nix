@@ -82,6 +82,10 @@ Singleton {
             root._prevSampleMs = 0;
             root.refresh(false);
             root.sampleTelemetry();
+        } else {
+            postActionTimer.stop();
+            if (telProc.running)
+                telProc.running = false;
         }
     }
 
@@ -113,6 +117,8 @@ Singleton {
         interval: 650
         repeat: false
         onTriggered: {
+            if (!root.activeOpen)
+                return;
             root.refresh(false);
             root.sampleTelemetry();
         }

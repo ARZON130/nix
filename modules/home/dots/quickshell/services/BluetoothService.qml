@@ -42,8 +42,13 @@ Singleton {
     onActiveOpenChanged: {
         if (root.activeOpen) {
             root.refresh();
-        } else if (root.scanning) {
-            root.stopScan();
+        } else {
+            postActionTimer.stop();
+            if (probeProc.running)
+                probeProc.running = false;
+            root.busy = false;
+            if (root.scanning)
+                root.stopScan();
         }
     }
 
@@ -73,7 +78,10 @@ Singleton {
         id: postActionTimer
         interval: 700
         repeat: false
-        onTriggered: root.refresh()
+        onTriggered: {
+            if (root.activeOpen)
+                root.refresh();
+        }
     }
 
     function refresh() {

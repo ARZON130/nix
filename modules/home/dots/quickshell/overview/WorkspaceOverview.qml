@@ -19,7 +19,11 @@ PanelWindow {
     function _syncOpenState() {
         if (root.open) {
             closeTimer.stop();
-            if (!root._shown) {
+            if (Prefs.animSpeed === "off") {
+                openTimer.stop();
+                root._shown = true;
+                root._revealed = true;
+            } else if (!root._shown) {
                 root._revealed = false;
                 root._shown = true;
                 openTimer.restart();
@@ -29,14 +33,23 @@ PanelWindow {
         } else {
             openTimer.stop();
             root._revealed = false;
-            if (root._shown)
-                closeTimer.restart();
+            if (root._shown) {
+                if (Prefs.animSpeed === "off")
+                    root._shown = false;
+                else
+                    closeTimer.restart();
+            }
         }
     }
 
     Component.onCompleted: {
         if (root.open)
             root._syncOpenState();
+    }
+
+    Component.onDestruction: {
+        openTimer.stop();
+        closeTimer.stop();
     }
 
     onOpenChanged: root._syncOpenState()

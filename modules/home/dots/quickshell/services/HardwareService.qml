@@ -127,27 +127,28 @@ Singleton {
         }
     }
 
+    // Legacy Bluetooth polling disabled (handled strictly on-demand by BluetoothService)
     Timer {
         id: btTimer
         interval: 2500
         repeat: true
-        running: root.ccOpen && root.btOpen
+        running: false
         onTriggered: root.refreshBluetooth()
     }
 
     // Lightweight bar notification badge check (throttled heavily in fullscreen / Game Mode)
     Timer {
         id: notifTimer
-        interval: root.notifOpen ? 1500 : (root.gamingQuiet ? 10000 : 4000)
+        interval: root.notifOpen ? 1500 : (root.gamingQuiet ? 15000 : 4000)
         repeat: true
         running: true
         onTriggered: root.refreshNotifs()
     }
 
-    // Lightweight recording state monitor (throttled when idle during fullscreen / Game Mode)
+    // Lightweight recording state monitor (throttled heavily when idle during fullscreen / Game Mode)
     Timer {
         id: recProbeTimer
-        interval: root.recOn ? 2500 : (root.gamingQuiet ? 8000 : 3000)
+        interval: root.recOn ? 2500 : (root.gamingQuiet ? 15000 : 3000)
         repeat: true
         running: true
         onTriggered: root.refreshRecording()
@@ -574,15 +575,28 @@ Singleton {
             Quickshell.execDetached(["hyprctl", "keyword", "decoration:blur:enabled", "0"]);
             Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", "0"]);
             Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", "0"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "general:border_size", "0"]);
             Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", "0"]);
             Quickshell.execDetached(["sh", "-c", "command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused true >/dev/null 2>&1 || true"]);
         } else {
             Quickshell.execDetached(["sh", "-c", "rm -f /tmp/arzon-gamemode-active"]);
             Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", Prefs.animSpeed === "off" ? "0" : "1"]);
+            if (Prefs.animSpeed === "fast") {
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsIn, 1, 1.6, arzonOvershoot, popin 92%"]);
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsOut, 1, 1.2, arzonExit, popin 94%"]);
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsMove, 1, 1.7, arzonSnappy, slide"]);
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "workspaces, 1, 1.7, arzonSnappy, slide"]);
+            } else if (Prefs.animSpeed === "smooth") {
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsIn, 1, 2.4, arzonOvershoot, popin 92%"]);
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsOut, 1, 1.8, arzonExit, popin 94%"]);
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "windowsMove, 1, 2.6, arzonSnappy, slide"]);
+                Quickshell.execDetached(["hyprctl", "keyword", "animation", "workspaces, 1, 2.6, arzonSnappy, slide"]);
+            }
             Quickshell.execDetached(["hyprctl", "keyword", "decoration:shadow:enabled", "1"]);
             Quickshell.execDetached(["hyprctl", "keyword", "decoration:blur:enabled", "1"]);
             Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", String(Prefs.hyprGapsIn)]);
             Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", String(Prefs.hyprGapsOut)]);
+            Quickshell.execDetached(["hyprctl", "keyword", "general:border_size", String(Prefs.hyprBorderSize)]);
             Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", String(Prefs.cornerRadius)]);
             const pauseDunst = (Prefs.notifMode === "panel" || Prefs.notifMode === "dnd") ? "true" : "false";
             Quickshell.execDetached(["sh", "-c", "command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused \"$1\" >/dev/null 2>&1 || true", "arzon-gm", pauseDunst]);

@@ -67,13 +67,16 @@ Item {
     // === MODE 1: HORIZONTAL CAROUSEL ===
     ListView {
         id: carouselView
-        visible: root.viewMode === "carousel" && root.filteredWallpapers.length > 0
+        opacity: (root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? 1.0 : 0.0
+        visible: opacity > 0.01
         anchors.fill: parent
         orientation: ListView.Horizontal
         spacing: 12
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: (root.active && carouselView.visible) ? root.filteredWallpapers : []
+        model: (root.active && root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         MouseArea {
             anchors.fill: parent
@@ -108,8 +111,8 @@ Item {
                 scale: carDel.isFocused ? 1.02 : 1.0
                 clip: true
 
-                Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-                Behavior on border.color { ColorAnimation { duration: 130 } }
+                Behavior on scale { Anim { type: Anim.FastEffects } }
+                Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                 Image {
                     anchors.fill: parent
@@ -185,13 +188,16 @@ Item {
     // === MODE 2: RESPONSIVE SQUARE / 16:10 GRID ===
     GridView {
         id: gridView
-        visible: root.viewMode === "grid" && root.filteredWallpapers.length > 0
+        opacity: (root.viewMode === "grid" && root.filteredWallpapers.length > 0) ? 1.0 : 0.0
+        visible: opacity > 0.01
         anchors.fill: parent
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         cellWidth: Math.floor(width / root.gridCols)
         cellHeight: Math.round(cellWidth * 0.72)
-        model: (root.active && gridView.visible) ? root.filteredWallpapers : []
+        model: (root.active && root.viewMode === "grid" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         delegate: Item {
             id: gridDel
@@ -215,8 +221,8 @@ Item {
                 scale: gridDel.isFocused ? 1.02 : 1.0
                 clip: true
 
-                Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-                Behavior on border.color { ColorAnimation { duration: 130 } }
+                Behavior on scale { Anim { type: Anim.FastEffects } }
+                Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                 Image {
                     anchors.fill: parent
@@ -292,12 +298,15 @@ Item {
     // === MODE 3: DETAILED HORIZONTAL LIST ===
     ListView {
         id: listView
-        visible: root.viewMode === "list" && root.filteredWallpapers.length > 0
+        opacity: (root.viewMode === "list" && root.filteredWallpapers.length > 0) ? 1.0 : 0.0
+        visible: opacity > 0.01
         anchors.fill: parent
         spacing: 7
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: (root.active && listView.visible) ? root.filteredWallpapers : []
+        model: (root.active && root.viewMode === "list" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         delegate: Rectangle {
             id: listDel

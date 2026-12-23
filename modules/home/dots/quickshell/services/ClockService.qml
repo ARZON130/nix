@@ -10,7 +10,11 @@ Singleton {
     id: root
 
     property var secondConsumers: []
-    readonly property bool secondsEnabled: Prefs.clockSeconds || root.secondConsumers.length > 0
+    readonly property bool gamingQuiet: (Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || HardwareService.gameMode
+    readonly property bool interactiveSeconds: root.secondConsumers.indexOf("lock-screen") >= 0
+                                            || root.secondConsumers.indexOf("clock-panel") >= 0
+    readonly property bool secondsEnabled: root.interactiveSeconds
+                                        || (!root.gamingQuiet && (Prefs.clockSeconds || root.secondConsumers.length > 0))
     readonly property date date: minuteClock.date
     readonly property date secondDate: root.secondsEnabled ? secondsClock.date : minuteClock.date
     readonly property string dayKey: Qt.formatDate(root.date, "yyyy-MM-dd")

@@ -118,7 +118,7 @@ PopupSurface {
         }
 
         Behavior on color {
-            ColorAnimation { duration: 130 }
+            ColorAnimation { duration: Theme.animFast }
         }
 
         Row {
@@ -150,7 +150,7 @@ PopupSurface {
                 Text {
                     width: parent.width
                     text: tile.title
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontSans
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     color: Theme.text
@@ -160,7 +160,7 @@ PopupSurface {
                 Text {
                     width: parent.width
                     text: tile.subtitle
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontSans
                     font.pixelSize: 10
                     color: tile.active ? (tile.danger ? Theme.error : Theme.accent) : Theme.subtext
                     elide: Text.ElideRight
@@ -207,12 +207,16 @@ PopupSurface {
 
     // === MAIN PAGE ===
     Flickable {
-        visible: root.page === "main"
+        opacity: root.page === "main" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: root.page === "main"
         anchors.fill: parent
         contentWidth: width
         contentHeight: mainCol.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         Column {
             id: mainCol
@@ -239,7 +243,7 @@ PopupSurface {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "Control Center"
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontSans
                         font.pixelSize: 15
                         font.weight: Font.Bold
                         color: Theme.text
@@ -810,9 +814,13 @@ PopupSurface {
 
     // === HUION DRAWING MODE SUBPAGE ===
     Column {
-        visible: root.page === "huion"
+        opacity: root.page === "huion" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: root.page === "huion"
         anchors.fill: parent
         spacing: 12
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         Row {
             width: parent.width
@@ -973,12 +981,16 @@ PopupSurface {
 
     // === NETWORK & WI-FI SUBPAGE (Live Telemetry + DNS Provider + Networks/Profiles) ===
     Flickable {
-        visible: root.page === "network"
+        opacity: root.page === "network" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: root.page === "network"
         anchors.fill: parent
         contentWidth: width
         contentHeight: netCol.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         Column {
             id: netCol
@@ -1556,9 +1568,13 @@ PopupSurface {
 
     // === BLUETOOTH SUBPAGE (Native BluetoothService + Compact Dynamic Empty State) ===
     Column {
-        visible: root.page === "bluetooth"
+        opacity: root.page === "bluetooth" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: root.page === "bluetooth"
         anchors.fill: parent
         spacing: 10
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         Item {
             width: parent.width
@@ -1771,9 +1787,13 @@ PopupSurface {
 
     // === KDE CONNECT / SEND FILES SUBPAGE ===
     Column {
-        visible: root.page === "kdeconnect"
+        opacity: root.page === "kdeconnect" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: root.page === "kdeconnect"
         anchors.fill: parent
         spacing: 10
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
 
         Item {
             width: parent.width

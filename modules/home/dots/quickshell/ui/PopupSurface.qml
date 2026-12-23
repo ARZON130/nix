@@ -105,7 +105,11 @@ PanelWindow {
         if (root.open) {
             closeHideTimer.stop();
             root._closing = false;
-            if (!root._shown) {
+            if (Prefs.animSpeed === "off") {
+                openMorphTimer.stop();
+                root._shown = true;
+                root.morphOpen = true;
+            } else if (!root._shown) {
                 root.morphOpen = false;
                 root._shown = true;
                 openMorphTimer.restart();
@@ -116,9 +120,16 @@ PanelWindow {
         } else {
             openMorphTimer.stop();
             if (root._shown) {
-                root._closing = true;
-                root.morphOpen = false;
-                closeHideTimer.restart();
+                if (Prefs.animSpeed === "off") {
+                    closeHideTimer.stop();
+                    root.morphOpen = false;
+                    root._shown = false;
+                    root._closing = false;
+                } else {
+                    root._closing = true;
+                    root.morphOpen = false;
+                    closeHideTimer.restart();
+                }
             } else {
                 root.morphOpen = false;
                 root._closing = false;
@@ -212,7 +223,7 @@ PanelWindow {
         bottomRightRadius: frame.bottomRightRadius > 0 ? frame.bottomRightRadius + 4 : 0
         color: Theme.alpha(Theme.scrim, 0.14)
         opacity: root.morphOpen ? 1.0 : 0.0
-        Behavior on opacity { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
     Rectangle {
@@ -227,7 +238,7 @@ PanelWindow {
         bottomRightRadius: frame.bottomRightRadius > 0 ? frame.bottomRightRadius + 1 : 0
         color: Theme.alpha(Theme.scrim, 0.22)
         opacity: root.morphOpen ? 1.0 : 0.0
-        Behavior on opacity { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
     // Concave edge-blend wings along the bar seam in Full mode
@@ -302,19 +313,19 @@ PanelWindow {
 
         Behavior on topLeftRadius {
             enabled: root._shown
-            Anim { type: Anim.Emphasized }
+            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
         }
         Behavior on topRightRadius {
             enabled: root._shown
-            Anim { type: Anim.Emphasized }
+            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
         }
         Behavior on bottomLeftRadius {
             enabled: root._shown
-            Anim { type: Anim.Emphasized }
+            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
         }
         Behavior on bottomRightRadius {
             enabled: root._shown
-            Anim { type: Anim.Emphasized }
+            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
         }
 
         // Seamless bar-seam bridge in Full mode (removes double 1px border touching the bar strip)

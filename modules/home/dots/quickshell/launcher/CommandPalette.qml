@@ -87,7 +87,11 @@ PanelWindow {
             root.selectedIndex = 0;
             dispatcher.filterTab = "all";
             searchInput.text = "";
-            if (!root._shown) {
+            if (Prefs.animSpeed === "off") {
+                openTimer.stop();
+                root._shown = true;
+                root._revealed = true;
+            } else if (!root._shown) {
                 root._revealed = false;
                 root._shown = true;
                 openTimer.restart();
@@ -100,14 +104,25 @@ PanelWindow {
             focusTimer.stop();
             root.armedConfirmId = "";
             root._revealed = false;
-            if (root._shown)
-                closeTimer.restart();
+            if (root._shown) {
+                if (Prefs.animSpeed === "off")
+                    root._shown = false;
+                else
+                    closeTimer.restart();
+            }
         }
     }
 
     Component.onCompleted: {
         if (root.open)
             root._syncOpenState();
+    }
+
+    Component.onDestruction: {
+        openTimer.stop();
+        closeTimer.stop();
+        focusTimer.stop();
+        toastTimer.stop();
     }
 
     onOpenChanged: root._syncOpenState()
@@ -454,10 +469,13 @@ PanelWindow {
 
                 // === 2. COMPACT DYNAMIC FILTER PILLS (hug text; Files appears dynamically on ";") ===
                 Row {
+                    opacity: root.showFilterStrip ? 1.0 : 0.0
                     visible: root.showFilterStrip
                     width: parent.width
                     height: 26
                     spacing: 6
+
+                    Behavior on opacity { Anim { type: Anim.FastEffects } }
 
                     Repeater {
                         model: root.filterModel
@@ -503,17 +521,23 @@ PanelWindow {
                 // === 3A. REST DASHBOARD (when search is empty & filter is All) ===
                 RestDashboard {
                     id: restDash
+                    opacity: dispatcher.isRestState ? 1.0 : 0.0
                     visible: dispatcher.isRestState
                     width: parent.width
+
+                    Behavior on opacity { Anim { type: Anim.FastEffects } }
                 }
 
                 // === 3B. RESULTS LIST ===
                 Item {
+                    opacity: !dispatcher.isRestState ? 1.0 : 0.0
                     visible: !dispatcher.isRestState
                     width: parent.width
                     height: dispatcher.results.length === 0
                         ? 74
                         : Math.min(340, dispatcher.results.length * 52 + Math.max(0, dispatcher.results.length - 1) * 4)
+
+                    Behavior on opacity { Anim { type: Anim.FastEffects } }
 
                     Text {
                         visible: dispatcher.results.length === 0
