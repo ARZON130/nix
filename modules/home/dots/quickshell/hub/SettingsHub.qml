@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import ".."
 import "../ui"
 import "../services"
@@ -12,8 +13,276 @@ FloatingWindow {
     id: win
 
     property bool open: false
-    property string page: "appearance"   // "appearance" | "bar" | "launcher" | "widgets" | "weather" | "hardware" | "shot"
+    property string page: "appearance"   // "appearance" | "bar" | "launcher" | "widgets" | "weather" | "hardware" | "shot" | "keybinds"
     property string searchQuery: ""
+    property string keybindFilter: ""
+    property var parsedKeybinds: []
+
+    readonly property var barLogoPresets: [
+        { glyph: "", label: "NixOS" },
+        { glyph: "󰣇", label: "Arch" },
+        { glyph: "", label: "Linux" },
+        { glyph: "", label: "Term" },
+        { glyph: "✦", label: "Star" },
+        { glyph: "◆", label: "Diamond" },
+        { glyph: "󰊠", label: "Ghost" },
+        { glyph: "󰌽", label: "Spark" },
+        { glyph: "󰀻", label: "Grid" },
+        { glyph: "󰣆", label: "Swirl" }
+    ]
+
+    function pickBarLogoImage() {
+        if (logoPickerProc.running)
+            return;
+        logoPickerProc.running = true;
+    }
+
+    function reloadKeybinds() {
+        hyprConfFile.reload();
+        if (hyprConfFile.text() === "")
+            hyprFallbackFile.reload();
+    }
+
+    function friendlyKeyToken(tok) {
+        const t = String(tok || "").trim();
+        if (t === "$mod" || t === "SUPER") return "SUPER";
+        if (t === "SHIFT") return "SHIFT";
+        if (t === "CTRL" || t === "CONTROL") return "CTRL";
+        if (t === "ALT") return "ALT";
+        if (t === "code:49") return "'";
+        if (t === "code:34") return "´";
+        if (t === "code:48") return "~";
+        if (t === "bracketleft") return "[";
+        if (t === "bracketright") return "]";
+        if (t === "space") return "SPACE";
+        if (t === "Return") return "ENTER";
+        if (t === "Escape") return "ESC";
+        if (t === "mouse:272") return "LMB";
+        if (t === "mouse:273") return "RMB";
+        if (t === "XF86AudioRaiseVolume") return "VOL+";
+        if (t === "XF86AudioLowerVolume") return "VOL-";
+        if (t === "XF86AudioMute") return "MUTE";
+        if (t === "XF86AudioMicMute") return "MIC MUTE";
+        if (t === "XF86MonBrightnessUp") return "BRI+";
+        if (t === "XF86MonBrightnessDown") return "BRI-";
+        if (t === "XF86AudioPlay") return "PLAY";
+        if (t === "XF86AudioNext") return "NEXT";
+        if (t === "XF86AudioPrev") return "PREV";
+        return t.toUpperCase();
+    }
+
+    function describeBind(dispatcher, arg, sectionHint) {
+        const d = String(dispatcher || "").trim();
+        const a = String(arg || "").trim();
+        const low = a.toLowerCase();
+
+        if (d === "exec") {
+            if (low.indexOf("shellipc launcher") !== -1) return { cat: "Quickshell & UI", desc: "Open App Launcher" };
+            if (low.indexOf("shellipc wallpaper") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Wallpaper Picker" };
+            if (low.indexOf("shellipc settings") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Arzon Settings Hub" };
+            if (low.indexOf("shellipc control") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Control Center" };
+            if (low.indexOf("shellipc bluetooth") !== -1) return { cat: "Quickshell & UI", desc: "Open Bluetooth Panel" };
+            if (low.indexOf("shellipc themes") !== -1) return { cat: "Quickshell & UI", desc: "Open Theme Settings" };
+            if (low.indexOf("shellipc power") !== -1) return { cat: "Lock & System", desc: "Toggle Power & Session Menu" };
+            if (low.indexOf("shellipc lock") !== -1) return { cat: "Lock & System", desc: "Lock Screen (Quickshell PAM)" };
+            if (low.indexOf("shellipc overview") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Workspace Overview" };
+            if (low.indexOf("shellipc edit") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Desktop Widget Editor" };
+            if (low.indexOf("shellipc close") !== -1) return { cat: "Quickshell & UI", desc: "Close Active Shell Popup" };
+            if (low.indexOf("shellipc reload") !== -1) return { cat: "Lock & System", desc: "Restart Shell Daemon" };
+            if (low.indexOf("shellipc kdeconnect") !== -1) return { cat: "KDE Connect & Huion", desc: "Open KDE Connect / Send Files" };
+            if (low.indexOf("kdeconnect-share") !== -1) return { cat: "KDE Connect & Huion", desc: "Quick Share File(s) to Phone" };
+            if (low.indexOf("huion") !== -1) return { cat: "KDE Connect & Huion", desc: "Toggle Huion Stylus Output" };
+            if (low.indexOf("screenshot-smart") !== -1) return { cat: "Screenshots & Recording", desc: "Frozen Area Screenshot & Annotate" };
+            if (low.indexOf("screenshot-instant") !== -1) return { cat: "Screenshots & Recording", desc: "Instant Fullscreen Screenshot" };
+            if (low.indexOf("screenshot-menu") !== -1) return { cat: "Screenshots & Recording", desc: "Open Screenshot Overlay" };
+            if (low.indexOf("active-window") !== -1) return { cat: "Screenshots & Recording", desc: "Capture Active Window" };
+            if (low.indexOf("pick-window") !== -1) return { cat: "Screenshots & Recording", desc: "Pick Window to Capture" };
+            if (low.indexOf("annotate") !== -1) return { cat: "Screenshots & Recording", desc: "Area Capture into Annotator" };
+            if (low.indexOf("delay") !== -1) return { cat: "Screenshots & Recording", desc: "3s Delayed Fullscreen Capture" };
+            if (low.indexOf("ewwshot all") !== -1) return { cat: "Screenshots & Recording", desc: "Capture All Monitors Combined" };
+            if (low.indexOf("replay") !== -1) return { cat: "Screenshots & Recording", desc: "Toggle Screen Recording (60fps)" };
+            if (low.indexOf("alacritty") !== -1) return { cat: "Applications", desc: "Open Terminal (Alacritty)" };
+            if (low.indexOf("scratch") !== -1) return { cat: "Applications", desc: "Toggle Terminal Scratchpad" };
+            if (low.indexOf("ewwclip") !== -1) return { cat: "Applications", desc: "Open Clipboard History" };
+            if (low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch Firefox Browser" };
+            if (low.indexOf("nautilus") !== -1) return { cat: "Applications", desc: "Launch Files (Nautilus)" };
+            if (low.indexOf("whatsapp") !== -1) return { cat: "Applications", desc: "Open WhatsApp Web" };
+            if (low.indexOf("steam") !== -1) return { cat: "Applications", desc: "Launch Steam" };
+            if (low.indexOf("notify-send") !== -1 && low.indexOf("passthrough") === -1) return { cat: "Quickshell & UI", desc: "Send Test Notification" };
+            if (low.indexOf("passthrough") !== -1) return { cat: "Lock & System", desc: "Toggle VM Keybind Passthrough" };
+            if (low.indexOf("hyprctl reload") !== -1) return { cat: "Lock & System", desc: "Reload Hyprland Config" };
+            if (low.indexOf("vol-up") !== -1) return { cat: "Media & Audio", desc: "Volume Up" };
+            if (low.indexOf("vol-down") !== -1) return { cat: "Media & Audio", desc: "Volume Down" };
+            if (low.indexOf("vol-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Audio Mute" };
+            if (low.indexOf("mic-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Microphone Mute" };
+            if (low.indexOf("bright-up") !== -1) return { cat: "Media & Audio", desc: "Brightness Up" };
+            if (low.indexOf("bright-down") !== -1) return { cat: "Media & Audio", desc: "Brightness Down" };
+            if (low.indexOf("play-pause") !== -1) return { cat: "Media & Audio", desc: "Media Play / Pause" };
+            if (low.indexOf("playerctl next") !== -1) return { cat: "Media & Audio", desc: "Next Media Track" };
+            if (low.indexOf("playerctl previous") !== -1) return { cat: "Media & Audio", desc: "Previous Media Track" };
+            return { cat: sectionHint || "Applications", desc: a };
+        }
+        if (d === "killactive") return { cat: "Windows & Layout", desc: "Close Active Window" };
+        if (d === "forcekillactive") return { cat: "Windows & Layout", desc: "Force Kill Active Window" };
+        if (d === "fullscreen") return { cat: "Windows & Layout", desc: a === "1" ? "Maximize Window (Keep Bar)" : "Toggle True Fullscreen" };
+        if (d === "togglefloating") return { cat: "Windows & Layout", desc: "Toggle Floating Window" };
+        if (d === "settiled") return { cat: "Windows & Layout", desc: "Tile Active Window" };
+        if (d === "pseudo") return { cat: "Windows & Layout", desc: "Toggle Pseudo-Tiling" };
+        if (d === "pin") return { cat: "Windows & Layout", desc: "Pin Floating Window Across Workspaces" };
+        if (d === "layoutmsg") {
+            if (a === "swapsplit") return { cat: "Windows & Layout", desc: "Swap Split Panes" };
+            if (a === "togglesplit") return { cat: "Windows & Layout", desc: "Toggle Split Orientation" };
+            if (a.indexOf("preselect") === 0) return { cat: "Windows & Layout", desc: "Preselect Split Direction (" + a.replace("preselect ", "").toUpperCase() + ")" };
+            return { cat: "Windows & Layout", desc: "Layout: " + a };
+        }
+        if (d === "movefocus") return { cat: "Windows & Layout", desc: "Move Focus (" + a.toUpperCase() + ")" };
+        if (d === "swapwindow") return { cat: "Windows & Layout", desc: "Swap Window (" + a.toUpperCase() + ")" };
+        if (d === "cyclenext") return { cat: "Windows & Layout", desc: a === "prev" ? "Focus Previous Window" : "Focus Next Window" };
+        if (d === "focuscurrentorlast") return { cat: "Windows & Layout", desc: "Switch to Last Focused Window" };
+        if (d === "resizeactive") return { cat: "Windows & Layout", desc: "Resize Active Window (" + a + ")" };
+        if (d === "moveactive") return { cat: "Windows & Layout", desc: "Move Floating Window (" + a + ")" };
+        if (d === "movewindow") return { cat: "Windows & Layout", desc: "Drag to Move Window" };
+        if (d === "resizewindow") return { cat: "Windows & Layout", desc: "Drag to Resize Window" };
+        if (d === "workspace") {
+            if (a === "m-1") return { cat: "Workspaces", desc: "Previous Workspace on Monitor" };
+            if (a === "m+1") return { cat: "Workspaces", desc: "Next Workspace on Monitor" };
+            if (a === "previous") return { cat: "Workspaces", desc: "Return to Previous Workspace" };
+            return { cat: "Workspaces", desc: "Switch to Workspace " + a };
+        }
+        if (d === "movetoworkspace") return { cat: "Workspaces", desc: "Move Window to Workspace " + a };
+        if (d === "exit") return { cat: "Lock & System", desc: "Exit Hyprland Session" };
+        if (d === "submap") return { cat: "Lock & System", desc: "Submap: " + a };
+        return { cat: sectionHint || "Lock & System", desc: d + (a ? (" " + a) : "") };
+    }
+
+    function parseHyprlandConf(rawText) {
+        if (!rawText) {
+            win.parsedKeybinds = [];
+            return;
+        }
+        const lines = rawText.split(/\r?\n/);
+        const items = [];
+        const seen = {};
+        let sectionHint = "Quickshell & UI";
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (!line) continue;
+            if (line.indexOf("# ---") === 0) {
+                if (line.indexOf("Workspace") !== -1) sectionHint = "Workspaces";
+                else if (line.indexOf("Screenshot") !== -1 || line.indexOf("Recording") !== -1) sectionHint = "Screenshots & Recording";
+                else if (line.indexOf("Audio") !== -1 || line.indexOf("Media") !== -1) sectionHint = "Media & Audio";
+                else if (line.indexOf("Window") !== -1 || line.indexOf("Focus") !== -1 || line.indexOf("Resize") !== -1 || line.indexOf("Preselection") !== -1) sectionHint = "Windows & Layout";
+                else if (line.indexOf("Application") !== -1) sectionHint = "Applications";
+                else if (line.indexOf("Session") !== -1) sectionHint = "Lock & System";
+                else sectionHint = "Quickshell & UI";
+                continue;
+            }
+            if (line.indexOf("#") === 0) continue;
+            const m = /^bind[elm]*\s*=\s*(.+)$/.exec(line);
+            if (!m) continue;
+            const parts = m[1].split(",");
+            if (parts.length < 3) continue;
+
+            const modsRaw = parts[0].trim();
+            const keyRaw = parts[1].trim();
+            const dispatcher = parts[2].trim();
+            const arg = parts.slice(3).join(",").trim();
+
+            // Skip internal submap reset duplicates so passthrough lists cleanly once
+            if (dispatcher === "submap")
+                continue;
+
+            const keys = [];
+            if (modsRaw !== "") {
+                const mToks = modsRaw.split(/\s+/);
+                for (let j = 0; j < mToks.length; j++) {
+                    if (mToks[j]) keys.push(win.friendlyKeyToken(mToks[j]));
+                }
+            }
+            if (keyRaw !== "")
+                keys.push(win.friendlyKeyToken(keyRaw));
+
+            const info = win.describeBind(dispatcher, arg, sectionHint);
+            const sig = keys.join("+") + "|" + info.desc;
+            if (seen[sig]) continue;
+            seen[sig] = true;
+
+            items.push({
+                category: info.cat,
+                keys: keys,
+                keysText: keys.join(" + "),
+                desc: info.desc
+            });
+        }
+
+        const order = [
+            "Quickshell & UI",
+            "KDE Connect & Huion",
+            "Lock & System",
+            "Screenshots & Recording",
+            "Applications",
+            "Media & Audio",
+            "Windows & Layout",
+            "Workspaces"
+        ];
+        items.sort((a, b) => {
+            const ia = order.indexOf(a.category);
+            const ib = order.indexOf(b.category);
+            if (ia !== ib) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+            return 0;
+        });
+        win.parsedKeybinds = items;
+    }
+
+    readonly property var filteredKeybinds: {
+        const q = win.keybindFilter.trim().toLowerCase();
+        if (!q)
+            return win.parsedKeybinds;
+        return win.parsedKeybinds.filter((it) => {
+            return it.keysText.toLowerCase().indexOf(q) !== -1
+                || it.desc.toLowerCase().indexOf(q) !== -1
+                || it.category.toLowerCase().indexOf(q) !== -1;
+        });
+    }
+
+    Process {
+        id: logoPickerProc
+        command: [
+            "sh", "-c",
+            "command -v zenity >/dev/null 2>&1 || exit 0; " +
+            "zenity --file-selection --title='Select Top Bar Logo Image' --file-filter='Images | *.png *.svg *.webp *.jpg *.jpeg' 2>/dev/null || true"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const picked = text.trim();
+                if (picked !== "") {
+                    Prefs.set("barLogoImagePath", picked);
+                    Prefs.set("barLogoMode", "image");
+                }
+            }
+        }
+    }
+
+    FileView {
+        id: hyprConfFile
+        path: Quickshell.env("HOME") + "/.config/hypr/hyprland.conf"
+        watchChanges: false
+        printErrors: false
+        onLoaded: win.parseHyprlandConf(hyprConfFile.text())
+        onLoadFailed: hyprFallbackFile.reload()
+    }
+
+    FileView {
+        id: hyprFallbackFile
+        path: Quickshell.env("HOME") + "/arzon130/modules/home/dots/hypr/hyprland.conf"
+        watchChanges: false
+        printErrors: false
+        onLoaded: {
+            if (win.parsedKeybinds.length === 0)
+                win.parseHyprlandConf(hyprFallbackFile.text());
+        }
+    }
 
     signal openDrawer(string mode)
     signal openOverview()
@@ -41,6 +310,8 @@ FloatingWindow {
             HardwareService.refreshControl();
             AudioService.refresh();
         }
+        if (win.open && win.page === "keybinds")
+            win.reloadKeybinds();
     }
 
     onPageChanged: {
@@ -48,16 +319,19 @@ FloatingWindow {
             HardwareService.refreshControl();
             AudioService.refresh();
         }
+        if (win.open && win.page === "keybinds")
+            win.reloadKeybinds();
     }
 
     readonly property var navItems: [
-        { id: "appearance", group: "LOOK & FEEL", icon: "󰏘", label: "Appearance & Theme", keywords: "color palette wallpaper glass blur radius nautilus folders matugen" },
-        { id: "bar",        group: "LOOK & FEEL", icon: "󰕮", label: "Top Bar",            keywords: "bar islands capsule full top bottom height margin clock" },
-        { id: "launcher",   group: "WORKFLOW",    icon: "󰀻", label: "Launcher & Drawer",  keywords: "launcher rofi classic dock drawer wallpaper carousel" },
-        { id: "widgets",    group: "WORKFLOW",    icon: "󰐰", label: "Widgets & Cava",     keywords: "desktop widgets cava visualizer edit mode clock analog media calendar system notes resize" },
-        { id: "weather",    group: "WORKFLOW",    icon: "󰖕", label: "Clock & Weather",    keywords: "clock 24h seconds weather sao luis open meteo city coordinates" },
+        { id: "appearance", group: "LOOK & FEEL", icon: "󰏘", label: "Appearance & Theme",    keywords: "color palette wallpaper glass blur radius nautilus folders matugen" },
+        { id: "bar",        group: "LOOK & FEEL", icon: "󰕮", label: "Top Bar",               keywords: "bar islands capsule full top bottom height margin clock logo icon image workspaces" },
+        { id: "launcher",   group: "WORKFLOW",    icon: "󰀻", label: "Launcher & Drawer",     keywords: "launcher rofi classic dock drawer wallpaper carousel grid list" },
+        { id: "widgets",    group: "WORKFLOW",    icon: "󰐰", label: "Widgets & Cava",        keywords: "desktop widgets cava visualizer edit mode clock analog media calendar system notes resize" },
+        { id: "weather",    group: "WORKFLOW",    icon: "󰖕", label: "Clock & Weather",       keywords: "clock 24h seconds weather sao luis open meteo city coordinates" },
         { id: "hardware",   group: "SYSTEM",      icon: "󰕾", label: "Audio, Sounds & Huion", keywords: "audio boost 150 mixer media sounds notifications rec recording huion drawing tablet rotation" },
-        { id: "shot",       group: "SYSTEM",      icon: "󰹑", label: "Screenshots",        keywords: "screenshot capture freeze annotate instant print copy save" }
+        { id: "shot",       group: "SYSTEM",      icon: "󰹑", label: "Screenshots",           keywords: "screenshot capture freeze annotate instant print copy save" },
+        { id: "keybinds",   group: "SYSTEM",      icon: "󰌌", label: "Keybinds",              keywords: "keybinds shortcuts hotkeys super hyprland keys lock kdeconnect" }
     ]
 
     readonly property var filteredNav: {
@@ -770,6 +1044,296 @@ FloatingWindow {
                                 }
                             }
                         }
+
+                        // Fixed Workspace Numbers Card (1..10)
+                        Card {
+                            width: parent.width
+                            padX: 14
+                            padY: 14
+
+                            Column {
+                                width: parent.width
+                                spacing: 10
+
+                                Item {
+                                    width: parent.width
+                                    height: 24
+
+                                    Column {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 1
+
+                                        Text {
+                                            text: "Fixed Workspaces Shown (1.." + Prefs.workspaceCount + ")"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 13
+                                            font.weight: Font.Bold
+                                            color: Theme.text
+                                        }
+                                    }
+
+                                    Chip {
+                                        visible: !Prefs.isDefault("workspaceCount")
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        icon: "󰑐"
+                                        chipHeight: 24
+                                        padX: 7
+                                        onClicked: Prefs.resetKey("workspaceCount")
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: "Workspaces above this limit still appear automatically whenever active or occupied."
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    color: Theme.subtext
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                Row {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    Repeater {
+                                        model: 10
+
+                                        Chip {
+                                            required property int index
+                                            readonly property int num: index + 1
+                                            width: Math.floor((parent.width - 54) / 10)
+                                            label: String(num)
+                                            active: Prefs.workspaceCount === num
+                                            chipHeight: 28
+                                            padX: 4
+                                            fontSize: 12
+                                            onClicked: Prefs.set("workspaceCount", num)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Custom Bar Logo Card (Icon/Glyph Presets + Custom Image)
+                        Card {
+                            width: parent.width
+                            padX: 14
+                            padY: 14
+
+                            Column {
+                                width: parent.width
+                                spacing: 11
+
+                                Item {
+                                    width: parent.width
+                                    height: 26
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Bar Launcher Logo"
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 13
+                                        font.weight: Font.Bold
+                                        color: Theme.text
+                                    }
+
+                                    Chip {
+                                        visible: !Prefs.isDefault("barLogoMode") || !Prefs.isDefault("barLogoIcon") || !Prefs.isDefault("barLogoImagePath")
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        icon: "󰑐"
+                                        label: "Reset"
+                                        fontSize: 11
+                                        chipHeight: 24
+                                        padX: 8
+                                        onClicked: {
+                                            Prefs.resetKey("barLogoMode");
+                                            Prefs.resetKey("barLogoIcon");
+                                            Prefs.resetKey("barLogoImagePath");
+                                        }
+                                    }
+                                }
+
+                                Tabs {
+                                    width: 280
+                                    height: 30
+                                    currentId: Prefs.barLogoMode
+                                    tabs: [
+                                        { id: "icon",  label: "Icon / Glyph",  icon: "" },
+                                        { id: "image", label: "Custom Image",  icon: "󰋩" }
+                                    ]
+                                    onSelected: (m) => Prefs.set("barLogoMode", m)
+                                }
+
+                                // Icon / Glyph selector
+                                Column {
+                                    visible: Prefs.barLogoMode === "icon"
+                                    width: parent.width
+                                    spacing: 10
+
+                                    Grid {
+                                        width: parent.width
+                                        columns: 5
+                                        columnSpacing: 6
+                                        rowSpacing: 6
+
+                                        readonly property int cellW: Math.floor((width - 24) / 5)
+
+                                        Repeater {
+                                            model: win.barLogoPresets
+
+                                            Chip {
+                                                required property var modelData
+                                                width: parent.cellW
+                                                icon: modelData.glyph
+                                                label: modelData.label
+                                                active: Prefs.barLogoIcon === modelData.glyph
+                                                chipHeight: 30
+                                                padX: 6
+                                                fontSize: 11
+                                                onClicked: Prefs.set("barLogoIcon", modelData.glyph)
+                                            }
+                                        }
+                                    }
+
+                                    Row {
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "Custom glyph:"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            color: Theme.subtext
+                                        }
+
+                                        Rectangle {
+                                            width: 140
+                                            height: 30
+                                            radius: Theme.radiusSm
+                                            color: Theme.surfaceLow
+                                            border.width: 1
+                                            border.color: glyphInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                            TextInput {
+                                                id: glyphInput
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 10
+                                                anchors.rightMargin: 10
+                                                verticalAlignment: Text.AlignVCenter
+                                                font.family: Theme.iconFont
+                                                font.pixelSize: 14
+                                                color: Theme.text
+                                                text: Prefs.barLogoIcon
+                                                onAccepted: {
+                                                    if (text.trim() !== "")
+                                                        Prefs.set("barLogoIcon", text.trim());
+                                                }
+                                            }
+                                        }
+
+                                        Chip {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰄬"
+                                            label: "Apply"
+                                            active: true
+                                            chipHeight: 28
+                                            padX: 10
+                                            fontSize: 11
+                                            onClicked: {
+                                                if (glyphInput.text.trim() !== "")
+                                                    Prefs.set("barLogoIcon", glyphInput.text.trim());
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Custom Image selector
+                                Row {
+                                    visible: Prefs.barLogoMode === "image"
+                                    width: parent.width
+                                    spacing: 10
+
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 34
+                                        height: 34
+                                        radius: 8
+                                        color: Theme.surfaceLow
+                                        border.width: 1
+                                        border.color: Theme.accentBorder
+                                        clip: true
+
+                                        Image {
+                                            id: hubLogoPreview
+                                            anchors.fill: parent
+                                            anchors.margins: 4
+                                            source: (win.open && Prefs.barLogoImagePath !== "") ? ("file://" + Prefs.barLogoImagePath) : ""
+                                            sourceSize.width: 64
+                                            sourceSize.height: 64
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                        }
+
+                                        Icon {
+                                            visible: hubLogoPreview.status !== Image.Ready
+                                            anchors.centerIn: parent
+                                            text: "󰋩"
+                                            size: 16
+                                            color: Theme.subtext
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width - 156
+                                        height: 32
+                                        radius: Theme.radiusSm
+                                        color: Theme.surfaceLow
+                                        border.width: 1
+                                        border.color: logoPathInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                        TextInput {
+                                            id: logoPathInput
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: Text.AlignVCenter
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            color: Theme.text
+                                            clip: true
+                                            text: Prefs.barLogoImagePath
+                                            onAccepted: Prefs.set("barLogoImagePath", text.trim())
+
+                                            Text {
+                                                visible: logoPathInput.text === ""
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "/path/to/logo.png or .svg"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 11
+                                                color: Theme.subtext
+                                            }
+                                        }
+                                    }
+
+                                    Chip {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        icon: "󰉋"
+                                        label: "Browse"
+                                        active: true
+                                        chipHeight: 30
+                                        padX: 10
+                                        fontSize: 11
+                                        onClicked: win.pickBarLogoImage()
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // ==========================================
@@ -1315,6 +1879,188 @@ FloatingWindow {
                                         onClicked: {
                                             win.open = false;
                                             win.runInstantShot();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==========================================
+                    // PAGE 8: KEYBINDS (LIVE PARSED FROM hyprland.conf)
+                    // ==========================================
+                    Column {
+                        visible: win.page === "keybinds"
+                        width: parent.width
+                        spacing: 12
+
+                        Item {
+                            width: parent.width
+                            height: 30
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Keybinds"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 20
+                                font.weight: Font.Bold
+                                color: Theme.text
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: win.filteredKeybinds.length + " shortcuts"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    color: Theme.subtext
+                                }
+
+                                Chip {
+                                    icon: "󰑐"
+                                    label: "Reload"
+                                    chipHeight: 26
+                                    padX: 9
+                                    fontSize: 11
+                                    onClicked: win.reloadKeybinds()
+                                }
+                            }
+                        }
+
+                        // Instant search filter for keybinds
+                        Rectangle {
+                            width: parent.width
+                            height: 34
+                            radius: Theme.radiusPill
+                            color: Theme.surfaceLow
+                            border.width: 1
+                            border.color: kbSearch.activeFocus ? Theme.accent : Theme.borderSoft
+
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 10
+                                spacing: 8
+
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "󰍉"
+                                    size: 14
+                                    color: Theme.accent
+                                }
+
+                                TextInput {
+                                    id: kbSearch
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 26
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                    color: Theme.text
+                                    selectionColor: Theme.accent
+                                    selectedTextColor: Theme.fgAccent
+                                    clip: true
+                                    text: win.keybindFilter
+                                    onTextChanged: win.keybindFilter = text
+
+                                    Text {
+                                        visible: kbSearch.text === ""
+                                        text: "Filter by key (SUPER, PRINT, K) or action (lock, screenshot, workspace)..."
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 12
+                                        color: Theme.subtext
+                                    }
+                                }
+                            }
+                        }
+
+                        // Grouped keybinds list
+                        Column {
+                            width: parent.width
+                            spacing: 6
+
+                            Repeater {
+                                model: win.page === "keybinds" ? win.filteredKeybinds : []
+
+                                Column {
+                                    id: kbItem
+                                    required property var modelData
+                                    required property int index
+                                    width: parent.width
+                                    spacing: 6
+
+                                    readonly property bool showHeader: index === 0 || win.filteredKeybinds[index - 1].category !== modelData.category
+
+                                    Text {
+                                        visible: kbItem.showHeader
+                                        topPadding: kbItem.index === 0 ? 2 : 10
+                                        text: kbItem.modelData.category.toUpperCase()
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        color: Theme.accent
+                                    }
+
+                                    Rectangle {
+                                        width: parent.width
+                                        height: 38
+                                        radius: Theme.radiusSm
+                                        color: Theme.bgTile
+                                        border.width: 1
+                                        border.color: Theme.borderSoft
+
+                                        Item {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 12
+                                            anchors.rightMargin: 10
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.right: keyRow.left
+                                                anchors.rightMargin: 12
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: kbItem.modelData.desc
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.Medium
+                                                color: Theme.text
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Row {
+                                                id: keyRow
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: 4
+
+                                                Repeater {
+                                                    model: kbItem.modelData.keys
+
+                                                    Rectangle {
+                                                        required property string modelData
+                                                        height: 22
+                                                        width: Math.max(24, keyTxt.implicitWidth + 12)
+                                                        radius: 6
+                                                        color: Theme.alpha(Theme.primaryContainer, 0.45)
+                                                        border.width: 1
+                                                        border.color: Theme.accentBorder
+
+                                                        Text {
+                                                            id: keyTxt
+                                                            anchors.centerIn: parent
+                                                            text: modelData
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.Bold
+                                                            color: Theme.accent
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

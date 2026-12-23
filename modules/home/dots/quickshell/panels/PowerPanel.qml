@@ -7,6 +7,8 @@ import "../services"
 PopupSurface {
     id: root
 
+    signal lockRequested()
+
     align: "right"
     panelWidth: 250
     panelHeight: 274
@@ -92,7 +94,10 @@ PopupSurface {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         root.closeRequested();
-                        HardwareService.powerAction(modelData.id);
+                        if (modelData.id === "lock")
+                            root.lockRequested();
+                        else
+                            HardwareService.powerAction(modelData.id);
                     }
                 }
             }

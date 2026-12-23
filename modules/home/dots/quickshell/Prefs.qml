@@ -20,6 +20,10 @@ Singleton {
         barHeight: 36,
         barTopMargin: 8,
         barSideMargin: 14,
+        barLogoMode: "icon",
+        barLogoIcon: "",
+        barLogoImagePath: "",
+        workspaceCount: 6,
         blurAmount: 0.22,
         cornerRadius: 14,
         fontFamily: "Iosevka Nerd Font",
@@ -68,6 +72,10 @@ Singleton {
     property int barHeight: 36
     property int barTopMargin: 8
     property int barSideMargin: 14
+    property string barLogoMode: "icon"       // "icon" | "image"
+    property string barLogoIcon: ""
+    property string barLogoImagePath: ""
+    property int workspaceCount: 6            // 1..10 fixed workspaces shown on bar
 
     // Glass, typography & shape
     property real blurAmount: 0.22            // 0.0 (opaque) .. 1.0 (heavy glass)
@@ -239,6 +247,10 @@ Singleton {
             barHeight: root.barHeight,
             barTopMargin: root.barTopMargin,
             barSideMargin: root.barSideMargin,
+            barLogoMode: root.barLogoMode,
+            barLogoIcon: root.barLogoIcon,
+            barLogoImagePath: root.barLogoImagePath,
+            workspaceCount: root.workspaceCount,
             blurAmount: root.blurAmount,
             cornerRadius: root.cornerRadius,
             fontFamily: root.fontFamily,
@@ -288,6 +300,14 @@ Singleton {
             root.barTopMargin = Math.max(0, Math.min(20, Math.round(obj.barTopMargin)));
         if (typeof obj.barSideMargin === "number")
             root.barSideMargin = Math.max(0, Math.min(32, Math.round(obj.barSideMargin)));
+        if (obj.barLogoMode === "icon" || obj.barLogoMode === "image")
+            root.barLogoMode = obj.barLogoMode;
+        if (typeof obj.barLogoIcon === "string" && obj.barLogoIcon.trim() !== "")
+            root.barLogoIcon = obj.barLogoIcon;
+        if (typeof obj.barLogoImagePath === "string")
+            root.barLogoImagePath = obj.barLogoImagePath.trim();
+        if (typeof obj.workspaceCount === "number")
+            root.workspaceCount = Math.max(1, Math.min(10, Math.round(obj.workspaceCount)));
         if (typeof obj.blurAmount === "number")
             root.blurAmount = Math.max(0, Math.min(1, obj.blurAmount));
         if (typeof obj.cornerRadius === "number")

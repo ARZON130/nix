@@ -12,6 +12,7 @@ import "./widgets"
 import "./edit"
 import "./shot"
 import "./hub"
+import "./lock"
 import "./services"
 
 ShellRoot {
@@ -89,6 +90,14 @@ ShellRoot {
             shotOverlay.closeOverlay();
     }
 
+    function triggerLock() {
+        root.closeAllPanels();
+        settingsHub.open = false;
+        const b = root.findBar(root.lastAnchorScreen);
+        const anchor = (b && typeof b.anchorFor === "function") ? b.anchorFor("clock") : null;
+        lockScreen.beginLock(anchor);
+    }
+
     function openDrawerMode(mode) {
         if (root.activePanel === "drawer") {
             root.activePanel = "";
@@ -110,6 +119,7 @@ ShellRoot {
         void ThemeBridge.busy;
         void AudioService.masterVolumePct;
         void MediaService.hasPlayer;
+        void KdeConnectService.available;
         void SoundService.soundsDir;
         void HardwareService.dndPaused;
         void WeatherService.loaded;
@@ -192,6 +202,12 @@ ShellRoot {
         id: powerPanel
         open: root.activePanel === "power"
         onCloseRequested: root.closePanel("power")
+        onLockRequested: root.triggerLock()
+    }
+
+    // === Native Quickshell Session Lock Screen (ClockPill -> Fullscreen morph + PAM) ===
+    LockScreen {
+        id: lockScreen
     }
 
     // === Phase 3 & 4 Overlays & Windows ===
@@ -257,10 +273,39 @@ ShellRoot {
         function close(): void { if (root.activePanel === "control") root.closeAllPanels(); }
         function openPage(page: string): void {
             if (page === "audio") { root.openPanel("audio"); return; }
-            if (page === "main" || page === "huion" || page === "bluetooth")
+            if (page === "main" || page === "huion" || page === "bluetooth" || page === "kdeconnect")
                 controlCenter.page = page;
             root.openPanel("control");
         }
+    }
+
+    IpcHandler {
+        target: "kdeconnect"
+
+        function toggle(): void {
+            if (root.activePanel === "control" && controlCenter.page === "kdeconnect") {
+                root.closeAllPanels();
+                return;
+            }
+            controlCenter.page = "kdeconnect";
+            root.openPanel("control");
+        }
+
+        function open(): void {
+            controlCenter.page = "kdeconnect";
+            root.openPanel("control");
+        }
+
+        function sendFile(): void {
+            KdeConnectService.sendFiles("", "");
+        }
+    }
+
+    IpcHandler {
+        target: "lock"
+
+        function lock(): void { root.triggerLock(); }
+        function isLocked(): bool { return lockScreen.locked; }
     }
 
     IpcHandler {
@@ -366,7 +411,7 @@ ShellRoot {
         }
         function openPage(p: string): void {
             root.closeAllPanels();
-            if (p === "appearance" || p === "bar" || p === "launcher" || p === "widgets" || p === "weather" || p === "hardware" || p === "shot")
+            if (p === "appearance" || p === "bar" || p === "launcher" || p === "widgets" || p === "weather" || p === "hardware" || p === "shot" || p === "keybinds")
                 settingsHub.page = p;
             settingsHub.open = true;
         }

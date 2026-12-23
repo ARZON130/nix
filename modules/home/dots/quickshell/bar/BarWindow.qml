@@ -109,13 +109,37 @@ PanelWindow {
 
         Pill {
             id: launcherPill
-            horizontalPadding: 11
+            horizontalPadding: (Prefs.barLogoMode === "image" && Prefs.barLogoImagePath !== "") ? 8 : 11
             interactive: true
             onClicked: bar.launcherRequested()
             onRightClicked: Prefs.cycleBarStyle()
 
+            readonly property bool useCustomImg: Prefs.barLogoMode === "image" && Prefs.barLogoImagePath !== ""
+
+            Rectangle {
+                visible: launcherPill.useCustomImg && customLogoImg.status === Image.Ready
+                width: 20
+                height: 20
+                radius: 6
+                color: "transparent"
+                clip: true
+
+                Image {
+                    id: customLogoImg
+                    anchors.fill: parent
+                    source: launcherPill.useCustomImg ? ("file://" + Prefs.barLogoImagePath) : ""
+                    sourceSize.width: 48
+                    sourceSize.height: 48
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    cache: true
+                    smooth: true
+                }
+            }
+
             Icon {
-                text: ""
+                visible: !launcherPill.useCustomImg || customLogoImg.status !== Image.Ready
+                text: Prefs.barLogoIcon || ""
                 size: 16
                 color: Theme.accent
             }

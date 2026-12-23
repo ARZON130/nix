@@ -7,7 +7,7 @@ Pill {
     id: root
 
     property string screenName: ""
-    property int shownCount: 6
+    property int shownCount: Prefs.workspaceCount
     signal overviewRequested()
 
     readonly property int activeId: HyprService.workspaceOnScreen(root.screenName)

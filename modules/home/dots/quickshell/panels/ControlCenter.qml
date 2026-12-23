@@ -13,7 +13,7 @@ import "../services"
 PopupSurface {
     id: root
 
-    property string page: "main"   // "main" | "huion" | "bluetooth"
+    property string page: "main"   // "main" | "huion" | "bluetooth" | "kdeconnect"
 
     signal openAudioMixer()
     signal openMediaPlayer()
@@ -27,6 +27,7 @@ PopupSurface {
     onOpenChanged: {
         HardwareService.ccOpen = root.open;
         HardwareService.btOpen = root.open && (root.page === "bluetooth");
+        KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
         AudioService.ccOpen = root.open;
         MediaService.panelOpen = root.open;
     }
@@ -38,6 +39,7 @@ PopupSurface {
 
     onPageChanged: {
         HardwareService.btOpen = root.open && (root.page === "bluetooth");
+        KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
     }
 
     // Helper component for 2-column quick action tiles
@@ -407,19 +409,20 @@ PopupSurface {
                 }
             }
 
-            // === 4. Utility Chips Row (Clipboard, Awake, Game — evenly distributed, no Picker) ===
+            // === 4. Utility Chips Row (Clipboard, Awake, Game, Phone / KDE Connect) ===
             Row {
                 width: parent.width
-                spacing: 8
+                spacing: 6
 
-                readonly property int chipW: Math.floor((width - 16) / 3)
+                readonly property int chipW: Math.floor((width - 18) / 4)
 
                 Chip {
                     width: parent.chipW
                     icon: "󰅌"
-                    label: "Clipboard"
+                    label: "Clip"
+                    fontSize: 11
                     chipHeight: 28
-                    padX: 8
+                    padX: 6
                     onClicked: {
                         root.closeRequested();
                         HardwareService.openClipboard();
@@ -430,9 +433,10 @@ PopupSurface {
                     width: parent.chipW
                     icon: "󰅶"
                     label: "Awake"
+                    fontSize: 11
                     active: HardwareService.keepAwake
                     chipHeight: 28
-                    padX: 8
+                    padX: 6
                     onClicked: HardwareService.toggleKeepAwake()
                 }
 
@@ -440,10 +444,22 @@ PopupSurface {
                     width: parent.chipW
                     icon: "󰊗"
                     label: "Game"
+                    fontSize: 11
                     active: HardwareService.gameMode
                     chipHeight: 28
-                    padX: 8
+                    padX: 6
                     onClicked: HardwareService.toggleGameMode()
+                }
+
+                Chip {
+                    width: parent.chipW
+                    icon: "󰄜"
+                    label: "Phone"
+                    fontSize: 11
+                    active: KdeConnectService.onlineCount > 0
+                    chipHeight: 28
+                    padX: 6
+                    onClicked: root.page = "kdeconnect"
                 }
             }
 
@@ -1008,6 +1024,262 @@ PopupSurface {
                         chipHeight: 26
                         padX: 8
                         onClicked: HardwareService.btToggleDevice(modelData.mac)
+                    }
+                }
+            }
+        }
+    }
+
+    // === KDE CONNECT / SEND FILES SUBPAGE ===
+    Column {
+        visible: root.page === "kdeconnect"
+        anchors.fill: parent
+        spacing: 10
+
+        Item {
+            width: parent.width
+            height: 30
+
+            Row {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Chip {
+                    icon: "󰅁"
+                    label: "Back"
+                    chipHeight: 28
+                    onClicked: root.page = "main"
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "KDE Connect"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
+            }
+
+            Chip {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                icon: "󰑐"
+                label: KdeConnectService.busy ? "Scanning" : "Refresh"
+                active: KdeConnectService.busy
+                chipHeight: 26
+                padX: 8
+                fontSize: 11
+                onClicked: KdeConnectService.refresh(true)
+            }
+        }
+
+        // Action feedback banner
+        Text {
+            visible: KdeConnectService.statusMsg !== ""
+            width: parent.width
+            text: KdeConnectService.statusMsg
+            font.family: Theme.fontFamily
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            color: Theme.accent
+            elide: Text.ElideRight
+        }
+
+        // Empty / unavailable state
+        Card {
+            visible: KdeConnectService.devices.length === 0
+            width: parent.width
+            padX: 14
+            padY: 22
+
+            Column {
+                width: parent.width
+                spacing: 8
+
+                Icon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "󰄜"
+                    size: 28
+                    color: Theme.subtext
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: KdeConnectService.available ? "No paired KDE Connect devices" : "kdeconnect-cli is not installed"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: "Pair your phone in KDE Connect and make sure both devices are on the same network."
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                    color: Theme.subtext
+                }
+
+                Chip {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    icon: "󰑐"
+                    label: "Refresh Devices"
+                    active: true
+                    chipHeight: 28
+                    padX: 12
+                    onClicked: KdeConnectService.refresh(true)
+                }
+            }
+        }
+
+        // Paired devices list with Send File(s), Send Clipboard, Ping & Ring
+        ListView {
+            visible: KdeConnectService.devices.length > 0
+            width: parent.width
+            height: parent.height - (KdeConnectService.statusMsg !== "" ? 64 : 44)
+            spacing: 8
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: KdeConnectService.devices
+
+            delegate: Card {
+                id: kdcCard
+                required property var modelData
+                width: ListView.view.width
+                padX: 12
+                padY: 11
+
+                Column {
+                    width: parent.width
+                    spacing: 10
+
+                    Item {
+                        width: parent.width
+                        height: 32
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 9
+
+                            Rectangle {
+                                width: 32
+                                height: 32
+                                radius: 16
+                                color: kdcCard.modelData.reachable ? Theme.accentTint : Theme.alpha(Theme.surfaceHighest, 0.7)
+                                border.width: 1
+                                border.color: kdcCard.modelData.reachable ? Theme.accentBorder : Theme.borderSoft
+
+                                Icon {
+                                    anchors.centerIn: parent
+                                    text: "󰄜"
+                                    size: 15
+                                    color: kdcCard.modelData.reachable ? Theme.accent : Theme.subtext
+                                }
+                            }
+
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 1
+
+                                Text {
+                                    text: kdcCard.modelData.name || "Device"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 13
+                                    font.weight: Font.Bold
+                                    color: Theme.text
+                                }
+
+                                Text {
+                                    text: (kdcCard.modelData.reachable ? "Online" : "Offline")
+                                        + (kdcCard.modelData.battery >= 0 ? (" · 󰁹 " + kdcCard.modelData.battery + "%") : "")
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 10
+                                    color: kdcCard.modelData.reachable ? Theme.accent : Theme.subtext
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 20
+                            width: kdcBadge.implicitWidth + 12
+                            radius: Theme.radiusPill
+                            color: kdcCard.modelData.reachable ? Theme.accentTint : Theme.alpha(Theme.surfaceHighest, 0.6)
+                            border.width: 1
+                            border.color: kdcCard.modelData.reachable ? Theme.accentBorder : Theme.borderSoft
+
+                            Text {
+                                id: kdcBadge
+                                anchors.centerIn: parent
+                                text: kdcCard.modelData.reachable ? "Connected" : "Unreachable"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                color: kdcCard.modelData.reachable ? Theme.accent : Theme.subtext
+                            }
+                        }
+                    }
+
+                    // Device action buttons (2x2 clean grid when reachable)
+                    Grid {
+                        visible: !!kdcCard.modelData.reachable
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 6
+                        rowSpacing: 6
+
+                        readonly property int btnW: Math.floor((width - 6) / 2)
+
+                        Chip {
+                            width: parent.btnW
+                            icon: "󰕒"
+                            label: "Send File(s)"
+                            active: true
+                            fontSize: 11
+                            chipHeight: 30
+                            padX: 8
+                            onClicked: {
+                                root.closeRequested();
+                                KdeConnectService.sendFiles(kdcCard.modelData.id, kdcCard.modelData.name);
+                            }
+                        }
+
+                        Chip {
+                            width: parent.btnW
+                            icon: "󰅌"
+                            label: "Send Clipboard"
+                            fontSize: 11
+                            chipHeight: 30
+                            padX: 8
+                            onClicked: KdeConnectService.sendClipboard(kdcCard.modelData.id, kdcCard.modelData.name)
+                        }
+
+                        Chip {
+                            width: parent.btnW
+                            icon: "󰂚"
+                            label: "Ping"
+                            fontSize: 11
+                            chipHeight: 28
+                            padX: 8
+                            onClicked: KdeConnectService.pingDevice(kdcCard.modelData.id, kdcCard.modelData.name)
+                        }
+
+                        Chip {
+                            width: parent.btnW
+                            icon: "󰀠"
+                            label: "Ring Phone"
+                            fontSize: 11
+                            chipHeight: 28
+                            padX: 8
+                            onClicked: KdeConnectService.ringDevice(kdcCard.modelData.id, kdcCard.modelData.name)
+                        }
                     }
                 }
             }

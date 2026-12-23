@@ -194,6 +194,20 @@ case "$cmd" in
     exec "$EWW_SCRIPTS/control-ctl.sh" "$@"
     ;;
 
+  kdeconnect|send-file)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call kdeconnect toggle; then
+      exit 0
+    fi
+    exec "$HOME/.config/eww/scripts/kdeconnect-share.sh" "$@"
+    ;;
+
+  lock)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call lock lock; then
+      exit 0
+    fi
+    exec hyprlock
+    ;;
+
   reload)
     if [ "$SHELL_MODE" = "quickshell" ]; then
       pkill -x quickshell 2>/dev/null || pkill -x ".quickshell-wra" 2>/dev/null || true
