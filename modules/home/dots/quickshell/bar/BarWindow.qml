@@ -5,15 +5,14 @@ import ".."
 import "../ui"
 import "../services"
 
-// Multi-style top/bottom bar (Islands | Capsule/Notch | Full) per monitor with pill->panel morph anchor reporting
-// and live animated RecPill indicator.
+// Multi-style top/bottom bar (Islands | Capsule | Full) per monitor.
+// All bar pills stay visible at all times when popups open below the bar; the active pill highlights cleanly.
 PanelWindow {
     id: bar
 
     property var targetScreen: null
     property bool barVisible: true
     property string activePanel: ""
-    property var morphOverlay: null
 
     signal launcherRequested()
     signal overviewRequested()
@@ -25,7 +24,7 @@ PanelWindow {
     signal settingsRequested()
     signal powerRequested(var anchor)
 
-    // Compute exact screen-space geometry of a bar pill for seamless pill->panel morphing
+    // Compute exact screen-space geometry of a bar pill for aligned popup opening below the bar
     function makeAnchor(pillItem, groupItem) {
         const sw = bar.targetScreen ? Math.round(bar.targetScreen.width) : Math.max(800, Math.round(bar.width));
         if (!pillItem) {
@@ -47,7 +46,7 @@ PanelWindow {
         };
     }
 
-    // Allows IPC / cross-panel triggers in shell.qml to morph directly out of the matching bar pill
+    // Allows IPC / cross-panel triggers in shell.qml to anchor directly under the matching bar pill
     function anchorFor(panelName) {
         if (panelName === "clock")
             return bar.makeAnchor(centerPill, null);
@@ -58,34 +57,6 @@ PanelWindow {
         if (panelName === "audio" || panelName === "control" || panelName === "power")
             return bar.makeAnchor(systemPill, rightGroup);
         return bar.makeAnchor(null, null);
-    }
-
-    // True while this bar's pill is the source of the active morphing popup (islands/capsule)
-    function isSourcePill(panelNames) {
-        if (Prefs.barFull)
-            return false;
-        const ov = bar.morphOverlay;
-        if (!ov || !ov.active)
-            return false;
-        if (ov.screen && bar.targetScreen && ov.screen !== bar.targetScreen)
-            return false;
-        return panelNames.indexOf(ov.panel) !== -1;
-    }
-
-    // True ONLY when a neighbor pill's real [pillLeft, pillRight] horizontally collides with the open panel [panelLeft, panelRight]
-    function isNeighborOverlapped(pillLeft, pillRight, ownPanelNames) {
-        if (Prefs.barFull)
-            return false;
-        const ov = bar.morphOverlay;
-        if (!ov || !ov.active || !ov.open)
-            return false;
-        if (ov.screen && bar.targetScreen && ov.screen !== bar.targetScreen)
-            return false;
-        if (ownPanelNames && ownPanelNames.indexOf(ov.panel) !== -1)
-            return false;
-        if (pillRight <= pillLeft)
-            return false;
-        return (pillRight > ov.left + 2) && (pillLeft < ov.right - 2);
     }
 
     screen: bar.targetScreen
@@ -140,10 +111,6 @@ PanelWindow {
             id: launcherPill
             horizontalPadding: 11
             interactive: true
-            readonly property real screenLeft: Prefs.effectiveSideMargin + leftGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            opacity: bar.isNeighborOverlapped(screenLeft, screenRight, []) ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
             onClicked: bar.launcherRequested()
             onRightClicked: Prefs.cycleBarStyle()
 
@@ -157,19 +124,11 @@ PanelWindow {
         WorkspacesPill {
             id: workspacesPill
             screenName: bar.targetScreen ? bar.targetScreen.name : ""
-            readonly property real screenLeft: Prefs.effectiveSideMargin + leftGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            opacity: bar.isNeighborOverlapped(screenLeft, screenRight, []) ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
             onOverviewRequested: bar.overviewRequested()
         }
 
         ActiveWindowPill {
             id: activeWinPill
-            readonly property real screenLeft: Prefs.effectiveSideMargin + leftGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            opacity: bar.isNeighborOverlapped(screenLeft, screenRight, []) ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
         }
     }
 
@@ -177,12 +136,7 @@ PanelWindow {
     ClockPill {
         id: centerPill
         anchors.centerIn: parent
-        active: Prefs.barFull && bar.activePanel === "clock"
-        readonly property real screenLeft: Prefs.effectiveSideMargin + x
-        readonly property real screenRight: screenLeft + width
-        property real neighborOpacity: bar.isNeighborOverlapped(screenLeft, screenRight, ["clock"]) ? 0 : 1
-        Behavior on neighborOpacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-        opacity: bar.isSourcePill(["clock"]) ? 0 : neighborOpacity
+        active: bar.activePanel === "clock"
         onToggleClock: bar.clockRequested(bar.makeAnchor(centerPill, null))
     }
 
@@ -196,43 +150,26 @@ PanelWindow {
 
         RecPill {
             id: recPill
-            readonly property real screenLeft: Prefs.effectiveSideMargin + rightGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            dimmed: bar.isNeighborOverlapped(screenLeft, screenRight, [])
             onStopRequested: HardwareService.stopRecording()
             onOpenControlRequested: bar.controlRequested(bar.anchorFor("control"))
         }
 
         MediaPill {
             id: mediaPill
-            active: Prefs.barFull && bar.activePanel === "media"
-            readonly property real screenLeft: Prefs.effectiveSideMargin + rightGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            property real neighborOpacity: bar.isNeighborOverlapped(screenLeft, screenRight, ["media"]) ? 0 : 1
-            Behavior on neighborOpacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-            opacity: bar.isSourcePill(["media"]) ? 0 : neighborOpacity
+            active: bar.activePanel === "media"
             onOpenMedia: bar.mediaRequested(bar.makeAnchor(mediaPill, rightGroup))
         }
 
         NotifPill {
             id: notifPill
-            active: Prefs.barFull && bar.activePanel === "notif"
-            readonly property real screenLeft: Prefs.effectiveSideMargin + rightGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            property real neighborOpacity: bar.isNeighborOverlapped(screenLeft, screenRight, ["notif"]) ? 0 : 1
-            Behavior on neighborOpacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-            opacity: bar.isSourcePill(["notif"]) ? 0 : neighborOpacity
+            active: bar.activePanel === "notif"
             onOpenNotifs: bar.notifRequested(bar.makeAnchor(notifPill, rightGroup))
         }
 
         SystemPill {
             id: systemPill
-            active: Prefs.barFull && (bar.activePanel === "audio" || bar.activePanel === "control" || bar.activePanel === "power")
-            readonly property real screenLeft: Prefs.effectiveSideMargin + rightGroup.x + x
-            readonly property real screenRight: screenLeft + width
-            property real neighborOpacity: bar.isNeighborOverlapped(screenLeft, screenRight, ["audio", "control", "power"]) ? 0 : 1
-            Behavior on neighborOpacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-            opacity: bar.isSourcePill(["audio", "control", "power"]) ? 0 : neighborOpacity
+            activePanel: bar.activePanel
+            active: bar.activePanel === "audio" || bar.activePanel === "control" || bar.activePanel === "power"
             onOpenAudio: bar.audioRequested(bar.makeAnchor(systemPill, rightGroup))
             onOpenControl: bar.controlRequested(bar.makeAnchor(systemPill, rightGroup))
             onOpenSettings: bar.settingsRequested()

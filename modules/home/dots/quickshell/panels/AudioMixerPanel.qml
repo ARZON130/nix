@@ -3,7 +3,7 @@ import ".."
 import "../ui"
 import "../services"
 
-// Standalone Audio Mixer popup with 150% Boost toggle, Master slider,
+// Standalone Audio Mixer popup with independent per-device (Master) and per-app 150% Boost toggles,
 // grouped Active Apps (following theme accent, alert only >100%), and Output Devices.
 PopupSurface {
     id: root
@@ -25,58 +25,49 @@ PopupSurface {
         width: parent.width
         spacing: 10
 
-        // Header
-        Row {
+        // Header (independent 150% toggles live directly on Master & each app below)
+        Item {
             id: headerRow
             width: parent.width
             height: 30
-            spacing: 8
 
-            Icon {
+            Row {
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "󰕾"
-                size: 16
-                color: Theme.accent
-            }
+                spacing: 8
 
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Audio Mixer"
-                font.family: Theme.fontFamily
-                font.pixelSize: 15
-                font.weight: Font.Bold
-                color: Theme.text
-            }
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "󰕾"
+                    size: 16
+                    color: Theme.accent
+                }
 
-            Item {
-                width: Math.max(8, parent.width - 236)
-                height: 1
-            }
-
-            // 150% Boost toggle
-            Chip {
-                anchors.verticalCenter: parent.verticalCenter
-                icon: "󰓅"
-                label: "150%"
-                active: AudioService.boostEnabled
-                danger: AudioService.boostEnabled
-                chipHeight: 26
-                padX: 9
-                onClicked: AudioService.toggleBoost()
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Audio Mixer"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
             }
 
             Chip {
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 icon: AudioService.micMuted ? "󰍭" : "󰍬"
+                label: AudioService.micMuted ? "Mic Off" : "Mic"
+                fontSize: 11
                 active: AudioService.micMuted
                 danger: AudioService.micMuted
                 chipHeight: 26
-                padX: 8
+                padX: 9
                 onClicked: AudioService.toggleMicMute()
             }
         }
 
-        // Master Volume Card
+        // Master Volume Card (with independent Master 150% Boost toggle)
         Card {
             id: masterCard
             width: parent.width
@@ -87,11 +78,14 @@ PopupSurface {
                 width: parent.width
                 spacing: 8
 
-                Row {
+                Item {
                     width: parent.width
-                    spacing: 8
+                    height: 32
 
                     Chip {
+                        id: masterMuteChip
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
                         icon: AudioService.masterMuted ? "󰝟" : (AudioService.masterVolumePct < 35 ? "󰕿" : (AudioService.masterVolumePct < 75 ? "󰖀" : "󰕾"))
                         active: AudioService.masterMuted
                         danger: AudioService.masterMuted
@@ -100,17 +94,49 @@ PopupSurface {
                         onClicked: AudioService.toggleMasterMute()
                     }
 
+                    Chip {
+                        id: masterBoostChip
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        label: "150%"
+                        fontSize: 10
+                        active: AudioService.masterBoostEnabled
+                        danger: AudioService.masterBoostEnabled
+                        chipHeight: 22
+                        padX: 7
+                        onClicked: AudioService.toggleMasterBoost()
+                    }
+
+                    Text {
+                        id: masterPctTxt
+                        anchors.right: masterBoostChip.left
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 40
+                        horizontalAlignment: Text.AlignRight
+                        text: AudioService.masterMuted ? "MUTE" : (Math.round(masterSlider.effectiveValue) + "%")
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.Bold
+                        color: (AudioService.masterMuted || masterSlider.inWarning) ? Theme.error : Theme.accent
+                    }
+
                     Column {
-                        width: parent.width - 96
+                        anchors.left: masterMuteChip.right
+                        anchors.leftMargin: 8
+                        anchors.right: masterPctTxt.left
+                        anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 1
 
                         Text {
+                            width: parent.width
                             text: "Master Output"
                             font.family: Theme.fontFamily
                             font.pixelSize: 12
                             font.weight: Font.Bold
                             color: Theme.text
+                            elide: Text.ElideRight
                         }
 
                         Text {
@@ -122,25 +148,14 @@ PopupSurface {
                             elide: Text.ElideRight
                         }
                     }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: AudioService.masterMuted ? "MUTE" : (Math.round(masterSlider.effectiveValue) + "%")
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Bold
-                        color: (AudioService.masterMuted || masterSlider.inWarning) ? Theme.error : Theme.accent
-                    }
                 }
 
                 Slider {
                     id: masterSlider
                     width: parent.width
                     from: 0
-                    to: AudioService.maxVolumePct
-                    value: Math.min(AudioService.maxVolumePct, AudioService.masterVolumePct)
+                    to: AudioService.masterMaxPct
+                    value: Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct)
                     warningAbove: 100
                     onDraggingChanged: AudioService.dragging = dragging
                     onMoved: (val) => AudioService.setMasterPct(val)
@@ -202,12 +217,16 @@ PopupSurface {
                     }
                 }
 
-                // Active App cards
+                // Active App cards (each with its own independent 150% Boost toggle)
                 Repeater {
                     model: AudioService.apps
 
                     Card {
+                        id: appCard
                         required property var modelData
+                        readonly property bool appBoosted: AudioService.isAppBoosted(appCard.modelData.app, appCard.modelData.vol)
+                        readonly property int appMax: appCard.appBoosted ? 150 : 100
+
                         width: scrollCol.width
                         padX: 11
                         padY: 9
@@ -216,27 +235,60 @@ PopupSurface {
                             width: parent.width
                             spacing: 6
 
-                            Row {
+                            Item {
                                 width: parent.width
-                                spacing: 8
+                                height: 28
 
                                 Chip {
-                                    icon: modelData.mute ? "󰝟" : "󰕾"
-                                    active: !!modelData.mute
-                                    danger: !!modelData.mute
+                                    id: appMuteChip
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    icon: appCard.modelData.mute ? "󰝟" : "󰕾"
+                                    active: !!appCard.modelData.mute
+                                    danger: !!appCard.modelData.mute
                                     chipHeight: 24
                                     padX: 7
-                                    onClicked: AudioService.toggleAppGroupMute(modelData.ids)
+                                    onClicked: AudioService.toggleAppGroupMute(appCard.modelData.ids)
+                                }
+
+                                Chip {
+                                    id: appBoostChip
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    label: "150%"
+                                    fontSize: 10
+                                    active: appCard.appBoosted
+                                    danger: appCard.appBoosted
+                                    chipHeight: 22
+                                    padX: 6
+                                    onClicked: AudioService.toggleAppBoost(appCard.modelData.app, appCard.modelData.ids, appCard.modelData.vol)
+                                }
+
+                                Text {
+                                    id: appPctTxt
+                                    anchors.right: appBoostChip.left
+                                    anchors.rightMargin: 6
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 38
+                                    horizontalAlignment: Text.AlignRight
+                                    text: appCard.modelData.mute ? "MUTE" : (Math.round(appSlider.effectiveValue) + "%")
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                    color: (appCard.modelData.mute || appSlider.inWarning) ? Theme.error : Theme.accent
                                 }
 
                                 Column {
-                                    width: parent.width - 90
+                                    anchors.left: appMuteChip.right
+                                    anchors.leftMargin: 8
+                                    anchors.right: appPctTxt.left
+                                    anchors.rightMargin: 6
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 1
 
                                     Text {
                                         width: parent.width
-                                        text: modelData.app + (modelData.count > 1 ? (" · " + modelData.count) : "")
+                                        text: appCard.modelData.app + (appCard.modelData.count > 1 ? (" · " + appCard.modelData.count) : "")
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 12
                                         font.weight: Font.DemiBold
@@ -245,25 +297,14 @@ PopupSurface {
                                     }
 
                                     Text {
-                                        visible: !!modelData.media && modelData.media !== ""
+                                        visible: !!appCard.modelData.media && appCard.modelData.media !== ""
                                         width: parent.width
-                                        text: modelData.media || ""
+                                        text: appCard.modelData.media || ""
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 10
                                         color: Theme.subtext
                                         elide: Text.ElideRight
                                     }
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 42
-                                    horizontalAlignment: Text.AlignRight
-                                    text: modelData.mute ? "MUTE" : (Math.round(appSlider.effectiveValue) + "%")
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 12
-                                    font.weight: Font.Bold
-                                    color: (modelData.mute || appSlider.inWarning) ? Theme.error : Theme.accent
                                 }
                             }
 
@@ -271,12 +312,12 @@ PopupSurface {
                                 id: appSlider
                                 width: parent.width
                                 from: 0
-                                to: AudioService.maxVolumePct
-                                value: Math.min(AudioService.maxVolumePct, modelData.vol || 0)
+                                to: appCard.appMax
+                                value: Math.min(appCard.appMax, appCard.modelData.vol || 0)
                                 warningAbove: 100
                                 onDraggingChanged: AudioService.dragging = dragging
-                                onMoved: (val) => AudioService.setAppGroupPct(modelData.ids, val)
-                                onCommitted: (val) => AudioService.setAppGroupPct(modelData.ids, val)
+                                onMoved: (val) => AudioService.setAppGroupPct(appCard.modelData.ids, val, appCard.modelData.app)
+                                onCommitted: (val) => AudioService.setAppGroupPct(appCard.modelData.ids, val, appCard.modelData.app)
                             }
                         }
                     }

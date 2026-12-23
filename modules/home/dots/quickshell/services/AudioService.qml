@@ -4,18 +4,15 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import ".."
 
-// Live PipeWire + PulseAudio (pactl) audio state with 150% Boost toggle & grouped app streams.
+// Live PipeWire + PulseAudio (pactl) audio state with independent per-device (Master)
+// and per-app 150% Boost toggles and grouped app streams.
 Singleton {
     id: root
 
     readonly property string homeDir: Quickshell.env("HOME")
-    readonly property string boostPath: homeDir + "/.local/state/arzon/audio-boost"
     readonly property string audioCtl: homeDir + "/.config/eww-wayland/scripts/audio-ctl.sh"
-
-    // Boost state (persisted in ~/.local/state/arzon/audio-boost)
-    property bool boostEnabled: false
-    readonly property int maxVolumePct: root.boostEnabled ? 150 : 100
 
     // Live default sink/source via Quickshell PipeWire (instant bar updates)
     readonly property var defaultSink: Pipewire.defaultAudioSink
@@ -23,7 +20,7 @@ Singleton {
     readonly property bool sinkReady: !!root.defaultSink && !!root.defaultSink.audio
     readonly property bool sourceReady: !!root.defaultSource && !!root.defaultSource.audio
 
-    // Fallback/snapshot state populated by pactl when mixer or CC is open
+    // Snapshot state populated by pactl when mixer or CC is open
     property int snapMasterVol: 50
     property bool snapMasterMuted: false
     property bool snapMicMuted: false
@@ -45,6 +42,41 @@ Singleton {
     readonly property bool micMuted: root.sourceReady ? (root.defaultSource.audio.muted === true) : root.snapMicMuted
     readonly property bool over100: root.masterVolumePct > 100
 
+    // Independent Master Output 150% boost (persisted in Prefs.masterBoost; preserved if currently > 100%)
+    readonly property bool masterBoostEnabled: Prefs.masterBoost || root.masterVolumePct > 100
+    readonly property int masterMaxPct: root.masterBoostEnabled ? 150 : 100
+
+    // Backward-compatible aliases (e.g. shell.qml IPC)
+    readonly property bool boostEnabled: root.masterBoostEnabled
+    readonly property int maxVolumePct: root.masterMaxPct
+
+    function appKey(name) {
+        return String(name || "").trim().toLowerCase();
+    }
+
+    function isAppBoosted(appName, currentVol) {
+        const k = root.appKey(appName);
+        const mapped = !!(k && Prefs.appBoostMap && Prefs.appBoostMap[k] === true);
+        return mapped || ((currentVol || 0) > 100);
+    }
+
+    function appMaxPct(appName, currentVol) {
+        return root.isAppBoosted(appName, currentVol) ? 150 : 100;
+    }
+
+    function appIdsForName(appName) {
+        const k = root.appKey(appName);
+        if (!k || !Array.isArray(root.apps))
+            return "";
+        for (let i = 0; i < root.apps.length; i++) {
+            const a = root.apps[i];
+            const ak = root.appKey(a.app);
+            if (ak === k || ak.indexOf(k) !== -1 || k.indexOf(ak) !== -1)
+                return String(a.ids || "");
+        }
+        return "";
+    }
+
     PwObjectTracker {
         objects: {
             const list = [];
@@ -52,20 +84,6 @@ Singleton {
             if (root.defaultSource) list.push(root.defaultSource);
             return list;
         }
-    }
-
-    FileView {
-        id: boostFile
-        path: root.boostPath
-        watchChanges: true
-        printErrors: false
-        onLoaded: {
-            root.boostEnabled = (boostFile.text().trim() === "true");
-        }
-        onLoadFailed: {
-            root.boostEnabled = false;
-        }
-        onFileChanged: boostFile.reload()
     }
 
     onMixerActiveChanged: {
@@ -123,8 +141,11 @@ Singleton {
                     return;
                 try {
                     const obj = JSON.parse(raw);
-                    if (typeof obj.master_vol === "number")
+                    if (typeof obj.master_vol === "number") {
                         root.snapMasterVol = obj.master_vol;
+                        if (obj.master_vol > 100 && !Prefs.masterBoost)
+                            Prefs.set("masterBoost", true);
+                    }
                     if (typeof obj.master_mute === "boolean")
                         root.snapMasterMuted = obj.master_mute;
                     if (typeof obj.mic_mute === "boolean")
@@ -133,8 +154,15 @@ Singleton {
                         root.masterDesc = obj.master_desc;
                     if (Array.isArray(obj.sinks))
                         root.sinks = obj.sinks;
-                    if (Array.isArray(obj.apps))
+                    if (Array.isArray(obj.apps)) {
                         root.apps = obj.apps;
+                        // Preserve boost flag for any app currently above 100%
+                        for (let i = 0; i < obj.apps.length; i++) {
+                            const a = obj.apps[i];
+                            if ((a.vol || 0) > 100)
+                                Prefs.setAppBoost(a.app, true);
+                        }
+                    }
                 } catch (e) {
                 }
             }
@@ -146,37 +174,73 @@ Singleton {
             snapProc.running = true;
     }
 
-    function toggleBoost() {
-        root.boostEnabled = !root.boostEnabled;
-        Quickshell.execDetached([root.audioCtl, "toggle-boost"]);
+    // Master-only 150% boost toggle (never touches app streams)
+    function toggleMasterBoost() {
+        const next = !root.masterBoostEnabled;
+        Prefs.set("masterBoost", next);
+        if (!next && root.masterVolumePct > 100) {
+            root.setMasterPct(100);
+        }
         postActionRefresh.restart();
     }
 
+    function toggleBoost() {
+        root.toggleMasterBoost();
+    }
+
+    // Per-app 150% boost toggle (never touches Master or other apps)
+    function toggleAppBoost(appName, ids, currentVol) {
+        const k = root.appKey(appName);
+        if (!k)
+            return;
+        const currentlyBoosted = root.isAppBoosted(k, currentVol);
+        const next = !currentlyBoosted;
+        Prefs.setAppBoost(k, next);
+        if (!next && (currentVol || 0) > 100) {
+            const targetIds = ids || root.appIdsForName(k);
+            if (targetIds)
+                root._applyIdsVolume(targetIds, 100);
+        }
+        postActionRefresh.restart();
+    }
+
+    function _applyIdsVolume(idsCsv, pct) {
+        const cleanIds = String(idsCsv || "").trim();
+        if (!cleanIds)
+            return;
+        Quickshell.execDetached([
+            "sh", "-c",
+            "IFS=,; for sid in $1; do case \"$sid\" in ''|*[!0-9]*) continue ;; esac; timeout 2 pactl set-sink-input-volume \"$sid\" \"${2}%\" >/dev/null 2>&1 || true; done",
+            "arzon-app-vol", cleanIds, String(pct)
+        ]);
+    }
+
     function setMasterPct(pct) {
-        const clamped = Math.max(0, Math.min(root.maxVolumePct, Math.round(pct)));
+        const clamped = Math.max(0, Math.min(root.masterMaxPct, Math.round(pct)));
         root.snapMasterVol = clamped;
-        Quickshell.execDetached([root.audioCtl, "master-vol", String(clamped)]);
+        Quickshell.execDetached(["pactl", "set-sink-volume", "@DEFAULT_SINK@", clamped + "%"]);
     }
 
     function stepMaster(delta) {
-        const act = delta >= 0 ? "step-up" : "step-down";
-        Quickshell.execDetached([root.audioCtl, act, String(Math.abs(Math.round(delta)))]);
+        const next = Math.max(0, Math.min(root.masterMaxPct, root.masterVolumePct + Math.round(delta)));
+        root.setMasterPct(next);
         postActionRefresh.restart();
     }
 
     function toggleMasterMute() {
-        Quickshell.execDetached([root.audioCtl, "master-mute"]);
+        Quickshell.execDetached(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]);
         postActionRefresh.restart();
     }
 
     function toggleMicMute() {
-        Quickshell.execDetached([root.audioCtl, "mic-mute"]);
+        Quickshell.execDetached(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"]);
         postActionRefresh.restart();
     }
 
-    function setAppGroupPct(ids, pct) {
-        const clamped = Math.max(0, Math.min(root.maxVolumePct, Math.round(pct)));
-        Quickshell.execDetached([root.audioCtl, "app-vol", String(ids), String(clamped)]);
+    function setAppGroupPct(ids, pct, appName) {
+        const maxV = appName ? root.appMaxPct(appName, 0) : 150;
+        const clamped = Math.max(0, Math.min(maxV, Math.round(pct)));
+        root._applyIdsVolume(ids, clamped);
         postActionRefresh.restart();
     }
 

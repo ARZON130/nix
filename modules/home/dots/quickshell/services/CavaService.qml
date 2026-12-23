@@ -23,7 +23,9 @@ Singleton {
         return Math.min(64, best);
     }
 
-    readonly property bool shouldRun: Prefs.cavaEnabled && root.bars > 0
+    // Pause Cava automatically in fullscreen or Game Mode for zero gaming CPU overhead
+    readonly property bool gamingQuiet: HyprService.activeFullscreen || HardwareService.gameMode
+    readonly property bool shouldRun: Prefs.cavaEnabled && root.bars > 0 && !root.gamingQuiet
 
     function want(uid, count) {
         if (!uid)

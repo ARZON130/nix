@@ -94,12 +94,12 @@ Singleton {
         onTriggered: root.checkActiveWallpaper(true)
     }
 
-    // Lightweight periodic wallpaper watcher (catches direct awww/swww CLI changes)
+    // Lightweight periodic wallpaper watcher (paused during fullscreen/Game Mode; instant sync via FileView)
     Timer {
         id: wallpaperWatchTimer
-        interval: 4000
+        interval: 8000
         repeat: true
-        running: true
+        running: !HyprService.activeFullscreen && !HardwareService.gameMode
         onTriggered: root.checkActiveWallpaper(false)
     }
 

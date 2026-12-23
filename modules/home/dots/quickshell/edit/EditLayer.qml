@@ -17,6 +17,11 @@ PanelWindow {
     visible: root.open
     color: "transparent"
 
+    onOpenChanged: {
+        if (!root.open)
+            Prefs.widgetInteracting = false;
+    }
+
     WlrLayershell.namespace: "arzon-qs-edit"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
@@ -64,6 +69,7 @@ PanelWindow {
         onPressed: (mouse) => {
             if (!targetHandle) return;
             targetHandle.interacting = true;
+            Prefs.widgetInteracting = true;
             const pt = mapToItem(root.contentItem, mouse.x, mouse.y);
             sx = pt.x; sy = pt.y;
             ox = targetHandle.x; oy = targetHandle.y;
@@ -77,6 +83,7 @@ PanelWindow {
         onReleased: {
             if (targetHandle)
                 targetHandle.interacting = false;
+            Prefs.widgetInteracting = false;
         }
     }
 
@@ -191,6 +198,7 @@ PanelWindow {
 
             onPressed: (mouse) => {
                 handle.interacting = true;
+                Prefs.widgetInteracting = true;
                 const pt = mapToItem(root.contentItem, mouse.x, mouse.y);
                 startX = pt.x; startY = pt.y;
                 origX = handle.x; origY = handle.y;
@@ -202,7 +210,10 @@ PanelWindow {
                 const ny = Math.max(52, Math.min(root.height - handle.height - 8, origY + (pt.y - startY)));
                 Prefs.setWidgetPos(handle.widgetId, nx, ny);
             }
-            onReleased: handle.interacting = false
+            onReleased: {
+                handle.interacting = false;
+                Prefs.widgetInteracting = false;
+            }
         }
 
         // 4 Edges
@@ -327,7 +338,7 @@ PanelWindow {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Edit Widgets (Arraste bordas/cantos para redimensionar)"
+                    text: "Edit Widgets · Drag edges or corners to resize"
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
                     font.weight: Font.Bold

@@ -8,6 +8,8 @@ import "../services"
 Pill {
     id: root
 
+    property string activePanel: ""
+
     signal openAudio()
     signal openControl()
     signal openSettings()
@@ -28,7 +30,9 @@ Pill {
             width: volRow.implicitWidth + 12
             height: 24
             radius: Theme.radiusPill
-            color: volMa.pressed ? Theme.accentTint : (volMa.containsMouse ? Theme.bgHover : "transparent")
+            color: (root.activePanel === "audio" || volMa.pressed) ? Theme.accentTint : (volMa.containsMouse ? Theme.bgHover : "transparent")
+            border.width: root.activePanel === "audio" ? 1 : 0
+            border.color: Theme.accentBorder
             scale: volMa.pressed ? 0.93 : (volMa.containsMouse ? 1.04 : 1.0)
 
             Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -82,7 +86,9 @@ Pill {
             width: 26
             height: 24
             radius: Theme.radiusPill
-            color: ccMa.pressed ? Theme.accentTint : (ccMa.containsMouse ? Theme.bgHover : "transparent")
+            color: (root.activePanel === "control" || ccMa.pressed) ? Theme.accentTint : (ccMa.containsMouse ? Theme.bgHover : "transparent")
+            border.width: root.activePanel === "control" ? 1 : 0
+            border.color: Theme.accentBorder
             scale: ccMa.pressed ? 0.90 : (ccMa.containsMouse ? 1.08 : 1.0)
 
             Behavior on color { ColorAnimation { duration: 140 } }
@@ -115,7 +121,9 @@ Pill {
             width: 26
             height: 24
             radius: Theme.radiusPill
-            color: pwrMa.pressed ? Theme.alpha(Theme.error, 0.34) : (pwrMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent")
+            color: (root.activePanel === "power" || pwrMa.pressed) ? Theme.alpha(Theme.error, 0.34) : (pwrMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent")
+            border.width: root.activePanel === "power" ? 1 : 0
+            border.color: Theme.error
             scale: pwrMa.pressed ? 0.90 : (pwrMa.containsMouse ? 1.08 : 1.0)
 
             Behavior on color { ColorAnimation { duration: 140 } }

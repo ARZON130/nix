@@ -48,13 +48,13 @@ Pill {
                 border.color: Theme.alpha(Theme.secondary, 0.35)
 
                 Behavior on width {
-                    NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.25 }
+                    NumberAnimation { duration: Theme.animNormal; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter }
                 }
                 Behavior on scale {
-                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
                 }
                 Behavior on color {
-                    ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                    ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
                 }
 
                 Text {

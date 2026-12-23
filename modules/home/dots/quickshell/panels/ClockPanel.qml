@@ -21,14 +21,14 @@ PopupSurface {
     layerNamespace: "arzon-qs-clock"
 
     readonly property var monthNames: [
-        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-        "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
     ]
     readonly property var weekdayNames: [
-        "Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira",
-        "Quinta-feira", "Sexta-feira", "Sábado"
+        "Sunday", "Monday", "Tuesday", "Wednesday",
+        "Thursday", "Friday", "Saturday"
     ]
-    readonly property var weekdayShort: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+    readonly property var weekdayShort: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
     function pad2(n) {
         return (n < 10 ? "0" : "") + n;
@@ -47,7 +47,7 @@ PopupSurface {
     }
 
     function formattedDate(dt) {
-        return root.weekdayNames[dt.getDay()] + ", " + dt.getDate() + " de " + root.monthNames[dt.getMonth()];
+        return root.weekdayNames[dt.getDay()] + ", " + root.monthNames[dt.getMonth()] + " " + dt.getDate();
     }
 
     function shiftMonth(delta) {
@@ -368,7 +368,7 @@ PopupSurface {
                             spacing: 6
 
                             Text {
-                                text: "LEMBRETES"
+                                text: "REMINDERS"
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 11
                                 font.weight: Font.Bold
@@ -382,7 +382,7 @@ PopupSurface {
 
                             Chip {
                                 visible: WeatherService.reminders.some((r) => r.done)
-                                label: "Limpar feitos"
+                                label: "Clear done"
                                 fontSize: 10
                                 chipHeight: 20
                                 padX: 7
@@ -422,7 +422,7 @@ PopupSurface {
                                     Text {
                                         visible: remInput.text === ""
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Adicionar lembrete..."
+                                        text: "Add a reminder..."
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 11
                                         color: Theme.subtext
@@ -446,7 +446,7 @@ PopupSurface {
                             visible: WeatherService.reminders.length === 0
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: "Sem lembretes para hoje"
+                            text: "No reminders for today"
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
                             color: Theme.subtext
@@ -555,7 +555,7 @@ PopupSurface {
                     }
 
                     Chip {
-                        label: "Hoje"
+                        label: "Today"
                         fontSize: 11
                         chipHeight: 28
                         padX: 8

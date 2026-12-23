@@ -187,6 +187,13 @@ case "$cmd" in
     fi
     ;;
 
+  huion)
+    if [ "$SHELL_MODE" = "quickshell" ] && [ -x "$QS_CFG/scripts/huion-ctl.sh" ]; then
+      exec "$QS_CFG/scripts/huion-ctl.sh" "$@"
+    fi
+    exec "$EWW_SCRIPTS/control-ctl.sh" "$@"
+    ;;
+
   reload)
     if [ "$SHELL_MODE" = "quickshell" ]; then
       pkill -x quickshell 2>/dev/null || pkill -x ".quickshell-wra" 2>/dev/null || true

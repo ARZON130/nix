@@ -13,7 +13,48 @@ PanelWindow {
     property bool open: false
     signal closeRequested()
 
-    visible: root.open
+    property bool _shown: false
+    property bool _revealed: false
+
+    onOpenChanged: {
+        if (root.open) {
+            closeTimer.stop();
+            if (!root._shown) {
+                root._revealed = false;
+                root._shown = true;
+                openTimer.restart();
+            } else {
+                root._revealed = true;
+            }
+        } else {
+            openTimer.stop();
+            root._revealed = false;
+            if (root._shown)
+                closeTimer.restart();
+        }
+    }
+
+    Timer {
+        id: openTimer
+        interval: 16
+        repeat: false
+        onTriggered: {
+            if (root.open)
+                root._revealed = true;
+        }
+    }
+
+    Timer {
+        id: closeTimer
+        interval: Theme.animExit + 20
+        repeat: false
+        onTriggered: {
+            if (!root.open)
+                root._shown = false;
+        }
+    }
+
+    visible: root._shown
     color: "transparent"
 
     WlrLayershell.namespace: "arzon-qs-overview"
@@ -28,13 +69,16 @@ PanelWindow {
         top: Prefs.barBottom ? 18 : (Prefs.barHeight + Prefs.effectiveTopMargin + 12)
     }
 
-    implicitWidth: 1120
-    implicitHeight: 520
+    implicitWidth: 1128
+    implicitHeight: 532
 
     HyprlandFocusGrab {
-        active: root.open && root.visible
+        active: root.open && root._shown
         windows: [root]
-        onCleared: root.closeRequested()
+        onCleared: {
+            if (root.open)
+                root.closeRequested();
+        }
     }
 
     Shortcut {
@@ -43,15 +87,43 @@ PanelWindow {
         onActivated: root.closeRequested()
     }
 
-    readonly property var scratchpadWindows: root.open ? HyprService.specialToplevels() : []
+    readonly property var scratchpadWindows: root._shown ? HyprService.specialToplevels() : []
 
     Rectangle {
-        anchors.fill: parent
+        id: overviewFrame
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root._revealed ? 4 : -10
+        width: 1120
+        height: 520
         radius: Theme.radius + 4
         color: Theme.bg
         border.width: 1
         border.color: Theme.pillBorder
         clip: true
+        opacity: root._revealed ? 1.0 : 0.0
+        scale: root._revealed ? 1.0 : 0.96
+        transformOrigin: Item.Top
+
+        Behavior on y {
+            NumberAnimation {
+                duration: root._revealed ? Theme.animEnter : Theme.animExit
+                easing.type: Easing.Bezier
+                easing.bezierCurve: root._revealed ? Theme.curveEnter : Theme.curveExit
+            }
+        }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: root._revealed ? Theme.animNormal : Theme.animExit
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on scale {
+            NumberAnimation {
+                duration: root._revealed ? Theme.animEnter : Theme.animExit
+                easing.type: Easing.Bezier
+                easing.bezierCurve: root._revealed ? Theme.curveEnter : Theme.curveExit
+            }
+        }
 
         Column {
             anchors.fill: parent
@@ -115,7 +187,7 @@ PanelWindow {
                 readonly property int cardH: 154
 
                 Repeater {
-                    model: 10
+                    model: root._shown ? 10 : 0
 
                     Rectangle {
                         id: wsCard

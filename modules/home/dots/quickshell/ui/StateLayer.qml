@@ -15,7 +15,7 @@ Rectangle {
 
     Behavior on opacity {
         NumberAnimation {
-            duration: 120
+            duration: Theme.animFast
             easing.type: Easing.OutCubic
         }
     }

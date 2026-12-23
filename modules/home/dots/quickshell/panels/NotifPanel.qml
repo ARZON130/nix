@@ -3,7 +3,7 @@ import ".."
 import "../ui"
 import "../services"
 
-// Notification history & delivery mode popup ("Popups" | "Só no painel" | "DND")
+// Notification history & delivery mode popup ("Popups" | "Panel Only" | "DND")
 // backed by dunstctl with OSD spam filtering.
 PopupSurface {
     id: root
@@ -50,7 +50,7 @@ PopupSurface {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 icon: "󰎟"
-                label: "Limpar"
+                label: "Clear"
                 fontSize: 11
                 chipHeight: 26
                 padX: 8
@@ -58,15 +58,15 @@ PopupSurface {
             }
         }
 
-        // Delivery mode segmented switcher: Popups na tela | Só no painel | DND
+        // Delivery mode segmented switcher: Popups | Panel Only | DND
         Tabs {
             width: parent.width
             height: 32
             currentId: Prefs.notifMode
             tabs: [
-                { id: "popups", label: "Na tela",      icon: "󰂚" },
-                { id: "panel",  label: "Só no painel", icon: "󰂞" },
-                { id: "dnd",    label: "DND",          icon: "󰂛" }
+                { id: "popups", label: "Popups",     icon: "󰂚" },
+                { id: "panel",  label: "Panel Only", icon: "󰂞" },
+                { id: "dnd",    label: "DND",        icon: "󰂛" }
             ]
             onSelected: (mode) => HardwareService.setNotifMode(mode)
         }
@@ -75,10 +75,10 @@ PopupSurface {
         Text {
             width: parent.width
             text: Prefs.notifMode === "popups"
-                ? "Banners aparecem na tela e ficam salvos aqui."
+                ? "Banners show on screen and stay saved here."
                 : (Prefs.notifMode === "panel"
-                    ? "Banners ocultos na tela; avisos continuam registrados aqui."
-                    : "Não Perturbar ativo: banners e sons silenciados.")
+                    ? "On-screen banners hidden; alerts stay logged here."
+                    : "Do Not Disturb active: banners and sounds muted.")
             font.family: Theme.fontFamily
             font.pixelSize: 10
             color: Theme.subtext
@@ -107,7 +107,7 @@ PopupSurface {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: Prefs.notifMode === "dnd" ? "Do Not Disturb enabled"
-                        : (Prefs.notifMode === "panel" ? "Silencioso na tela · Nenhuma pendente" : "All caught up")
+                        : (Prefs.notifMode === "panel" ? "Silent on screen · No pending alerts" : "All caught up")
                     font.family: Theme.fontFamily
                     font.pixelSize: 13
                     font.weight: Font.DemiBold

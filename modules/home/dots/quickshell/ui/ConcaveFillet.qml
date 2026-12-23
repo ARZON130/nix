@@ -19,16 +19,22 @@ Item {
     height: implicitHeight
     visible: flare.size > 0 && flare.depth > 0
 
-    onSizeChanged: canvas.requestPaint()
-    onDepthChanged: canvas.requestPaint()
-    onMirroredChanged: canvas.requestPaint()
-    onFlippedChanged: canvas.requestPaint()
-    onFillColorChanged: canvas.requestPaint()
-    onStrokeColorChanged: canvas.requestPaint()
+    function repaint() {
+        if (flare.visible && flare.width > 0.5 && flare.height > 0.5)
+            canvas.requestPaint();
+    }
+
+    onVisibleChanged: flare.repaint()
+    onSizeChanged: flare.repaint()
+    onDepthChanged: flare.repaint()
+    onMirroredChanged: flare.repaint()
+    onFlippedChanged: flare.repaint()
+    onFillColorChanged: flare.repaint()
+    onStrokeColorChanged: flare.repaint()
 
     Connections {
         target: Theme
-        function onRecoloured() { canvas.requestPaint(); }
+        function onRecoloured() { flare.repaint(); }
     }
 
     Canvas {

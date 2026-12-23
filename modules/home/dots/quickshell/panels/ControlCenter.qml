@@ -240,11 +240,11 @@ PopupSurface {
                             anchors.verticalCenter: parent.verticalCenter
                             label: "150%"
                             fontSize: 10
-                            active: AudioService.boostEnabled
-                            danger: AudioService.boostEnabled
+                            active: AudioService.masterBoostEnabled
+                            danger: AudioService.masterBoostEnabled
                             chipHeight: 22
                             padX: 7
-                            onClicked: AudioService.toggleBoost()
+                            onClicked: AudioService.toggleMasterBoost()
                         }
 
                         Text {
@@ -269,8 +269,8 @@ PopupSurface {
                             anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
                             from: 0
-                            to: AudioService.maxVolumePct
-                            value: Math.min(AudioService.maxVolumePct, AudioService.masterVolumePct)
+                            to: AudioService.masterMaxPct
+                            value: Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct)
                             warningAbove: 100
                             onDraggingChanged: AudioService.dragging = dragging
                             onMoved: (v) => AudioService.setMasterPct(v)
@@ -593,20 +593,25 @@ PopupSurface {
                                 NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
                             }
 
-                            onSmoothProgressChanged: requestPaint()
-                            onWaveAmpChanged: requestPaint()
-                            onPhaseChanged: requestPaint()
-                            onWidthChanged: requestPaint()
+                            function repaintWave() {
+                                if (root.open && root.page === "main" && width > 2 && height > 2)
+                                    requestPaint();
+                            }
+
+                            onSmoothProgressChanged: repaintWave()
+                            onWaveAmpChanged: repaintWave()
+                            onPhaseChanged: repaintWave()
+                            onWidthChanged: repaintWave()
 
                             Connections {
                                 target: Theme
-                                function onRecoloured() { waveProgress.requestPaint(); }
+                                function onRecoloured() { waveProgress.repaintWave(); }
                             }
 
                             Timer {
-                                interval: 50
+                                interval: 55
                                 repeat: true
-                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0
+                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && !HardwareService.gameMode
                                 onTriggered: {
                                     waveProgress.phase = (waveProgress.phase + 0.24) % (Math.PI * 2);
                                 }

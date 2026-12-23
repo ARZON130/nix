@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import ".."
 
 // Media player & My Music (mpv + yt-dlp library) singleton.
 // Reuses ~/.config/eww-wayland/scripts/media-ctl.sh and exposes full 150+ track library for native QML ListView.
@@ -10,9 +11,10 @@ Singleton {
     id: root
 
     readonly property string homeDir: Quickshell.env("HOME")
+    readonly property string stateDir: homeDir + "/.local/state/arzon"
     readonly property string mediaCtl: homeDir + "/.config/eww-wayland/scripts/media-ctl.sh"
     readonly property string mediaProbe: Quickshell.shellPath("scripts/media-probe.sh")
-    readonly property string playerFile: homeDir + "/.local/state/arzon/media-player"
+    readonly property string playerFile: stateDir + "/media-player"
 
     // Live playback state
     property bool hasPlayer: false
@@ -32,10 +34,21 @@ Singleton {
     property bool canSeek: false
     property bool seeking: false
 
-    // Player audio volume (respects AudioService.maxVolumePct 100% / 150%)
+    // Per-player independent 150% audio boost (does NOT affect Master or other apps)
     property int volumePct: 100
     property bool muted: false
     property bool draggingVolume: false
+
+    readonly property string playerBoostKey: {
+        const p = String(root.playerName || "").toLowerCase();
+        if (p.indexOf("mpv") !== -1 || p === "") return "mpv";
+        if (p.indexOf("firefox") !== -1) return "firefox";
+        if (p.indexOf("spotify") !== -1) return "spotify";
+        if (p.indexOf("chrom") !== -1) return "chromium";
+        return p.split(".")[0] || "mpv";
+    }
+    readonly property bool playerBoostEnabled: AudioService.isAppBoosted(root.playerBoostKey, root.volumePct)
+    readonly property int playerMaxPct: root.playerBoostEnabled ? 150 : 100
 
     // Library & search state (populated by media-ctl.sh get)
     property bool busy: false
@@ -104,10 +117,11 @@ Singleton {
         }
     }
 
-    // Fast 1s playback ticker while playing or panel open; gentle 3s idle poll for bar pill detection
+    // Fast 1s playback ticker while playing/open; throttled heavily during fullscreen/Game Mode
+    readonly property bool gamingQuiet: (HyprService.activeFullscreen || HardwareService.gameMode) && !root.panelOpen
     Timer {
         id: playbackTimer
-        interval: (root.playing || root.panelOpen) ? 1000 : 3000
+        interval: root.gamingQuiet ? 6000 : ((root.playing || root.panelOpen) ? 1000 : 4000)
         repeat: true
         running: true
         onTriggered: root.refreshPlayback()
@@ -141,10 +155,10 @@ Singleton {
     }
 
     Connections {
-        target: AudioService
-        function onMaxVolumePctChanged() {
-            if (root.volumePct > AudioService.maxVolumePct)
-                root.volumePct = AudioService.maxVolumePct;
+        target: Prefs
+        function onAppBoostMapChanged() {
+            if (!root.playerBoostEnabled && root.volumePct > 100)
+                root.volumePct = 100;
             postActionTimer.restart();
         }
     }
@@ -194,8 +208,12 @@ Singleton {
                         root.duration = Math.max(0, obj.dur || 0);
                     }
                     root.canSeek = root.duration > 0;
-                    if (!root.draggingVolume && typeof obj.vol === "number")
-                        root.volumePct = Math.max(0, Math.min(AudioService.maxVolumePct, Math.round(obj.vol)));
+                    if (!root.draggingVolume && typeof obj.vol === "number") {
+                        const v = Math.max(0, Math.min(150, Math.round(obj.vol)));
+                        root.volumePct = v;
+                        if (v > 100)
+                            Prefs.setAppBoost(root.playerBoostKey, true);
+                    }
                     root.muted = !!obj.muted;
                     if (obj.art_fetching)
                         artRetryTimer.restart();
@@ -205,9 +223,32 @@ Singleton {
         }
     }
 
+    // Direct, reliable JSON reader for music-library.json, favorites, and search results
+    // (avoids media-ctl.sh get's jq error so all 150+ tracks always load cleanly)
     Process {
         id: libraryProc
-        command: [root.mediaCtl, "get"]
+        command: [
+            "sh", "-c",
+            "st=\"$1\"; " +
+            "lib='{\"synced_at\":\"\",\"tracks\":[]}'; [ -s \"$st/music-library.json\" ] && lib=$(cat \"$st/music-library.json\" 2>/dev/null || echo '{\"synced_at\":\"\",\"tracks\":[]}'); " +
+            "fav='[]'; [ -s \"$st/music-favorites.json\" ] && fav=$(cat \"$st/music-favorites.json\" 2>/dev/null || echo '[]'); " +
+            "sr='[]'; [ -s /tmp/arzon-wl-music-search.json ] && sr=$(cat /tmp/arzon-wl-music-search.json 2>/dev/null || echo '[]'); " +
+            "cur_id=''; [ -r \"$st/media-current-id\" ] && IFS= read -r cur_id < \"$st/media-current-id\" || true; " +
+            "shuf=false; [ -r \"$st/music-shuffle\" ] && [ \"$(tr -d '[:space:]' < \"$st/music-shuffle\" 2>/dev/null)\" = 'true' ] && shuf=true; " +
+            "busy=false; [ -f /tmp/arzon-wl-music-busy ] && busy=true; " +
+            "smsg=''; [ -r /tmp/arzon-wl-music-status ] && IFS= read -r smsg < /tmp/arzon-wl-music-status || true; " +
+            "case \"$lib\" in '{'*) ;; *) lib='{\"synced_at\":\"\",\"tracks\":[]}' ;; esac; " +
+            "case \"$fav\" in '['*) ;; *) fav='[]' ;; esac; " +
+            "case \"$sr\" in '['*) ;; *) sr='[]' ;; esac; " +
+            "jq -cn --argjson lib \"$lib\" --argjson fav \"$fav\" --argjson sr \"$sr\" --arg cid \"$cur_id\" --argjson shuf \"$shuf\" --argjson busy \"$busy\" --arg smsg \"$smsg\" '" +
+            "($fav | map(if type == \"string\" then . elif type == \"object\" then (.id // empty) else empty end)) as $fids | " +
+            "def fmt_track: (.id // \"\") as $tid | {id: $tid, title: (.title // \"Untitled\"), artist: (.artist // \"YouTube Music\"), art: (.thumb_path // .art // .thumb // \"\"), fav: (($fids | index($tid)) != null)}; " +
+            "(($lib.tracks // []) | map(select(type == \"object\") | fmt_track)) as $items | " +
+            "(($sr // []) | map(select(type == \"object\") | fmt_track)) as $sitems | " +
+            "($items | map(.id) | index($cid)) as $apos | " +
+            "{busy: $busy, shuffle_on: $shuf, status_msg: $smsg, synced_at: ($lib.synced_at // \"\"), library_count: ($items | length), favorites_count: ($fids | length), active_pos: ($apos // -1), active_track: (if $apos != null then $items[$apos] else null end), library_items: $items, search_results: $sitems}'",
+            "arzon-media-lib", root.stateDir
+        ]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = text.trim();
@@ -278,10 +319,28 @@ Singleton {
         Quickshell.execDetached([root.mediaCtl, "seek", String(clamped)]);
     }
 
+    function togglePlayerBoost() {
+        const key = root.playerBoostKey;
+        const next = !root.playerBoostEnabled;
+        Prefs.setAppBoost(key, next);
+        if (!next && root.volumePct > 100) {
+            root.setVolumePct(100);
+        }
+        postActionTimer.restart();
+    }
+
     function setVolumePct(pct) {
-        const clamped = Math.max(0, Math.min(AudioService.maxVolumePct, Math.round(pct)));
+        const clamped = Math.max(0, Math.min(root.playerMaxPct, Math.round(pct)));
         root.volumePct = clamped;
-        Quickshell.execDetached([root.mediaCtl, "vol-set", String(clamped)]);
+        const key = root.playerBoostKey;
+        Quickshell.execDetached([
+            "sh", "-c",
+            "key=\"$1\"; pct=\"$2\"; " +
+            "ids=$(timeout 1.5 pactl -f json list sink-inputs 2>/dev/null | jq -r --arg k \"$key\" '.[] | select(((.properties[\"application.name\"] // .properties[\"application.process.binary\"] // \"\") | ascii_downcase) | contains($k)) | .index' 2>/dev/null || true); " +
+            "if [ -n \"$ids\" ]; then for sid in $ids; do timeout 1.5 pactl set-sink-input-volume \"$sid\" \"${pct}%\" >/dev/null 2>&1 || true; done; " +
+            "else \"$3\" vol-set \"$pct\" >/dev/null 2>&1 || true; fi",
+            "arzon-media-vol", key, String(clamped), root.mediaCtl
+        ]);
     }
 
     function toggleMute() {

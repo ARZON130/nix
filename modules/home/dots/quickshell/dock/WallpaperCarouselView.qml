@@ -11,6 +11,7 @@ import "../services"
 Item {
     id: root
 
+    property bool active: true
     property string query: ""
     property string viewMode: Prefs.wallpaperViewMode
     property int selectedIndex: 0
@@ -72,7 +73,7 @@ Item {
         spacing: 12
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: root.filteredWallpapers
+        model: (root.active && carouselView.visible) ? root.filteredWallpapers : []
 
         MouseArea {
             anchors.fill: parent
@@ -114,8 +115,8 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 2
                     source: "file://" + carDel.modelData.path
-                    sourceSize.width: 380
-                    sourceSize.height: 220
+                    sourceSize.width: 320
+                    sourceSize.height: 190
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true
@@ -190,7 +191,7 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         cellWidth: Math.floor(width / root.gridCols)
         cellHeight: Math.round(cellWidth * 0.72)
-        model: root.filteredWallpapers
+        model: (root.active && gridView.visible) ? root.filteredWallpapers : []
 
         delegate: Item {
             id: gridDel
@@ -221,8 +222,8 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 2
                     source: "file://" + gridDel.modelData.path
-                    sourceSize.width: 340
-                    sourceSize.height: 220
+                    sourceSize.width: 280
+                    sourceSize.height: 200
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true
@@ -296,7 +297,7 @@ Item {
         spacing: 7
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: root.filteredWallpapers
+        model: (root.active && listView.visible) ? root.filteredWallpapers : []
 
         delegate: Rectangle {
             id: listDel
@@ -334,8 +335,8 @@ Item {
                     Image {
                         anchors.fill: parent
                         source: "file://" + listDel.modelData.path
-                        sourceSize.width: 180
-                        sourceSize.height: 112
+                        sourceSize.width: 160
+                        sourceSize.height: 96
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         cache: true

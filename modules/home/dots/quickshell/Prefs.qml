@@ -10,6 +10,8 @@ Singleton {
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string statePath: homeDir + "/.local/state/arzon/qs-prefs.json"
     property bool loaded: false
+    // Runtime-only flag (not persisted): disables widget geometry easing during live drag/resize
+    property bool widgetInteracting: false
 
     // Defaults map for individual reset buttons in Hub Settings
     readonly property var defaults: ({
@@ -32,6 +34,7 @@ Singleton {
         notifMode: "popups",
         soundNotif: true,
         soundRec: true,
+        masterBoost: false,
         cavaEnabled: true,
         cavaBars: 32,
         widgetsEnabled: false,
@@ -90,6 +93,10 @@ Singleton {
     property string notifMode: "popups"             // "popups" | "panel" | "dnd"
     property bool soundNotif: true
     property bool soundRec: true
+
+    // Per-device / per-app independent 150% audio boost
+    property bool masterBoost: false
+    property var appBoostMap: ({})                  // { "<appKey>": true }
 
     // Audio visualizer (Cava) & Desktop Widgets
     property bool cavaEnabled: true
@@ -199,6 +206,26 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function setAppBoost(appKey, enabled) {
+        const k = String(appKey || "").trim().toLowerCase();
+        if (!k)
+            return;
+        const cur = !!(root.appBoostMap && root.appBoostMap[k]);
+        if (cur === !!enabled)
+            return;
+        const next = {};
+        for (const existing in root.appBoostMap) {
+            if (root.appBoostMap[existing])
+                next[existing] = true;
+        }
+        if (enabled)
+            next[k] = true;
+        else
+            delete next[k];
+        root.appBoostMap = next;
+        saveDebounce.restart();
+    }
+
     function cycleBarStyle() {
         const order = ["islands", "capsule", "full"];
         const idx = order.indexOf(root.barStyle);
@@ -227,6 +254,8 @@ Singleton {
             notifMode: root.notifMode,
             soundNotif: root.soundNotif,
             soundRec: root.soundRec,
+            masterBoost: root.masterBoost,
+            appBoostMap: root.appBoostMap,
             cavaEnabled: root.cavaEnabled,
             cavaBars: root.cavaBars,
             widgetsEnabled: root.widgetsEnabled,
@@ -289,6 +318,16 @@ Singleton {
             root.soundNotif = obj.soundNotif;
         if (typeof obj.soundRec === "boolean")
             root.soundRec = obj.soundRec;
+        if (typeof obj.masterBoost === "boolean")
+            root.masterBoost = obj.masterBoost;
+        if (obj.appBoostMap && typeof obj.appBoostMap === "object") {
+            const cleanBoost = {};
+            for (const bk in obj.appBoostMap) {
+                if (obj.appBoostMap[bk] === true)
+                    cleanBoost[String(bk).toLowerCase()] = true;
+            }
+            root.appBoostMap = cleanBoost;
+        }
         if (typeof obj.cavaEnabled === "boolean")
             root.cavaEnabled = obj.cavaEnabled;
         if (typeof obj.cavaBars === "number")

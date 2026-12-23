@@ -22,9 +22,9 @@ Rectangle {
 
     Behavior on implicitWidth {
         NumberAnimation {
-            duration: 240
+            duration: Theme.animNormal
             easing.type: Easing.Bezier
-            easing.bezierCurve: [0.05, 0.7, 0.1, 1, 1, 1]
+            easing.bezierCurve: Theme.curveEnter
         }
     }
 
@@ -49,13 +49,13 @@ Rectangle {
     transformOrigin: Prefs.barCapsule ? (Prefs.barBottom ? Item.Bottom : Item.Top) : Item.Center
 
     Behavior on color {
-        ColorAnimation { duration: 180; easing.type: Easing.OutCubic }
+        ColorAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
     }
     Behavior on border.color {
-        ColorAnimation { duration: 180; easing.type: Easing.OutCubic }
+        ColorAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
     }
     Behavior on scale {
-        NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
     }
 
     // Concave edge-blend fillets on left & right when Capsule mode meets screen top/bottom edge

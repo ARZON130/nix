@@ -13,6 +13,7 @@ Singleton {
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string ewwScripts: homeDir + "/.config/eww-wayland/scripts"
     readonly property string controlCtl: ewwScripts + "/control-ctl.sh"
+    readonly property string huionCtl: Quickshell.shellPath("scripts/huion-ctl.sh")
     readonly property string controlInfo: ewwScripts + "/control-info.sh"
     readonly property string btInfoScript: ewwScripts + "/bt-info.sh"
     readonly property string btCtlScript: ewwScripts + "/bt-ctl.sh"
@@ -112,11 +113,13 @@ Singleton {
             root.refreshNotifs();
     }
 
+    readonly property bool gamingQuiet: HyprService.activeFullscreen || root.gameMode
+
     Timer {
         id: hwTimer
         interval: 2200
         repeat: true
-        running: root.ccOpen || root.sysWidgetActive
+        running: root.ccOpen || (root.sysWidgetActive && !root.gamingQuiet)
         onTriggered: {
             root.refreshHardware();
             if (root.ccOpen)
@@ -132,19 +135,19 @@ Singleton {
         onTriggered: root.refreshBluetooth()
     }
 
-    // Lightweight bar notification badge check (every 3.5s, faster when panel open)
+    // Lightweight bar notification badge check (throttled heavily in fullscreen / Game Mode)
     Timer {
         id: notifTimer
-        interval: root.notifOpen ? 1500 : 3500
+        interval: root.notifOpen ? 1500 : (root.gamingQuiet ? 10000 : 4000)
         repeat: true
         running: true
         onTriggered: root.refreshNotifs()
     }
 
-    // Lightweight recording state monitor (keeps bar RecPill in sync even when CC is closed)
+    // Lightweight recording state monitor (throttled when idle during fullscreen / Game Mode)
     Timer {
         id: recProbeTimer
-        interval: 2000
+        interval: root.recOn ? 2500 : (root.gamingQuiet ? 8000 : 3000)
         repeat: true
         running: true
         onTriggered: root.refreshRecording()
@@ -468,27 +471,27 @@ Singleton {
     }
 
     function toggleHuion() {
-        Quickshell.execDetached([root.controlCtl, "huion-toggle"]);
+        Quickshell.execDetached([root.huionCtl, "huion-toggle"]);
         postActionTimer.restart();
     }
 
     function toggleDrawingMode() {
-        Quickshell.execDetached([root.controlCtl, "drawing-mode-toggle"]);
+        Quickshell.execDetached([root.huionCtl, "drawing-mode-toggle"]);
         postActionTimer.restart();
     }
 
     function setDisplayMode(mode) {
-        Quickshell.execDetached([root.controlCtl, "display-mode", String(mode)]);
+        Quickshell.execDetached([root.huionCtl, "display-mode", String(mode)]);
         postActionTimer.restart();
     }
 
     function setHuionRotation(rot) {
-        Quickshell.execDetached([root.controlCtl, "huion-rotation", String(rot)]);
+        Quickshell.execDetached([root.huionCtl, "huion-rotation", String(rot)]);
         postActionTimer.restart();
     }
 
     function mapHuion() {
-        Quickshell.execDetached([root.controlCtl, "huion-map"]);
+        Quickshell.execDetached([root.huionCtl, "huion-map"]);
         postActionTimer.restart();
     }
 

@@ -47,9 +47,9 @@ Pill {
             border.width: 1
             border.color: root.isPanelOnly ? Theme.alpha(Theme.tertiary, 0.56) : Theme.accentBorder
 
-            Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-            Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
+            Behavior on width { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
+            Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
 
             Text {
                 id: countTxt

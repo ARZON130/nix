@@ -83,46 +83,6 @@ ShellRoot {
             root.activePanel = "";
     }
 
-    // Final panel footprint forwarded to BarWindow so only the source pill & truly colliding neighbors hide
-    readonly property var morphOverlay: {
-        const pairs = [
-            { name: "control", item: controlCenter },
-            { name: "audio",   item: audioMixer },
-            { name: "media",   item: mediaPlayer },
-            { name: "clock",   item: clockPanel },
-            { name: "notif",   item: notifPanel },
-            { name: "power",   item: powerPanel }
-        ];
-        // Prefer currently open panel if another is finishing its close morph
-        for (let i = 0; i < pairs.length; i++) {
-            const p = pairs[i];
-            if (p.item.open && p.item.morphActive) {
-                return {
-                    active: true,
-                    open: true,
-                    panel: p.name,
-                    screen: p.item.targetScreen,
-                    left: p.item.panelLeft,
-                    right: p.item.panelRight
-                };
-            }
-        }
-        for (let i = 0; i < pairs.length; i++) {
-            const p = pairs[i];
-            if (p.item.morphActive) {
-                return {
-                    active: true,
-                    open: false,
-                    panel: p.name,
-                    screen: p.item.targetScreen,
-                    left: p.item.panelLeft,
-                    right: p.item.panelRight
-                };
-            }
-        }
-        return { active: false, open: false, panel: "", screen: null, left: 0, right: 0 };
-    }
-
     function closeAllPanels() {
         root.activePanel = "";
         if (shotOverlay.open)
@@ -134,7 +94,6 @@ ShellRoot {
             root.activePanel = "";
             return;
         }
-        dockDrawer.mode = "wallpapers";
         root.activePanel = "drawer";
     }
 
@@ -168,7 +127,6 @@ ShellRoot {
             targetScreen: modelData
             barVisible: root.barEnabled
             activePanel: root.activePanel
-            morphOverlay: root.morphOverlay
 
             onLauncherRequested: root.triggerLauncher()
             onOverviewRequested: root.togglePanel("overview")
@@ -357,7 +315,7 @@ ShellRoot {
         target: "wallpaper"
 
         function toggle(): void { root.openDrawerMode("wallpapers"); }
-        function open(): void { dockDrawer.mode = "wallpapers"; root.openPanel("drawer"); }
+        function open(): void { root.activePanel = "drawer"; }
         function close(): void { if (root.activePanel === "drawer") root.closeAllPanels(); }
     }
 

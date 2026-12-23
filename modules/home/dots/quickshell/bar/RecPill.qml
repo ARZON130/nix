@@ -30,22 +30,22 @@ Item {
 
     Behavior on implicitWidth {
         NumberAnimation {
-            duration: root.active ? 300 : 240
+            duration: root.active ? Theme.animEnter : Theme.animExit
             easing.type: Easing.Bezier
-            easing.bezierCurve: root.active ? [0.05, 0.7, 0.1, 1, 1, 1] : [0.4, 0, 0.2, 1, 1, 1]
+            easing.bezierCurve: root.active ? Theme.curveEnter : Theme.curveExit
         }
     }
 
     Behavior on opacity {
         NumberAnimation {
-            duration: root.active ? 200 : 160
+            duration: root.active ? Theme.animNormal : Theme.animFast
             easing.type: Easing.OutCubic
         }
     }
 
     Behavior on scale {
         NumberAnimation {
-            duration: root.active ? 260 : 200
+            duration: root.active ? Theme.animNormal : Theme.animExit
             easing.type: Easing.OutCubic
         }
     }
@@ -101,7 +101,7 @@ Item {
                 color: Theme.error
 
                 SequentialAnimation on opacity {
-                    running: root.active && root.visible
+                    running: root.active && root.visible && !HyprService.activeFullscreen
                     loops: Animation.Infinite
                     onRunningChanged: {
                         if (!running)

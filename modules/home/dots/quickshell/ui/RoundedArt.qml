@@ -28,6 +28,8 @@ Rectangle {
         id: artImg
         anchors.fill: parent
         source: root.source
+        sourceSize.width: Math.max(32, Math.min(256, Math.round(root.width * 2)))
+        sourceSize.height: Math.max(32, Math.min(256, Math.round(root.height * 2)))
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true

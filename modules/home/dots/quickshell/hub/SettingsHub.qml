@@ -459,7 +459,7 @@ FloatingWindow {
 
                                     Image {
                                         anchors.fill: parent
-                                        source: WallpaperService.activePath !== "" ? ("file://" + WallpaperService.activePath) : ""
+                                        source: (win.open && WallpaperService.activePath !== "") ? ("file://" + WallpaperService.activePath) : ""
                                         sourceSize.width: 320
                                         sourceSize.height: 180
                                         fillMode: Image.PreserveAspectCrop
@@ -817,9 +817,7 @@ FloatingWindow {
 
                                 Text {
                                     width: parent.width
-                                    text: Prefs.launcherMode === "dock-drawer"
-                                        ? "Uses the Lucid/Caelestia bottom drawer combining App Launcher and Horizontal Wallpaper Carousel with live Tab switching."
-                                        : "Keeps your classic Rofi launcher for Super+Space while still keeping the Quickshell Wallpaper Carousel available via Super+W."
+                                    text: "Rofi handles application launching (Super+Space), while the dedicated Quickshell Wallpaper Picker (Super+W) supports Carousel, Grid and List views."
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 11
                                     color: Theme.subtext
@@ -830,15 +828,9 @@ FloatingWindow {
                                     spacing: 8
 
                                     Chip {
-                                        icon: "󰀻"
-                                        label: "Test App Drawer"
-                                        active: true
-                                        onClicked: win.openDrawer("apps")
-                                    }
-
-                                    Chip {
                                         icon: "󰸉"
-                                        label: "Test Wallpaper Carousel"
+                                        label: "Open Wallpaper Picker"
+                                        active: true
                                         onClicked: win.openDrawer("wallpapers")
                                     }
 
@@ -1197,10 +1189,10 @@ FloatingWindow {
                                 spacing: 12
 
                                 ToggleRow {
-                                    title: "Audio Volume Boost (150%)"
-                                    desc: "Allows master, app sliders and My Music volume to exceed 100% up to 150%"
-                                    checked: AudioService.boostEnabled
-                                    onToggled: AudioService.toggleBoost()
+                                    title: "Master Output Boost (150%)"
+                                    desc: "Allows Master Output volume to exceed 100% up to 150% (apps have independent 150% toggles in Audio Mixer)"
+                                    checked: AudioService.masterBoostEnabled
+                                    onToggled: AudioService.toggleMasterBoost()
                                 }
 
                                 ToggleRow {

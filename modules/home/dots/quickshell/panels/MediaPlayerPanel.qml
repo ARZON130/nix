@@ -20,7 +20,16 @@ PopupSurface {
         : 620
     layerNamespace: "arzon-qs-media"
 
-    onOpenChanged: MediaService.panelOpen = root.open
+    onOpenChanged: {
+        MediaService.panelOpen = root.open;
+        if (root.open && MediaService.libraryItems.length === 0)
+            MediaService.refreshLibrary();
+    }
+
+    onActiveTabChanged: {
+        if (root.activeTab === "music" && MediaService.libraryItems.length === 0)
+            MediaService.refreshLibrary();
+    }
 
     function focusActiveTrack() {
         const idx = MediaService.activeIndexInFiltered();
@@ -234,9 +243,9 @@ PopupSurface {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 124
                         from: 0
-                        to: AudioService.maxVolumePct
+                        to: MediaService.playerMaxPct
                         stepSize: 1
-                        value: Math.min(AudioService.maxVolumePct, MediaService.volumePct)
+                        value: Math.min(MediaService.playerMaxPct, MediaService.volumePct)
                         warningAbove: 100
                         onDraggingChanged: MediaService.draggingVolume = dragging
                         onMoved: (v) => MediaService.setVolumePct(v)
@@ -258,11 +267,11 @@ PopupSurface {
                         anchors.verticalCenter: parent.verticalCenter
                         label: "150%"
                         fontSize: 10
-                        active: AudioService.boostEnabled
-                        danger: AudioService.boostEnabled
+                        active: MediaService.playerBoostEnabled
+                        danger: MediaService.playerBoostEnabled
                         chipHeight: 22
                         padX: 6
-                        onClicked: AudioService.toggleBoost()
+                        onClicked: MediaService.togglePlayerBoost()
                     }
                 }
             }

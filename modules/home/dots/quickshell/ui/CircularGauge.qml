@@ -18,15 +18,22 @@ Item {
     property real animatedPct: root.clampedPct
 
     Behavior on animatedPct {
-        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Theme.animEnter; easing.type: Easing.OutCubic }
     }
 
-    onAnimatedPctChanged: gaugeCanvas.requestPaint()
-    onRingColorChanged: gaugeCanvas.requestPaint()
+    function repaint() {
+        if (root.visible && root.width > 0 && root.height > 0)
+            gaugeCanvas.requestPaint();
+    }
+
+    onVisibleChanged: root.repaint()
+    onAnimatedPctChanged: root.repaint()
+    onRingColorChanged: root.repaint()
+    onRingSizeChanged: root.repaint()
 
     Connections {
         target: Theme
-        function onRecoloured() { gaugeCanvas.requestPaint(); }
+        function onRecoloured() { root.repaint(); }
     }
 
     implicitWidth: Math.max(root.ringSize + 10, labelText.implicitWidth + 6)

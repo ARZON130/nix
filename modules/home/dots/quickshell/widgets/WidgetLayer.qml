@@ -38,8 +38,8 @@ PanelWindow {
         right: true
     }
 
-    // Keep hardware telemetry active while desktop System Monitor widget is visible
-    readonly property bool sysVisible: root.visible && Prefs.widgetSystem
+    // Keep hardware telemetry active while desktop System Monitor widget is visible (paused in fullscreen / Game Mode)
+    readonly property bool sysVisible: root.visible && Prefs.widgetSystem && !HyprService.activeFullscreen && !HardwareService.gameMode
     onSysVisibleChanged: HardwareService.sysWidgetActive = root.sysVisible
     Component.onCompleted: HardwareService.sysWidgetActive = root.sysVisible
     Component.onDestruction: HardwareService.sysWidgetActive = false
@@ -60,22 +60,36 @@ PanelWindow {
     Timer {
         interval: 1000
         repeat: true
-        running: root.visible && (Prefs.widgetClock || Prefs.widgetAnalogClock || Prefs.widgetCalendar)
+        running: root.visible && !HyprService.activeFullscreen && (Prefs.widgetClock || Prefs.widgetAnalogClock || Prefs.widgetCalendar)
         onTriggered: root.now = new Date()
     }
 
     function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
-    // 1) DIGITAL CLOCK WIDGET
-    Rectangle {
-        id: clockCard
-        readonly property var g: Prefs.widgetGeom("clock")
-        visible: Prefs.widgetClock
-        x: g.x; y: g.y; width: g.w; height: g.h
+    // Reusable glass card with smooth reset transitions & instant 1:1 tracking during live edit drag/resize
+    component WidgetBox: Rectangle {
+        property string widgetId: ""
+        readonly property var g: Prefs.widgetGeom(widgetId)
+        x: g.x
+        y: g.y
+        width: g.w
+        height: g.h
         radius: Theme.radius + 2
         color: Theme.pillBg
         border.width: root.editMode ? 2 : 1
         border.color: root.editMode ? Theme.accent : Theme.pillBorder
+
+        Behavior on x { enabled: !Prefs.widgetInteracting; NumberAnimation { duration: Theme.animEnter; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
+        Behavior on y { enabled: !Prefs.widgetInteracting; NumberAnimation { duration: Theme.animEnter; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
+        Behavior on width { enabled: !Prefs.widgetInteracting; NumberAnimation { duration: Theme.animEnter; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
+        Behavior on height { enabled: !Prefs.widgetInteracting; NumberAnimation { duration: Theme.animEnter; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
+    }
+
+    // 1) DIGITAL CLOCK WIDGET
+    WidgetBox {
+        id: clockCard
+        widgetId: "clock"
+        visible: Prefs.widgetClock
 
         readonly property int timePx: Math.max(22, Math.min(72, Math.round(Math.min(width / 5.4, height * 0.42))))
         readonly property int datePx: Math.max(10, Math.min(20, Math.round(height * 0.13)))
@@ -103,9 +117,9 @@ PanelWindow {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: {
-                    const days = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-                    const months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-                    return days[root.now.getDay()] + ", " + root.now.getDate() + " " + months[root.now.getMonth()];
+                    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+                    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+                    return days[root.now.getDay()] + ", " + months[root.now.getMonth()] + " " + root.now.getDate();
                 }
                 font.family: Theme.fontFamily
                 font.pixelSize: clockCard.datePx
@@ -116,15 +130,11 @@ PanelWindow {
     }
 
     // 2) ANALOG CLOCK WIDGET (Lucid-inspired rounded square dial with fluid hands)
-    Rectangle {
+    WidgetBox {
         id: analogCard
-        readonly property var g: Prefs.widgetGeom("analogClock")
+        widgetId: "analogClock"
         visible: Prefs.widgetAnalogClock
-        x: g.x; y: g.y; width: g.w; height: g.h
         radius: Theme.radius + 6
-        color: Theme.pillBg
-        border.width: root.editMode ? 2 : 1
-        border.color: root.editMode ? Theme.accent : Theme.pillBorder
 
         readonly property int dialSize: Math.max(88, Math.round(Math.min(width, height) - 24))
         readonly property real hourDeg: (root.now.getHours() % 12) * 30 + root.now.getMinutes() * 0.5
@@ -237,15 +247,10 @@ PanelWindow {
     }
 
     // 3) WEATHER WIDGET
-    Rectangle {
+    WidgetBox {
         id: weatherCard
-        readonly property var g: Prefs.widgetGeom("weather")
+        widgetId: "weather"
         visible: Prefs.widgetWeather
-        x: g.x; y: g.y; width: g.w; height: g.h
-        radius: Theme.radius + 2
-        color: Theme.pillBg
-        border.width: root.editMode ? 2 : 1
-        border.color: root.editMode ? Theme.accent : Theme.pillBorder
 
         readonly property int tempPx: Math.max(20, Math.min(44, Math.round(Math.min(width * 0.11, height * 0.21))))
         readonly property int iconPx: Math.max(26, Math.min(54, Math.round(Math.min(width * 0.14, height * 0.28))))
@@ -327,15 +332,10 @@ PanelWindow {
     }
 
     // 4) MEDIA WIDGET (Larger proportional cover + Lucid-style live progress/wave bar)
-    Rectangle {
+    WidgetBox {
         id: mediaCard
-        readonly property var g: Prefs.widgetGeom("media")
+        widgetId: "media"
         visible: Prefs.widgetMedia
-        x: g.x; y: g.y; width: g.w; height: g.h
-        radius: Theme.radius + 2
-        color: Theme.pillBg
-        border.width: root.editMode ? 2 : 1
-        border.color: root.editMode ? Theme.accent : Theme.pillBorder
 
         readonly property int artSz: Math.max(54, Math.min(120, Math.round(Math.min(height - 48, width * 0.30))))
         readonly property int titlePx: Math.max(12, Math.min(18, Math.round(height * 0.10)))
@@ -459,15 +459,20 @@ PanelWindow {
                     Behavior on frac { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
                     Behavior on amp { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
 
-                    onFracChanged: requestPaint()
-                    onAmpChanged: requestPaint()
-                    onPhaseChanged: requestPaint()
-                    onWidthChanged: requestPaint()
+                    function repaintWave() {
+                        if (mediaCard.visible && root.visible && width > 2 && height > 2)
+                            requestPaint();
+                    }
+
+                    onFracChanged: repaintWave()
+                    onAmpChanged: repaintWave()
+                    onPhaseChanged: repaintWave()
+                    onWidthChanged: repaintWave()
 
                     Timer {
                         interval: 55
                         repeat: true
-                        running: mediaCard.visible && root.visible && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0
+                        running: mediaCard.visible && root.visible && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && !HyprService.activeFullscreen && !HardwareService.gameMode
                         onTriggered: widgetWave.phase = (widgetWave.phase + 0.24) % (Math.PI * 2)
                     }
 
@@ -529,15 +534,10 @@ PanelWindow {
     }
 
     // 5) CAVA VISUALIZER WIDGET
-    Rectangle {
+    WidgetBox {
         id: cavaCard
-        readonly property var g: Prefs.widgetGeom("cava")
+        widgetId: "cava"
         visible: Prefs.widgetCava && Prefs.cavaEnabled
-        x: g.x; y: g.y; width: g.w; height: g.h
-        radius: Theme.radius + 2
-        color: Theme.pillBg
-        border.width: root.editMode ? 2 : 1
-        border.color: root.editMode ? Theme.accent : Theme.pillBorder
 
         Column {
             anchors.fill: parent
@@ -576,19 +576,14 @@ PanelWindow {
     }
 
     // 6) MINI CALENDAR WIDGET
-    Rectangle {
+    WidgetBox {
         id: calCard
-        readonly property var g: Prefs.widgetGeom("calendar")
+        widgetId: "calendar"
         visible: Prefs.widgetCalendar
-        x: g.x; y: g.y; width: g.w; height: g.h
-        radius: Theme.radius + 2
-        color: Theme.pillBg
-        border.width: root.editMode ? 2 : 1
-        border.color: root.editMode ? Theme.accent : Theme.pillBorder
 
         readonly property int cellH: Math.max(20, Math.floor((height - 62) / 6))
         readonly property int dayPx: Math.max(10, Math.min(15, Math.round(cellH * 0.48)))
-        readonly property var monthNames: ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+        readonly property var monthNames: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
         readonly property var daysModel: {
             const y = root.now.getFullYear();
             const m = root.now.getMonth();
@@ -620,7 +615,7 @@ PanelWindow {
                 rowSpacing: 2
 
                 Repeater {
-                    model: ["D", "S", "T", "Q", "Q", "S", "S"]
+                    model: ["S", "M", "T", "W", "T", "F", "S"]
                     Text {
                         required property string modelData
                         width: Math.floor(parent.width / 7)
@@ -657,15 +652,10 @@ PanelWindow {
     }
 
     // 7) SYSTEM MONITOR WIDGET (CPU, RAM, Disk, GPU live rings via HardwareService)
-    Rectangle {
+    WidgetBox {
         id: sysCard
-        readonly property var g: Prefs.widgetGeom("system")
+        widgetId: "system"
         visible: Prefs.widgetSystem
-        x: g.x; y: g.y; width: g.w; height: g.h
-        radius: Theme.radius + 2
-        color: Theme.pillBg
-        border.width: root.editMode ? 2 : 1
-        border.color: root.editMode ? Theme.accent : Theme.pillBorder
 
         readonly property int ringSz: Math.max(38, Math.min(82, Math.round(Math.min((width - 52) / 4, height - 56))))
         readonly property int gaugeGap: Math.max(6, Math.round((width - 24 - ringSz * 4) / 5))
@@ -744,13 +734,10 @@ PanelWindow {
     }
 
     // 8) QUICK NOTES WIDGET (Editable persistent desktop scratchpad)
-    Rectangle {
+    WidgetBox {
         id: notesCard
-        readonly property var g: Prefs.widgetGeom("notes")
+        widgetId: "notes"
         visible: Prefs.widgetNotes
-        x: g.x; y: g.y; width: g.w; height: g.h
-        radius: Theme.radius + 2
-        color: Theme.pillBg
         border.width: root.editMode ? 2 : (notesInput.activeFocus ? 2 : 1)
         border.color: root.editMode ? Theme.accent : (notesInput.activeFocus ? Theme.accentBorder : Theme.pillBorder)
 
@@ -826,7 +813,7 @@ PanelWindow {
 
                     Text {
                         visible: notesInput.text === ""
-                        text: "Escreva uma anotação rápida..."
+                        text: "Write a quick note..."
                         font.family: Theme.fontFamily
                         font.pixelSize: notesInput.font.pixelSize
                         color: Theme.subtext
