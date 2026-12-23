@@ -48,10 +48,10 @@ Pill {
                 border.color: Theme.alpha(Theme.secondary, 0.35)
 
                 Behavior on width {
-                    NumberAnimation { duration: Theme.animNormal; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter }
+                    Anim { type: Anim.FastSpatial }
                 }
                 Behavior on scale {
-                    NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+                    Anim { type: Anim.FastEffects }
                 }
                 Behavior on color {
                     ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
@@ -82,8 +82,8 @@ Pill {
                     color: Theme.accent
                     opacity: wsChip.isOccupied && !wsChip.isActive ? 0.85 : 0.0
 
-                    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                    Behavior on width { Anim { type: Anim.FastSpatial } }
+                    Behavior on opacity { Anim { type: Anim.FastEffects } }
                 }
 
                 MouseArea {

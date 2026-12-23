@@ -16,6 +16,7 @@ PanelWindow {
     property bool editMode: false
 
     readonly property bool anyWidgetEnabled: Prefs.widgetClock || Prefs.widgetAnalogClock
+        || Prefs.widgetClockRings || Prefs.widgetShape
         || Prefs.widgetWeather || Prefs.widgetMedia || Prefs.widgetCava
         || Prefs.widgetCalendar || Prefs.widgetSystem || Prefs.widgetNotes
 
@@ -40,29 +41,39 @@ PanelWindow {
 
     // Keep hardware telemetry active while desktop System Monitor widget is visible (paused in fullscreen / Game Mode)
     readonly property bool sysVisible: root.visible && Prefs.widgetSystem && !(Prefs.autoPauseFullscreen && HyprService.activeFullscreen) && !HardwareService.gameMode
+    readonly property string clockOwnerId: "widget-layer-" + (root.targetScreen ? root.targetScreen.name : "primary")
+    readonly property bool needsSeconds: root.visible
+        && (Prefs.widgetAnalogClock || Prefs.widgetClockRings)
+        && !(Prefs.autoPauseFullscreen && HyprService.activeFullscreen)
+        && !HardwareService.gameMode
+
     onSysVisibleChanged: HardwareService.sysWidgetActive = root.sysVisible
-    Component.onCompleted: HardwareService.sysWidgetActive = root.sysVisible
-    Component.onDestruction: HardwareService.sysWidgetActive = false
+    onNeedsSecondsChanged: ClockService.setSecondPrecision(root.clockOwnerId, root.needsSeconds)
+    Component.onCompleted: {
+        HardwareService.sysWidgetActive = root.sysVisible;
+        ClockService.setSecondPrecision(root.clockOwnerId, root.needsSeconds);
+    }
+    Component.onDestruction: {
+        HardwareService.sysWidgetActive = false;
+        ClockService.setSecondPrecision(root.clockOwnerId, false);
+    }
 
     // Only accept pointer events over visible widget rectangles
     mask: Region {
-        Region { x: clockCard.x;  y: clockCard.y;  width: clockCard.visible  ? clockCard.width  : 0; height: clockCard.visible  ? clockCard.height  : 0 }
-        Region { x: analogCard.x; y: analogCard.y; width: analogCard.visible ? analogCard.width : 0; height: analogCard.visible ? analogCard.height : 0 }
-        Region { x: weatherCard.x; y: weatherCard.y; width: weatherCard.visible ? weatherCard.width : 0; height: weatherCard.visible ? weatherCard.height : 0 }
-        Region { x: mediaCard.x;  y: mediaCard.y;  width: mediaCard.visible  ? mediaCard.width  : 0; height: mediaCard.visible  ? mediaCard.height  : 0 }
-        Region { x: cavaCard.x;   y: cavaCard.y;   width: cavaCard.visible   ? cavaCard.width   : 0; height: cavaCard.visible   ? cavaCard.height   : 0 }
-        Region { x: calCard.x;    y: calCard.y;    width: calCard.visible    ? calCard.width    : 0; height: calCard.visible    ? calCard.height    : 0 }
-        Region { x: sysCard.x;    y: sysCard.y;    width: sysCard.visible    ? sysCard.width    : 0; height: sysCard.visible    ? sysCard.height    : 0 }
-        Region { x: notesCard.x;  y: notesCard.y;  width: notesCard.visible  ? notesCard.width  : 0; height: notesCard.visible  ? notesCard.height  : 0 }
+        Region { x: clockCard.x;      y: clockCard.y;      width: clockCard.visible      ? clockCard.width      : 0; height: clockCard.visible      ? clockCard.height      : 0 }
+        Region { x: analogCard.x;     y: analogCard.y;     width: analogCard.visible     ? analogCard.width     : 0; height: analogCard.visible     ? analogCard.height     : 0 }
+        Region { x: clockRingsCard.x; y: clockRingsCard.y; width: clockRingsCard.visible ? clockRingsCard.width : 0; height: clockRingsCard.visible ? clockRingsCard.height : 0 }
+        Region { x: shapeCard.x;      y: shapeCard.y;      width: shapeCard.visible      ? shapeCard.width      : 0; height: shapeCard.visible      ? shapeCard.height      : 0 }
+        Region { x: weatherCard.x;    y: weatherCard.y;    width: weatherCard.visible    ? weatherCard.width    : 0; height: weatherCard.visible    ? weatherCard.height    : 0 }
+        Region { x: mediaCard.x;      y: mediaCard.y;      width: mediaCard.visible      ? mediaCard.width      : 0; height: mediaCard.visible      ? mediaCard.height      : 0 }
+        Region { x: cavaCard.x;       y: cavaCard.y;       width: cavaCard.visible       ? cavaCard.width       : 0; height: cavaCard.visible       ? cavaCard.height       : 0 }
+        Region { x: calCard.x;        y: calCard.y;        width: calCard.visible        ? calCard.width        : 0; height: calCard.visible        ? calCard.height        : 0 }
+        Region { x: sysCard.x;        y: sysCard.y;        width: sysCard.visible        ? sysCard.width        : 0; height: sysCard.visible        ? sysCard.height        : 0 }
+        Region { x: notesCard.x;      y: notesCard.y;      width: notesCard.visible      ? notesCard.width      : 0; height: notesCard.visible      ? notesCard.height      : 0 }
     }
 
-    property date now: new Date()
-    Timer {
-        interval: 1000
-        repeat: true
-        running: root.visible && !HyprService.activeFullscreen && (Prefs.widgetClock || Prefs.widgetAnalogClock || Prefs.widgetCalendar)
-        onTriggered: root.now = new Date()
-    }
+    readonly property date now: ClockService.date
+    readonly property date secNow: ClockService.secondDate
 
     function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
@@ -137,9 +148,9 @@ PanelWindow {
         radius: Theme.radius + 6
 
         readonly property int dialSize: Math.max(88, Math.round(Math.min(width, height) - 24))
-        readonly property real hourDeg: (root.now.getHours() % 12) * 30 + root.now.getMinutes() * 0.5
-        readonly property real minuteDeg: root.now.getMinutes() * 6 + root.now.getSeconds() * 0.1
-        readonly property real secondDeg: root.now.getSeconds() * 6
+        readonly property real hourDeg: (root.secNow.getHours() % 12) * 30 + root.secNow.getMinutes() * 0.5
+        readonly property real minuteDeg: root.secNow.getMinutes() * 6 + root.secNow.getSeconds() * 0.1
+        readonly property real secondDeg: root.secNow.getSeconds() * 6
 
         Rectangle {
             id: analogDial
@@ -242,6 +253,150 @@ PanelWindow {
                 color: Theme.tertiary
                 border.width: 2
                 border.color: Theme.surfaceContainer
+            }
+        }
+    }
+
+    // 2B) CLOCK RINGS WIDGET (3 concentric Material 3 arcs: hour, minute, second + center HH:MM)
+    WidgetBox {
+        id: clockRingsCard
+        widgetId: "clockRings"
+        visible: Prefs.widgetClockRings
+        radius: Theme.radius + 6
+
+        readonly property int dia: Math.max(96, Math.round(Math.min(width, height) - 20))
+        readonly property int timePx: Math.max(16, Math.min(40, Math.round(dia * 0.16)))
+        readonly property int ampmPx: Math.max(9, Math.min(14, Math.round(dia * 0.07)))
+
+        Canvas {
+            id: ringsCanvas
+            anchors.centerIn: parent
+            width: clockRingsCard.dia
+            height: clockRingsCard.dia
+            renderStrategy: Canvas.Cooperative
+
+            readonly property int curHour: root.secNow.getHours()
+            readonly property int curMin: root.secNow.getMinutes()
+            readonly property int curSec: root.secNow.getSeconds()
+
+            function triggerPaint() {
+                if (clockRingsCard.visible && root.visible && width > 8 && height > 8)
+                    requestPaint();
+            }
+
+            onCurHourChanged: triggerPaint()
+            onCurMinChanged: triggerPaint()
+            onCurSecChanged: triggerPaint()
+            onWidthChanged: triggerPaint()
+            onVisibleChanged: triggerPaint()
+
+            Connections {
+                target: Theme
+                function onRecoloured() { ringsCanvas.triggerPaint(); }
+            }
+
+            onPaint: {
+                const ctx = getContext("2d");
+                const w = width;
+                ctx.reset();
+                if (w <= 8)
+                    return;
+                const cx = w / 2;
+                const cy = w / 2;
+                const lineW = Math.max(3, Math.round(w * 0.052));
+                const gap = lineW * 1.7;
+                const r0 = w / 2 - lineW * 0.7 - 2;
+                const radii = [r0 - 2 * gap, r0 - gap, r0];
+                const fr = [
+                    ((ringsCanvas.curHour % 12) + ringsCanvas.curMin / 60.0) / 12.0,
+                    (ringsCanvas.curMin + ringsCanvas.curSec / 60.0) / 60.0,
+                    ringsCanvas.curSec / 60.0
+                ];
+                const colors = [Theme.secondary, Theme.primary, Theme.tertiary];
+                const trackCol = Theme.alpha(Theme.text, 0.12);
+
+                for (let i = 0; i < 3; i++) {
+                    if (radii[i] <= 4)
+                        continue;
+                    ctx.beginPath();
+                    ctx.lineWidth = lineW;
+                    ctx.lineCap = "butt";
+                    ctx.strokeStyle = trackCol;
+                    ctx.arc(cx, cy, radii[i], 0, Math.PI * 2, false);
+                    ctx.stroke();
+
+                    if (fr[i] > 0.001) {
+                        ctx.beginPath();
+                        ctx.lineWidth = lineW;
+                        ctx.lineCap = "round";
+                        ctx.strokeStyle = colors[i];
+                        ctx.arc(cx, cy, radii[i], -Math.PI / 2, -Math.PI / 2 + fr[i] * Math.PI * 2, false);
+                        ctx.stroke();
+                    }
+                }
+            }
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 0
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: {
+                    const h24 = root.secNow.getHours();
+                    const m = root.pad2(root.secNow.getMinutes());
+                    if (Prefs.clock24h)
+                        return root.pad2(h24) + ":" + m;
+                    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+                    return root.pad2(h12) + ":" + m;
+                }
+                font.family: Theme.fontFamily
+                font.pixelSize: clockRingsCard.timePx
+                font.weight: Font.Bold
+                color: Theme.text
+            }
+
+            Text {
+                visible: !Prefs.clock24h
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.secNow.getHours() >= 12 ? "PM" : "AM"
+                font.family: Theme.fontFamily
+                font.pixelSize: clockRingsCard.ampmPx
+                font.weight: Font.DemiBold
+                color: Theme.subtext
+            }
+        }
+    }
+
+    // 2C) ACCENT SHAPE WIDGET (Minimalist decorative geometric mark: dot | ring | diamond | square)
+    WidgetBox {
+        id: shapeCard
+        widgetId: "shape"
+        visible: Prefs.widgetShape
+        color: root.editMode ? Theme.alpha(Theme.pillBg, 0.40) : "transparent"
+        border.width: root.editMode ? 2 : 0
+        border.color: root.editMode ? Theme.accent : "transparent"
+
+        readonly property string kind: Prefs.widgetShapeKind || "ring"
+        readonly property bool isOutline: kind === "ring"
+        readonly property int dim: Math.max(48, Math.round(Math.min(width, height) - 18))
+        readonly property int stroke: Math.max(3, Math.round(dim * 0.045))
+
+        Item {
+            anchors.centerIn: parent
+            width: shapeCard.kind === "diamond" ? Math.round(shapeCard.dim / 1.42) : shapeCard.dim
+            height: width
+            rotation: shapeCard.kind === "diamond" ? 45 : 0
+
+            Rectangle {
+                anchors.fill: parent
+                radius: (shapeCard.kind === "dot" || shapeCard.kind === "ring")
+                    ? Math.round(width / 2)
+                    : (shapeCard.kind === "square" ? Math.round(width * 0.26) : Math.round(width * 0.14))
+                color: shapeCard.isOutline ? "transparent" : Theme.alpha(Theme.accent, 0.88)
+                border.width: shapeCard.isOutline ? shapeCard.stroke : 0
+                border.color: Theme.accent
             }
         }
     }

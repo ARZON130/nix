@@ -20,6 +20,9 @@ PanelWindow {
     property var parsedKeybinds: []
     property var recentCaptures: []      // [{ path, name }]
     property string captureFeedback: ""
+    property var healthChecks: []        // [{ name, kind, ok, detail }]
+    property bool healthChecking: false
+    property string snapshotFeedback: ""
 
     property bool _shown: false
     property bool _revealed: false
@@ -74,21 +77,21 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰏘",
             label: "Appearance & Theme",
-            keywords: "color palette wallpaper transition wipe grow fade center carousel grid list glass blur radius gaps inner outer border animation speed nautilus folders matugen launcher rofi drawer lock screen media pill"
+            keywords: "color palette wallpaper transition wipe grow fade center carousel grid list glass blur radius gaps inner outer border animation speed preview nautilus folders matugen launcher rofi drawer lock screen media pill"
         },
         {
             id: "bar",
             group: "LOOK & FEEL",
             icon: "󰕮",
             label: "Top Bar",
-            keywords: "bar islands capsule full top bottom height margin workspaces logo icon image modules active window media pill notif clock seconds"
+            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif clock seconds"
         },
         {
             id: "widgets",
             group: "WORKFLOW",
             icon: "󰐰",
             label: "Widgets & Clock",
-            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather sao luis open meteo celsius fahrenheit analog media calendar system notes resize"
+            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather sao luis open meteo celsius fahrenheit analog rings shape dot diamond square media calendar system notes resize"
         },
         {
             id: "capture",
@@ -102,7 +105,7 @@ PanelWindow {
             group: "SYSTEM",
             icon: "󰕾",
             label: "Devices & Performance",
-            keywords: "audio boost 150 sinks output mixer music huion kamvas drawing tablet extend mirror rotation pen kde connect drop zone phone clipboard ring game mode performance fullscreen auto pause config reset"
+            keywords: "audio boost 150 sinks output mixer music huion kamvas drawing tablet extend mirror rotation pen kde connect drop zone phone clipboard ring game mode performance fullscreen auto pause health check doctor snapshot restore config reset"
         },
         {
             id: "keybinds",
@@ -417,7 +420,14 @@ PanelWindow {
         });
     }
 
-    onOpenChanged: {
+    function runHealthCheck() {
+        if (healthProc.running)
+            return;
+        win.healthChecking = true;
+        healthProc.running = true;
+    }
+
+    function _syncOpenState() {
         if (win.open) {
             closeTimer.stop();
             if (!win._shown) {
@@ -431,6 +441,7 @@ PanelWindow {
                 HardwareService.refreshControl();
                 AudioService.refresh();
                 KdeConnectService.refresh(false);
+                win.runHealthCheck();
             } else if (win.page === "capture") {
                 win.refreshRecentCaptures();
             } else if (win.page === "keybinds") {
@@ -444,6 +455,13 @@ PanelWindow {
         }
     }
 
+    Component.onCompleted: {
+        if (win.open)
+            win._syncOpenState();
+    }
+
+    onOpenChanged: win._syncOpenState()
+
     onPageChanged: {
         if (!win.open)
             return;
@@ -452,6 +470,7 @@ PanelWindow {
             HardwareService.refreshControl();
             AudioService.refresh();
             KdeConnectService.refresh(false);
+            win.runHealthCheck();
         } else if (win.page === "capture") {
             win.refreshRecentCaptures();
         } else if (win.page === "keybinds") {
@@ -484,6 +503,55 @@ PanelWindow {
         interval: 2600
         repeat: false
         onTriggered: win.captureFeedback = ""
+    }
+
+    Timer {
+        id: snapshotFeedbackTimer
+        interval: 3000
+        repeat: false
+        onTriggered: win.snapshotFeedback = ""
+    }
+
+    Process {
+        id: healthProc
+        command: [
+            "sh", "-c",
+            "check_proc() { " +
+            "  n=\"$1\"; pat=\"$2\"; " +
+            "  if pgrep -f \"$pat\" >/dev/null 2>&1; then printf '%s\\tservice\\t1\\tRunning\\n' \"$n\"; " +
+            "  elif command -v \"$n\" >/dev/null 2>&1; then printf '%s\\tservice\\t0\\tStopped\\n' \"$n\"; " +
+            "  else printf '%s\\tservice\\t0\\tMissing\\n' \"$n\"; fi; " +
+            "}; " +
+            "check_bin() { " +
+            "  n=\"$1\"; " +
+            "  if command -v \"$n\" >/dev/null 2>&1; then printf '%s\\tbinary\\t1\\tInstalled\\n' \"$n\"; " +
+            "  else printf '%s\\tbinary\\t0\\tMissing\\n' \"$n\"; fi; " +
+            "}; " +
+            "{ " +
+            "  check_proc 'awww-daemon' '(^|/)awww-daemon'; " +
+            "  check_proc 'dunst' '(^|/)dunst($|[[:space:]])'; " +
+            "  check_proc 'kdeconnectd' '(^|/)kdeconnectd'; " +
+            "  check_bin 'gpu-screen-recorder'; " +
+            "  check_bin 'cava'; " +
+            "  check_bin 'wl-paste'; " +
+            "  check_bin 'matugen'; " +
+            "  check_bin 'grim'; " +
+            "} | jq -R -s 'split(\"\\n\") | map(select(length > 0)) | map(split(\"\\t\") | {name: .[0], kind: .[1], ok: (.[2] == \"1\"), detail: .[3]})'"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                win.healthChecking = false;
+                const raw = text.trim();
+                if (!raw)
+                    return;
+                try {
+                    const arr = JSON.parse(raw);
+                    if (Array.isArray(arr))
+                        win.healthChecks = arr;
+                } catch (e) {
+                }
+            }
+        }
     }
 
     Process {
@@ -1461,6 +1529,102 @@ PanelWindow {
                                             ThemeBridge.syncCurrent();
                                         }
                                     }
+
+                                    // Compact Live Animation Preview reflecting Corner Radius, Glass Transparency & Animation Speed
+                                    Rectangle {
+                                        id: animPreviewStage
+                                        width: parent.width
+                                        height: 112
+                                        radius: Theme.radiusSm
+                                        color: Theme.surfaceLow
+                                        border.width: 1
+                                        border.color: Theme.borderSoft
+                                        clip: true
+
+                                        property real shown: 1.0
+                                        readonly property bool moving: win.open && win.page === "appearance" && Prefs.animSpeed !== "off"
+                                        readonly property int loopSpan: Prefs.animSpeed === "fast" ? 210 : 380
+
+                                        SequentialAnimation {
+                                            running: animPreviewStage.moving
+                                            loops: Animation.Infinite
+                                            onRunningChanged: {
+                                                if (!running)
+                                                    animPreviewStage.shown = 1.0;
+                                            }
+                                            PauseAnimation { duration: 900 }
+                                            NumberAnimation { target: animPreviewStage; property: "shown"; to: 0.0; duration: animPreviewStage.loopSpan; easing.type: Easing.InCubic }
+                                            PauseAnimation { duration: 360 }
+                                            NumberAnimation { target: animPreviewStage; property: "shown"; to: 1.0; duration: animPreviewStage.loopSpan; easing.type: Easing.OutBack; easing.overshoot: 1.15 }
+                                        }
+
+                                        // Subtle wallpaper gradient tint behind preview window
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0.0; color: Theme.alpha(Theme.primaryContainer, 0.34) }
+                                                GradientStop { position: 0.5; color: Theme.alpha(Theme.surfaceLow, 0.65) }
+                                                GradientStop { position: 1.0; color: Theme.alpha(Theme.tertiary, 0.20) }
+                                            }
+                                        }
+
+                                        Text {
+                                            anchors.top: parent.top
+                                            anchors.left: parent.left
+                                            anchors.margins: 9
+                                            text: "LIVE ANIMATION PREVIEW · " + Prefs.animSpeed.toUpperCase()
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                            color: Theme.accent
+                                        }
+
+                                        Text {
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.margins: 9
+                                            text: Prefs.cornerRadius + "px radius · " + Math.round(Prefs.blurAmount * 100) + "% glass · " + Prefs.hyprBorderSize + "px border"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 10
+                                            color: Theme.subtext
+                                        }
+
+                                        Rectangle {
+                                            id: miniWin
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            anchors.bottomMargin: 12
+                                            width: 244
+                                            height: 68
+                                            radius: Math.min(20, Prefs.cornerRadius)
+                                            color: Theme.bg
+                                            border.width: Math.max(1, Prefs.hyprBorderSize)
+                                            border.color: Theme.accentBorder
+                                            opacity: animPreviewStage.shown
+                                            scale: 0.84 + 0.16 * animPreviewStage.shown
+
+                                            Row {
+                                                anchors.top: parent.top
+                                                anchors.left: parent.left
+                                                anchors.margins: 10
+                                                spacing: 5
+                                                Rectangle { width: 7; height: 7; radius: 4; color: Theme.error }
+                                                Rectangle { width: 7; height: 7; radius: 4; color: Theme.warning }
+                                                Rectangle { width: 7; height: 7; radius: 4; color: Theme.success }
+                                            }
+
+                                            Column {
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.bottom: parent.bottom
+                                                anchors.margins: 10
+                                                spacing: 5
+                                                Rectangle { width: parent.width * 0.58; height: 7; radius: 4; color: Theme.alpha(Theme.text, 0.55) }
+                                                Rectangle { width: parent.width * 0.84; height: 6; radius: 3; color: Theme.alpha(Theme.subtext, 0.35) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -1681,6 +1845,32 @@ PanelWindow {
                                                 { id: "bottom", label: "Bottom", icon: "󰁅" }
                                             ]
                                             onSelected: (pos) => Prefs.set("barPosition", pos)
+                                        }
+                                    }
+
+                                    // Bar Visibility / Auto-hide selector ("off" default keeps classic always-visible bar)
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Bar Visibility"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                            color: Theme.text
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: Prefs.barAutoHideMode
+                                            tabs: [
+                                                { id: "off",    label: "Always Visible",  icon: "󰈈" },
+                                                { id: "smart",  label: "Smart Auto-hide", icon: "󰘔" },
+                                                { id: "always", label: "Auto-hide",       icon: "󰈉" }
+                                            ]
+                                            onSelected: (m) => Prefs.set("barAutoHideMode", m)
                                         }
                                     }
                                 }
@@ -2483,6 +2673,49 @@ PanelWindow {
                                         prefKey: "widgetAnalogClock"
                                         checked: Prefs.widgetAnalogClock
                                         onToggled: Prefs.set("widgetAnalogClock", !Prefs.widgetAnalogClock)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Clock Rings Widget"
+                                        desc: "Three concentric Material 3 arcs (hour, minute, second) with center readout"
+                                        prefKey: "widgetClockRings"
+                                        checked: Prefs.widgetClockRings
+                                        onToggled: Prefs.set("widgetClockRings", !Prefs.widgetClockRings)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Accent Shape Widget"
+                                        desc: "Minimalist decorative geometric accent mark on the desktop"
+                                        prefKey: "widgetShape"
+                                        checked: Prefs.widgetShape
+                                        onToggled: Prefs.set("widgetShape", !Prefs.widgetShape)
+                                    }
+
+                                    Row {
+                                        visible: Prefs.widgetShape
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "Shape form:"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            color: Theme.subtext
+                                        }
+
+                                        Tabs {
+                                            width: 320
+                                            height: 28
+                                            currentId: Prefs.widgetShapeKind
+                                            tabs: [
+                                                { id: "dot",     label: "Dot" },
+                                                { id: "ring",    label: "Ring" },
+                                                { id: "diamond", label: "Diamond" },
+                                                { id: "square",  label: "Square" }
+                                            ]
+                                            onSelected: (k) => Prefs.set("widgetShapeKind", k)
+                                        }
                                     }
 
                                     ToggleRow {
@@ -3328,6 +3561,28 @@ PanelWindow {
                                         spacing: 8
 
                                         Chip {
+                                            icon: "󰆓"
+                                            label: "Save Snapshot"
+                                            onClicked: {
+                                                Prefs.saveSnapshot();
+                                                win.snapshotFeedback = "Snapshot saved";
+                                                snapshotFeedbackTimer.restart();
+                                            }
+                                        }
+
+                                        Chip {
+                                            icon: "󰕌"
+                                            label: "Restore Previous Look"
+                                            active: Prefs.hasSnapshot
+                                            onClicked: {
+                                                if (Prefs.restoreSnapshot()) {
+                                                    win.snapshotFeedback = "Previous look restored";
+                                                    snapshotFeedbackTimer.restart();
+                                                }
+                                            }
+                                        }
+
+                                        Chip {
                                             icon: "󰉋"
                                             label: "Open Config Folder"
                                             onClicked: win.openConfigFolder()
@@ -3337,7 +3592,120 @@ PanelWindow {
                                             icon: "󰑐"
                                             label: "Reset All Preferences"
                                             danger: true
-                                            onClicked: Prefs.resetAll()
+                                            onClicked: {
+                                                Prefs.resetAll();
+                                                win.snapshotFeedback = "Reset complete (previous look snapshotted)";
+                                                snapshotFeedbackTimer.restart();
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        visible: win.snapshotFeedback !== "" || Prefs.hasSnapshot
+                                        text: win.snapshotFeedback !== ""
+                                            ? win.snapshotFeedback
+                                            : ("Saved snapshot: " + (Prefs.snapshotSavedAt || "Available") + " · ~/.config/arzon/qs-prefs.snapshot.json")
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 10
+                                        color: win.snapshotFeedback !== "" ? Theme.success : Theme.subtext
+                                    }
+                                }
+                            }
+
+                            // Card 5: System Health Check (on-demand verification of essential daemons & binaries)
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 14
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 10
+
+                                    Item {
+                                        width: parent.width
+                                        height: 24
+
+                                        SectionTitle {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰓅"
+                                            title: "SYSTEM HEALTH CHECK"
+                                        }
+
+                                        Chip {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰑐"
+                                            label: win.healthChecking ? "Checking..." : "Re-check"
+                                            active: win.healthChecking
+                                            chipHeight: 24
+                                            padX: 9
+                                            fontSize: 11
+                                            onClicked: win.runHealthCheck()
+                                        }
+                                    }
+
+                                    Grid {
+                                        width: parent.width
+                                        columns: 4
+                                        columnSpacing: 8
+                                        rowSpacing: 8
+
+                                        readonly property int cellW: Math.floor((width - 24) / 4)
+
+                                        Repeater {
+                                            model: win.healthChecks
+
+                                            Rectangle {
+                                                required property var modelData
+                                                width: parent.cellW
+                                                height: 44
+                                                radius: Theme.radiusSm
+                                                color: Theme.alpha(Theme.surfaceLow, 0.85)
+                                                border.width: 1
+                                                border.color: modelData.ok ? Theme.alpha(Theme.success, 0.45) : Theme.alpha(Theme.error, 0.55)
+
+                                                Column {
+                                                    anchors.centerIn: parent
+                                                    width: parent.width - 14
+                                                    spacing: 2
+
+                                                    Row {
+                                                        width: parent.width
+                                                        spacing: 5
+
+                                                        Rectangle {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 7
+                                                            height: 7
+                                                            radius: 4
+                                                            color: modelData.ok ? Theme.success : Theme.error
+                                                        }
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: parent.width - 12
+                                                            text: modelData.name
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Bold
+                                                            color: Theme.text
+                                                            elide: Text.ElideRight
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        width: parent.width
+                                                        text: modelData.detail
+                                                        font.family: Theme.fontFamily
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.Medium
+                                                        color: modelData.ok ? Theme.success : Theme.error
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

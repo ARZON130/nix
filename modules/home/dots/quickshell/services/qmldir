@@ -1,5 +1,6 @@
 singleton AudioService 1.0 AudioService.qml
 singleton CavaService 1.0 CavaService.qml
+singleton ClockService 1.0 ClockService.qml
 singleton HardwareService 1.0 HardwareService.qml
 singleton HyprService 1.0 HyprService.qml
 singleton KdeConnectService 1.0 KdeConnectService.qml

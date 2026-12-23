@@ -1,11 +1,12 @@
 import QtQuick
 import ".."
 import "../ui"
+import "../services"
 
 Pill {
     id: root
 
-    property date now: new Date()
+    readonly property date now: Prefs.clockSeconds ? ClockService.secondDate : ClockService.date
     signal toggleClock()
 
     function pad2(n) {
@@ -33,14 +34,6 @@ Pill {
         if (Prefs.clockDateFormat === "dmy")
             return root.pad2(d.getDate()) + "/" + root.pad2(d.getMonth() + 1) + "/" + d.getFullYear();
         return days[d.getDay()] + " " + root.pad2(d.getDate()) + "/" + root.pad2(d.getMonth() + 1);
-    }
-
-    Timer {
-        interval: 1000
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: root.now = new Date()
     }
 
     horizontalPadding: 14

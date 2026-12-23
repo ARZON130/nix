@@ -34,7 +34,7 @@ Scope {
     property string _pendingPassword: ""
     property int shakeTick: 0
     property bool capsLock: false
-    property date now: new Date()
+    readonly property date now: root.locked ? ClockService.secondDate : ClockService.date
 
     readonly property bool busy: root.phase === "checking"
     readonly property bool granted: root.phase === "granted"
@@ -44,7 +44,6 @@ Scope {
         if (root.locked)
             return;
         root.resetAuth();
-        root.now = new Date();
         root.unlocking = false;
         root.expanded = false;
 
@@ -152,12 +151,8 @@ Scope {
         return days[dt.getDay()] + ", " + months[dt.getMonth()] + " " + dt.getDate();
     }
 
-    Timer {
-        interval: 1000
-        repeat: true
-        running: root.locked
-        onTriggered: root.now = new Date()
-    }
+    onLockedChanged: ClockService.setSecondPrecision("lock-screen", root.locked)
+    Component.onDestruction: ClockService.setSecondPrecision("lock-screen", false)
 
     Timer {
         id: expandTimer

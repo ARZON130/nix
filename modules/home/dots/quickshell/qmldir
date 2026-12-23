@@ -1,2 +1,3 @@
 singleton Prefs 1.0 Prefs.qml
+ShellBody 1.0 ShellBody.qml
 singleton Theme 1.0 Theme.qml

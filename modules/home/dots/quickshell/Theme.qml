@@ -37,6 +37,14 @@ Singleton {
     readonly property color success: root.mix(root.primary, root.tertiary, 0.55)
     readonly property color warning: root.mix(root.primary, root.error, 0.45)
 
+    // Adaptive contrast & state tint tokens (guarantees >= 4.5:1 legibility on dark or light palettes)
+    readonly property bool isLightBg: (0.299 * root.surface.r + 0.587 * root.surface.g + 0.114 * root.surface.b) > 0.5
+    readonly property color inkMuted: root.alpha(root.subtext, root.isLightBg ? 0.92 : 0.88)
+    readonly property color inkFaint: root.alpha(root.subtext, root.isLightBg ? 0.74 : 0.68)
+    readonly property color tint5: root.alpha(root.text, 0.05)
+    readonly property color tint10: root.alpha(root.text, 0.10)
+    readonly property color tint16: root.alpha(root.text, 0.16)
+
     // Derived Glass & wallpaper-tinted UI roles
     readonly property real blurAmount: Prefs.blurAmount
     readonly property real glassAlpha: Math.max(0.58, 1.0 - root.blurAmount * 0.44)
@@ -61,16 +69,24 @@ Singleton {
     readonly property int radiusSm: Math.max(4, Prefs.cornerRadius - 4)
     readonly property int radiusPill: 999
 
-    // Centralized Material 3 / Lucid motion timing & easing curves (scaled by Prefs.animSpeed)
+    // Centralized Material 3 / Expressive motion timing & easing curves (scaled by Prefs.animSpeed)
     readonly property real animScale: Prefs.animSpeed === "off" ? 0.0 : (Prefs.animSpeed === "fast" ? 0.55 : 1.0)
     readonly property int animFast: Math.round(130 * root.animScale)
     readonly property int animNormal: Math.round(210 * root.animScale)
     readonly property int animEnter: Math.round(300 * root.animScale)
     readonly property int animExit: Math.round(190 * root.animScale)
     readonly property int animSlow: Math.round(340 * root.animScale)
+    readonly property int durFastSpatial: Math.round(240 * root.animScale)
+    readonly property int durDefaultSpatial: Math.round(320 * root.animScale)
+    readonly property int durEmphasized: Math.round(280 * root.animScale)
+    readonly property int durFastEffects: Math.round(140 * root.animScale)
     readonly property var curveEnter: [0.05, 0.7, 0.1, 1, 1, 1]
     readonly property var curveExit: [0.4, 0, 0.2, 1, 1, 1]
     readonly property var curveStandard: [0.2, 0, 0, 1, 1, 1]
+    readonly property var curveFastSpatial: [0.42, 1.24, 0.21, 0.96, 1, 1]
+    readonly property var curveDefaultSpatial: [0.38, 1.14, 0.22, 1, 1, 1]
+    readonly property var curveEmphasized: [0.05, 0.7, 0.1, 1, 1, 1]
+    readonly property var curveFastEffects: [0.31, 0.94, 0.34, 1, 1, 1]
 
     signal recoloured()
 

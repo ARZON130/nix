@@ -23,9 +23,43 @@ Singleton {
         return Math.min(64, best);
     }
 
-    // Pause Cava automatically in fullscreen (when enabled) or Game Mode for zero gaming CPU overhead
+    // Pause Cava automatically in fullscreen (when enabled) or Game Mode for zero gaming CPU overhead.
+    // Also gate Cava on live audio activity (MPRIS playing or active PipeWire stream) with a 4s grace
+    // period so track transitions never stutter while silent desktops spend 0% CPU on cava.
     readonly property bool gamingQuiet: (Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || HardwareService.gameMode
-    readonly property bool shouldRun: Prefs.cavaEnabled && root.bars > 0 && !root.gamingQuiet
+    readonly property bool audioSounding: {
+        if (MediaService.playing)
+            return true;
+        const list = AudioService.apps || [];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].active && !list[i].mute)
+                return true;
+        }
+        return false;
+    }
+    property bool audioIdle: true
+    readonly property bool shouldRun: Prefs.cavaEnabled && root.bars > 0 && !root.gamingQuiet && !root.audioIdle
+
+    Component.onCompleted: root.audioIdle = !root.audioSounding
+
+    onAudioSoundingChanged: {
+        if (root.audioSounding) {
+            audioGraceTimer.stop();
+            root.audioIdle = false;
+        } else {
+            audioGraceTimer.restart();
+        }
+    }
+
+    Timer {
+        id: audioGraceTimer
+        interval: 4000
+        repeat: false
+        onTriggered: {
+            if (!root.audioSounding)
+                root.audioIdle = true;
+        }
+    }
 
     function want(uid, count) {
         if (!uid)

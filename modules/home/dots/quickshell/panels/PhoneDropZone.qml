@@ -46,7 +46,7 @@ PanelWindow {
         ? ("Connected · " + KdeConnectService.activeDeviceName)
         : "Disconnected · No device"
 
-    onOpenChanged: {
+    function _syncOpenState() {
         KdeConnectService.dropZoneOpen = root.open;
         if (root.open) {
             closeTimer.stop();
@@ -68,6 +68,13 @@ PanelWindow {
                 closeTimer.restart();
         }
     }
+
+    Component.onCompleted: {
+        if (root.open)
+            root._syncOpenState();
+    }
+
+    onOpenChanged: root._syncOpenState()
 
     Connections {
         target: KdeConnectService

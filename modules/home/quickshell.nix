@@ -9,6 +9,11 @@ let
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
       wrapProgram $out/bin/quickshell \
+        --prefix QML_IMPORT_PATH : "${lib.makeSearchPath "lib/qt-6/qml" [
+          pkgs.qt6.qt5compat
+          pkgs.qt6.qtdeclarative
+          pkgs.qt6.qtsvg
+        ]}" \
         --prefix QML2_IMPORT_PATH : "${lib.makeSearchPath "lib/qt-6/qml" [
           pkgs.qt6.qt5compat
           pkgs.qt6.qtdeclarative
@@ -18,7 +23,9 @@ let
           pkgs.qt6.qtimageformats
           pkgs.qt6.qtsvg
           pkgs.qt6.qtwayland
-        ]}"
+        ]}" \
+        --set-default QT_WAYLAND_DISABLE_WINDOWDECORATION 1 \
+        --set-default QT_WAYLAND_FRAME_CALLBACK_TIMEOUT 0
     '';
   };
 in

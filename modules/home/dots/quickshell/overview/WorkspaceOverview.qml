@@ -16,7 +16,7 @@ PanelWindow {
     property bool _shown: false
     property bool _revealed: false
 
-    onOpenChanged: {
+    function _syncOpenState() {
         if (root.open) {
             closeTimer.stop();
             if (!root._shown) {
@@ -33,6 +33,13 @@ PanelWindow {
                 closeTimer.restart();
         }
     }
+
+    Component.onCompleted: {
+        if (root.open)
+            root._syncOpenState();
+    }
+
+    onOpenChanged: root._syncOpenState()
 
     Timer {
         id: openTimer

@@ -14,6 +14,28 @@ PanelWindow {
     property bool barVisible: true
     property string activePanel: ""
 
+    // Auto-hide state ("off" | "smart" | "always"). In default "off" mode, exclusiveZone
+    // and bar geometry remain 100% identical to the classic always-visible bar.
+    readonly property bool autoHideEnabled: Prefs.barAutoHideMode === "smart" || Prefs.barAutoHideMode === "always"
+    readonly property int myWorkspaceId: HyprService.workspaceOnScreen(bar.targetScreen ? bar.targetScreen.name : "")
+    readonly property bool workspaceHasWindows: HyprService.toplevelsOnWorkspace(bar.myWorkspaceId).length > 0
+    property bool hoverReveal: false
+    readonly property bool barAutoHidden: {
+        if (!bar.autoHideEnabled)
+            return false;
+        if (bar.activePanel !== "" || bar.hoverReveal || revealHoldTimer.running)
+            return false;
+        if (Prefs.barAutoHideMode === "always")
+            return true;
+        return bar.workspaceHasWindows;
+    }
+
+    Timer {
+        id: revealHoldTimer
+        interval: 380
+        repeat: false
+    }
+
     signal launcherRequested()
     signal overviewRequested()
     signal clockRequested(var anchor)
@@ -82,7 +104,54 @@ PanelWindow {
     }
 
     implicitHeight: Prefs.barHeight
-    exclusiveZone: bar.visible ? (Prefs.barHeight + Prefs.effectiveTopMargin) : 0
+    exclusiveZone: {
+        if (!bar.visible)
+            return 0;
+        if (Prefs.barAutoHideMode === "always")
+            return 0;
+        if (Prefs.barAutoHideMode === "smart" && bar.workspaceHasWindows)
+            return 0;
+        return Prefs.barHeight + Prefs.effectiveTopMargin;
+    }
+
+    // While hidden in Smart/Always auto-hide, shrink input mask to a 4px screen-edge strip
+    // so clicks on top window titlebars/tabs pass straight through. In "off" mode, full bar mask.
+    mask: Region {
+        x: 0
+        y: bar.barAutoHidden ? (Prefs.barBottom ? Math.max(0, bar.height - 4) : 0) : 0
+        width: bar.width
+        height: bar.barAutoHidden ? 4 : bar.height
+    }
+
+    // Thin edge trigger & hover tracker active ONLY when auto-hide is enabled
+    HoverHandler {
+        enabled: bar.autoHideEnabled
+        onHoveredChanged: {
+            bar.hoverReveal = hovered;
+            if (!hovered)
+                revealHoldTimer.restart();
+            else
+                revealHoldTimer.stop();
+        }
+    }
+
+    // Animated bar container (slides smoothly out of edge in Smart/Always auto-hide; static y: 0 when Off)
+    Item {
+        id: barStage
+        x: 0
+        y: bar.barAutoHidden ? (Prefs.barBottom ? (Prefs.barHeight + Prefs.effectiveTopMargin + 10) : -(Prefs.barHeight + Prefs.effectiveTopMargin + 10)) : 0
+        width: parent.width
+        height: parent.height
+        opacity: bar.barAutoHidden ? 0.0 : 1.0
+
+        Behavior on y {
+            enabled: bar.autoHideEnabled
+            Anim { type: bar.barAutoHidden ? Anim.FastEffects : Anim.Emphasized }
+        }
+        Behavior on opacity {
+            enabled: bar.autoHideEnabled
+            Anim { type: Anim.FastEffects }
+        }
 
     // Full-bar background strip (only rendered in "full" mode)
     Rectangle {
@@ -225,5 +294,6 @@ PanelWindow {
             onOpenSettings: bar.settingsRequested()
             onOpenPower: bar.powerRequested(bar.makeAnchor(systemPill, rightGroup))
         }
+    }
     }
 }

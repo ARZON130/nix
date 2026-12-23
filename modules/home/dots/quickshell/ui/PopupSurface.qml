@@ -35,6 +35,8 @@ PanelWindow {
     property bool _shown: false
     property bool morphOpen: false
     property bool _closing: false
+    // Live normalized progress (0..1) synchronizing frame, ConcaveFillet wings, shadow and body opacity
+    readonly property real openProgress: Math.max(0.0, Math.min(1.0, root.panelHeight > 0 ? (frame.height / root.panelHeight) : (root.morphOpen ? 1.0 : 0.0)))
 
     // Centralized Lucid / Material 3 morph timing & curves from Theme.qml
     readonly property int enterDuration: Theme.animEnter
@@ -280,54 +282,39 @@ PanelWindow {
 
         Behavior on x {
             enabled: root._shown
-            NumberAnimation {
-                duration: root.morphDuration
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root.morphCurve
-            }
+            Anim { type: root.morphOpen ? Anim.DefaultSpatial : Anim.FastEffects }
         }
 
         Behavior on width {
             enabled: root._shown
-            NumberAnimation {
-                duration: root.morphDuration
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root.morphCurve
-            }
+            Anim { type: root.morphOpen ? Anim.DefaultSpatial : Anim.FastEffects }
         }
 
         Behavior on height {
             enabled: root._shown
-            NumberAnimation {
-                duration: root.morphDuration
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root.morphCurve
-            }
+            Anim { type: root.morphOpen ? Anim.DefaultSpatial : Anim.FastEffects }
         }
 
         Behavior on opacity {
             enabled: root._shown
-            NumberAnimation {
-                duration: root.morphOpen ? Theme.animFast : Theme.animExit
-                easing.type: Easing.OutCubic
-            }
+            Anim { type: Anim.FastEffects }
         }
 
         Behavior on topLeftRadius {
             enabled: root._shown
-            NumberAnimation { duration: root.morphDuration; easing.type: Easing.OutCubic }
+            Anim { type: Anim.Emphasized }
         }
         Behavior on topRightRadius {
             enabled: root._shown
-            NumberAnimation { duration: root.morphDuration; easing.type: Easing.OutCubic }
+            Anim { type: Anim.Emphasized }
         }
         Behavior on bottomLeftRadius {
             enabled: root._shown
-            NumberAnimation { duration: root.morphDuration; easing.type: Easing.OutCubic }
+            Anim { type: Anim.Emphasized }
         }
         Behavior on bottomRightRadius {
             enabled: root._shown
-            NumberAnimation { duration: root.morphDuration; easing.type: Easing.OutCubic }
+            Anim { type: Anim.Emphasized }
         }
 
         // Seamless bar-seam bridge in Full mode (removes double 1px border touching the bar strip)
@@ -354,7 +341,8 @@ PanelWindow {
             z: 5
         }
 
-        // Panel content kept at crisp target size (zero reflow jitter during morph), revealed with Lucid staggered fade
+        // Panel content kept at crisp target size (zero reflow jitter during morph),
+        // opacity & scale driven directly by real frame openProgress so content never desyncs.
         Item {
             id: body
             width: Math.max(0, root.panelWidth - 28)
@@ -362,35 +350,10 @@ PanelWindow {
             x: Math.round((frame.width - width) / 2)
             y: Prefs.barBottom ? Math.round(frame.height - height - 14) : 14
 
-            opacity: root.morphOpen ? 1.0 : 0.0
-            scale: root.morphOpen ? 1.0 : 0.96
+            opacity: root._shown ? Math.max(0.0, Math.min(1.0, (root.openProgress - 0.16) / 0.56)) : 0.0
+            scale: 0.96 + 0.04 * root.openProgress
             transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
             visible: opacity > 0.01
-
-            Behavior on opacity {
-                SequentialAnimation {
-                    PauseAnimation {
-                        duration: root.morphOpen ? 65 : 0
-                    }
-                    NumberAnimation {
-                        duration: root.morphOpen ? Theme.animNormal : 100
-                        easing.type: Easing.OutCubic
-                    }
-                }
-            }
-
-            Behavior on scale {
-                SequentialAnimation {
-                    PauseAnimation {
-                        duration: root.morphOpen ? 50 : 0
-                    }
-                    NumberAnimation {
-                        duration: root.morphOpen ? Theme.animNormal : 110
-                        easing.type: Easing.Bezier
-                        easing.bezierCurve: root.morphOpen ? root.enterCurve : root.exitCurve
-                    }
-                }
-            }
         }
     }
 }

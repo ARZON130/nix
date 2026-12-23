@@ -9,7 +9,11 @@ Singleton {
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string statePath: homeDir + "/.local/state/arzon/qs-prefs.json"
+    readonly property string snapshotPath: homeDir + "/.config/arzon/qs-prefs.snapshot.json"
     property bool loaded: false
+    property bool hasSnapshot: false
+    property string snapshotSavedAt: ""
+    property string _snapshotPayload: ""
     // Runtime-only flag (not persisted): disables widget geometry easing during live drag/resize
     property bool widgetInteracting: false
 
@@ -17,6 +21,7 @@ Singleton {
     readonly property var defaults: ({
         barStyle: "islands",
         barPosition: "top",
+        barAutoHideMode: "off",
         barHeight: 36,
         barTopMargin: 8,
         barSideMargin: 14,
@@ -56,6 +61,9 @@ Singleton {
         widgetsEnabled: false,
         widgetClock: true,
         widgetAnalogClock: false,
+        widgetClockRings: false,
+        widgetShape: false,
+        widgetShapeKind: "ring",
         widgetWeather: true,
         widgetMedia: true,
         widgetCava: true,
@@ -76,6 +84,8 @@ Singleton {
     readonly property var defaultWidgetGeoms: ({
         clock:       { x: 40,  y: 76,  w: 280, h: 112, minW: 190, minH: 84,  maxW: 520, maxH: 240 },
         analogClock: { x: 344, y: 76,  w: 196, h: 196, minW: 140, minH: 140, maxW: 360, maxH: 360 },
+        clockRings:  { x: 560, y: 76,  w: 204, h: 204, minW: 140, minH: 140, maxW: 360, maxH: 360 },
+        shape:       { x: 788, y: 76,  w: 148, h: 148, minW: 84,  minH: 84,  maxW: 320, maxH: 320 },
         weather:     { x: 40,  y: 204, w: 280, h: 136, minW: 210, minH: 108, maxW: 480, maxH: 260 },
         media:       { x: 40,  y: 356, w: 300, h: 144, minW: 240, minH: 118, maxW: 520, maxH: 240 },
         cava:        { x: 40,  y: 516, w: 300, h: 100, minW: 200, minH: 72,  maxW: 640, maxH: 240 },
@@ -87,6 +97,7 @@ Singleton {
     // Bar appearance & layout
     property string barStyle: "islands"       // "islands" | "capsule" | "full"
     property string barPosition: "top"        // "top" | "bottom"
+    property string barAutoHideMode: "off"    // "off" | "smart" | "always"
     property int barHeight: 36
     property int barTopMargin: 8
     property int barSideMargin: 14
@@ -142,6 +153,9 @@ Singleton {
     property bool widgetsEnabled: false
     property bool widgetClock: true
     property bool widgetAnalogClock: false
+    property bool widgetClockRings: false
+    property bool widgetShape: false
+    property string widgetShapeKind: "ring"         // "dot" | "ring" | "diamond" | "square"
     property bool widgetWeather: true
     property bool widgetMedia: true
     property bool widgetCava: true
@@ -152,6 +166,8 @@ Singleton {
     property var widgetPositions: ({
         clock:       { x: 40,  y: 76,  w: 280, h: 112 },
         analogClock: { x: 344, y: 76,  w: 196, h: 196 },
+        clockRings:  { x: 560, y: 76,  w: 204, h: 204 },
+        shape:       { x: 788, y: 76,  w: 148, h: 148 },
         weather:     { x: 40,  y: 204, w: 280, h: 136 },
         media:       { x: 40,  y: 356, w: 300, h: 144 },
         cava:        { x: 40,  y: 516, w: 300, h: 100 },
@@ -273,7 +289,54 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function _applyHyprVisualKeywords() {
+        Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", String(root.cornerRadius)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", String(root.hyprGapsIn)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", String(root.hyprGapsOut)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "general:border_size", String(root.hyprBorderSize)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", root.animSpeed === "off" ? "0" : "1"]);
+    }
+
+    function saveSnapshot() {
+        const now = new Date();
+        const pad = (n) => (n < 10 ? "0" : "") + n;
+        const stamp = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate())
+                    + " " + pad(now.getHours()) + ":" + pad(now.getMinutes());
+        let obj = {};
+        try {
+            obj = JSON.parse(root.toJsonString());
+        } catch (e) {
+            obj = {};
+        }
+        obj._snapshotSavedAt = stamp;
+        const payload = JSON.stringify(obj, null, 2) + "\n";
+        root._snapshotPayload = payload;
+        root.snapshotSavedAt = stamp;
+        root.hasSnapshot = true;
+        Quickshell.execDetached([
+            "sh", "-c",
+            "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+            "arzon-qs-snapshot", root.snapshotPath, payload
+        ]);
+    }
+
+    function restoreSnapshot() {
+        const raw = root._snapshotPayload || snapshotFile.text();
+        if (!raw || raw.trim() === "")
+            return false;
+        try {
+            const parsed = JSON.parse(raw);
+            root.applyParsed(parsed);
+            root._applyHyprVisualKeywords();
+            saveDebounce.restart();
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     function resetAll() {
+        root.saveSnapshot();
         for (const k in root.defaults) {
             if (root[k] !== undefined)
                 root[k] = root.defaults[k];
@@ -283,11 +346,7 @@ Singleton {
         root.wallpaperDir = root.homeDir + "/Pictures/Wallpapers";
         root.appBoostMap = ({});
         root.resetWidgetPositions();
-        Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", String(root.cornerRadius)]);
-        Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", String(root.hyprGapsIn)]);
-        Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", String(root.hyprGapsOut)]);
-        Quickshell.execDetached(["hyprctl", "keyword", "general:border_size", String(root.hyprBorderSize)]);
-        Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", "true"]);
+        root._applyHyprVisualKeywords();
         saveDebounce.restart();
     }
 
@@ -301,6 +360,7 @@ Singleton {
         return JSON.stringify({
             barStyle: root.barStyle,
             barPosition: root.barPosition,
+            barAutoHideMode: root.barAutoHideMode,
             barHeight: root.barHeight,
             barTopMargin: root.barTopMargin,
             barSideMargin: root.barSideMargin,
@@ -342,6 +402,9 @@ Singleton {
             widgetsEnabled: root.widgetsEnabled,
             widgetClock: root.widgetClock,
             widgetAnalogClock: root.widgetAnalogClock,
+            widgetClockRings: root.widgetClockRings,
+            widgetShape: root.widgetShape,
+            widgetShapeKind: root.widgetShapeKind,
             widgetWeather: root.widgetWeather,
             widgetCalendar: root.widgetCalendar,
             widgetMedia: root.widgetMedia,
@@ -370,6 +433,8 @@ Singleton {
             root.barStyle = obj.barStyle;
         if (obj.barPosition === "top" || obj.barPosition === "bottom")
             root.barPosition = obj.barPosition;
+        if (obj.barAutoHideMode === "off" || obj.barAutoHideMode === "smart" || obj.barAutoHideMode === "always")
+            root.barAutoHideMode = obj.barAutoHideMode;
         if (typeof obj.barHeight === "number")
             root.barHeight = Math.max(28, Math.min(48, Math.round(obj.barHeight)));
         if (typeof obj.barTopMargin === "number")
@@ -458,6 +523,12 @@ Singleton {
             root.widgetClock = obj.widgetClock;
         if (typeof obj.widgetAnalogClock === "boolean")
             root.widgetAnalogClock = obj.widgetAnalogClock;
+        if (typeof obj.widgetClockRings === "boolean")
+            root.widgetClockRings = obj.widgetClockRings;
+        if (typeof obj.widgetShape === "boolean")
+            root.widgetShape = obj.widgetShape;
+        if (obj.widgetShapeKind === "dot" || obj.widgetShapeKind === "ring" || obj.widgetShapeKind === "diamond" || obj.widgetShapeKind === "square")
+            root.widgetShapeKind = obj.widgetShapeKind;
         if (typeof obj.widgetWeather === "boolean")
             root.widgetWeather = obj.widgetWeather;
         if (typeof obj.widgetCalendar === "boolean")
@@ -543,5 +614,29 @@ Singleton {
             saveDebounce.restart();
         }
         onFileChanged: prefsFile.reload()
+    }
+
+    FileView {
+        id: snapshotFile
+        path: root.snapshotPath
+        watchChanges: true
+        printErrors: false
+        onLoaded: {
+            const raw = snapshotFile.text();
+            if (raw && raw.trim() !== "") {
+                root._snapshotPayload = raw;
+                root.hasSnapshot = true;
+                try {
+                    const obj = JSON.parse(raw);
+                    if (typeof obj._snapshotSavedAt === "string")
+                        root.snapshotSavedAt = obj._snapshotSavedAt;
+                } catch (e) {
+                }
+            } else {
+                root.hasSnapshot = false;
+            }
+        }
+        onLoadFailed: root.hasSnapshot = false
+        onFileChanged: snapshotFile.reload()
     }
 }

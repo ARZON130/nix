@@ -21,11 +21,7 @@ Rectangle {
     implicitHeight: Prefs.barHeight
 
     Behavior on implicitWidth {
-        NumberAnimation {
-            duration: Theme.animNormal
-            easing.type: Easing.Bezier
-            easing.bezierCurve: Theme.curveEnter
-        }
+        Anim { type: Anim.FastSpatial }
     }
 
     readonly property int pillRad: Prefs.barFull ? 0
@@ -55,7 +51,7 @@ Rectangle {
         ColorAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
     }
     Behavior on scale {
-        NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+        Anim { type: Anim.FastEffects }
     }
 
     // Concave edge-blend fillets on left & right when Capsule mode meets screen top/bottom edge

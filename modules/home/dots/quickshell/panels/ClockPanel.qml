@@ -10,7 +10,7 @@ PopupSurface {
     id: root
 
     property string activeTab: "today"   // "today" | "calendar"
-    property date now: new Date()
+    readonly property date now: root.open ? ClockService.secondDate : ClockService.date
     property int viewYear: now.getFullYear()
     property int viewMonth: now.getMonth()
     property int selectedDay: now.getDate()
@@ -60,8 +60,7 @@ PopupSurface {
     }
 
     function jumpToday() {
-        const d = new Date();
-        root.now = d;
+        const d = ClockService.date;
         root.viewYear = d.getFullYear();
         root.viewMonth = d.getMonth();
         root.selectedDay = d.getDate();
@@ -92,17 +91,8 @@ PopupSurface {
         return cells;
     }
 
-    Timer {
-        interval: 1000
-        repeat: true
-        running: root.open
-        onTriggered: root.now = new Date()
-    }
-
-    onOpenChanged: {
-        if (root.open)
-            root.now = new Date();
-    }
+    onOpenChanged: ClockService.setSecondPrecision("clock-panel", root.open)
+    Component.onDestruction: ClockService.setSecondPrecision("clock-panel", false)
 
     Column {
         anchors.fill: parent

@@ -25,7 +25,7 @@ PanelWindow {
     readonly property int maxDrawerW: 992
     readonly property int maxDrawerH: 556
 
-    onOpenChanged: {
+    function _syncOpenState() {
         if (root.open) {
             closeTimer.stop();
             searchInput.text = "";
@@ -46,6 +46,13 @@ PanelWindow {
                 closeTimer.restart();
         }
     }
+
+    Component.onCompleted: {
+        if (root.open)
+            root._syncOpenState();
+    }
+
+    onOpenChanged: root._syncOpenState()
 
     Timer {
         id: openTimer
