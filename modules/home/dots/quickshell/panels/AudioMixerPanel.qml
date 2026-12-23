@@ -10,17 +10,24 @@ PopupSurface {
 
     align: "right"
     panelWidth: 384
-    panelHeight: 520
+    readonly property int maxPanelHeight: 560
+    readonly property int topSectionHeight: Math.round(headerRow.height + masterCard.implicitHeight + 20)
+    panelHeight: Math.max(220, Math.min(root.maxPanelHeight, Math.round(root.topSectionHeight + scrollCol.implicitHeight + 28)))
     layerNamespace: "arzon-qs-audio"
 
-    onOpenChanged: AudioService.mixerActive = root.open
+    onOpenChanged: {
+        AudioService.mixerOpen = root.open;
+        if (root.open)
+            AudioService.refresh();
+    }
 
     Column {
-        anchors.fill: parent
+        width: parent.width
         spacing: 10
 
         // Header
         Row {
+            id: headerRow
             width: parent.width
             height: 30
             spacing: 8
@@ -71,6 +78,7 @@ PopupSurface {
 
         // Master Volume Card
         Card {
+            id: masterCard
             width: parent.width
             padX: 12
             padY: 10
@@ -141,12 +149,13 @@ PopupSurface {
             }
         }
 
-        // Scrollable Active Apps + Output Devices
+        // Scrollable Active Apps + Output Devices (hugs content; scrolls only if exceeding maxPanelHeight)
         Flickable {
             width: parent.width
-            height: parent.height - 134
+            height: Math.max(80, Math.round(root.panelHeight - 28 - root.topSectionHeight))
             contentWidth: width
             contentHeight: scrollCol.implicitHeight
+            interactive: scrollCol.implicitHeight > height + 2
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 

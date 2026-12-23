@@ -3,5 +3,6 @@ BarWindow 1.0 BarWindow.qml
 ClockPill 1.0 ClockPill.qml
 MediaPill 1.0 MediaPill.qml
 NotifPill 1.0 NotifPill.qml
+RecPill 1.0 RecPill.qml
 SystemPill 1.0 SystemPill.qml
 WorkspacesPill 1.0 WorkspacesPill.qml

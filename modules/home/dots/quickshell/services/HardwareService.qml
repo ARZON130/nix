@@ -16,7 +16,7 @@ Singleton {
     readonly property string btInfoScript: ewwScripts + "/bt-info.sh"
     readonly property string btCtlScript: ewwScripts + "/bt-ctl.sh"
     readonly property string notifCtlScript: ewwScripts + "/notif-ctl.sh"
-    readonly property string gpuInfoScript: homeDir + "/.config/eww/scripts/gpu-info.sh"
+    readonly property string replayCtl: ewwScripts + "/replay-ctl.sh"
     readonly property string clipboardScript: ewwScripts + "/clipboard-picker.sh"
 
     // Demand flags (only poll heavy telemetry while panels are open!)
@@ -49,10 +49,24 @@ Singleton {
     property string huionRotation: "0"
     property bool drawingMode: false
     property bool recOn: false
-    property string recSub: "Idle"
+    property string recSub: "Ready · 60fps"
+    property int recSeconds: 0
+    property real _recStartEpoch: 0
+    readonly property string recElapsed: root.formatRecTime(root.recSeconds)
+    property bool wifiOn: false
+    property string wifiLabel: "Off"
+    property bool netOnline: false
+    property string netIface: "Network"
     property bool keepAwake: false
     property bool gameMode: false
     property bool phoneConnected: false
+
+    function formatRecTime(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+    }
 
     // Bluetooth subpage
     property bool btAvailable: true
@@ -115,6 +129,39 @@ Singleton {
         onTriggered: root.refreshNotifs()
     }
 
+    // Lightweight recording state monitor (keeps bar RecPill in sync even when CC is closed)
+    Timer {
+        id: recProbeTimer
+        interval: 2000
+        repeat: true
+        running: true
+        onTriggered: root.refreshRecording()
+    }
+
+    // Smooth 1s live timer while screen recording is active
+    Timer {
+        id: recTickTimer
+        interval: 1000
+        repeat: true
+        running: root.recOn
+        onTriggered: {
+            if (root._recStartEpoch > 0) {
+                const nowSec = Math.floor(Date.now() / 1000);
+                root.recSeconds = Math.max(0, Math.round(nowSec - root._recStartEpoch));
+            } else {
+                root.recSeconds = root.recSeconds + 1;
+            }
+            root.recSub = "Recording · " + root.recElapsed;
+        }
+    }
+
+    Timer {
+        id: recCheckSoonTimer
+        interval: 550
+        repeat: false
+        onTriggered: root.refreshRecording()
+    }
+
     Timer {
         id: postActionTimer
         interval: 260
@@ -122,19 +169,56 @@ Singleton {
         onTriggered: {
             root.refreshControl();
             root.refreshNotifs();
+            root.refreshRecording();
             if (root.btOpen)
                 root.refreshBluetooth();
         }
     }
 
-    // Hardware gauges: /proc/stat + gpu-info.sh
+    // Hardware gauges: direct live read of /proc/stat, /proc/meminfo (MemTotal - MemAvailable),
+    // df /, hwmon CPU temp, and AMD sysfs / nvidia-smi GPU telemetry (never reads stale Eww cache).
     Process {
         id: hwProc
         command: [
             "sh", "-c",
+            "export LC_NUMERIC=C; " +
             "cpu=$(head -n1 /proc/stat 2>/dev/null | awk '{u=$2+$3+$4+$7+$8; t=u+$5+$6; print t, $5+$6}'); " +
-            "gpu=$(\"" + root.gpuInfoScript + "\" 2>/dev/null || echo '{}'); " +
-            "jq -cn --arg cpu \"$cpu\" --argjson g \"$gpu\" '{cpu_raw:$cpu, gpu:$g}'"
+            "ram=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if(t>0){u=t-a; if(u<0)u=0; printf \"%d|%.1f GiB / %.1f GiB\", int((u*100/t)+0.5), u/1048576, t/1048576} else printf \"0|0.0 GiB / 0.0 GiB\"}' /proc/meminfo 2>/dev/null || echo '0|0.0 GiB / 0.0 GiB'); " +
+            "ram_pct=${ram%%|*}; ram_label=${ram#*|}; " +
+            "disk=$(timeout 2 df -B1 / 2>/dev/null | awk 'NR==2 && $2>0 {printf \"%d|%.1f GiB / %.1f GiB\", int(($3*100/$2)+0.5), $3/1073741824, $2/1073741824}'); " +
+            "[ -z \"$disk\" ] && disk='0|0.0 GiB / 0.0 GiB'; " +
+            "disk_pct=${disk%%|*}; disk_label=${disk#*|}; " +
+            "cpu_temp=0; " +
+            "for hw in /sys/class/hwmon/hwmon*; do " +
+            "  n=$(cat \"$hw/name\" 2>/dev/null || echo ''); " +
+            "  case \"$n\" in k10temp|zenpower|coretemp|cpu_thermal) " +
+            "    for t in \"$hw\"/temp1_input \"$hw\"/temp2_input; do " +
+            "      if [ -f \"$t\" ]; then raw=$(tr -dc '0-9' < \"$t\" 2>/dev/null); if [ -n \"$raw\" ] && [ \"$raw\" -gt 0 ]; then cpu_temp=$((raw / 1000)); break 2; fi; fi; " +
+            "    done ;; " +
+            "  esac; " +
+            "done; " +
+            "gpu_name='GPU'; gpu_util=0; gpu_temp=0; " +
+            "if command -v nvidia-smi >/dev/null 2>&1; then " +
+            "  nv=$(timeout 2 nvidia-smi --query-gpu=name,utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | head -n 1 || true); " +
+            "  if [ -n \"$nv\" ]; then " +
+            "    gpu_name=$(printf '%s' \"$nv\" | awk -F, '{gsub(/NVIDIA GeForce /,\"\",$1); gsub(/^[ \t]+|[ \t]+$/,\"\",$1); print $1}'); " +
+            "    gpu_util=$(printf '%s' \"$nv\" | awk -F, '{gsub(/[^0-9]/,\"\",$2); print ($2==\"\"?0:$2)}'); " +
+            "    gpu_temp=$(printf '%s' \"$nv\" | awk -F, '{gsub(/[^0-9]/,\"\",$3); print ($3==\"\"?0:$3)}'); " +
+            "  fi; " +
+            "fi; " +
+            "if [ \"$gpu_name\" = 'GPU' ]; then " +
+            "  for card in /sys/class/drm/card[0-9]/device; do " +
+            "    if [ -f \"$card/gpu_busy_percent\" ]; then " +
+            "      gpu_name='AMD Radeon'; " +
+            "      gpu_util=$(tr -dc '0-9' < \"$card/gpu_busy_percent\" 2>/dev/null || echo 0); [ -z \"$gpu_util\" ] && gpu_util=0; " +
+            "      for t in \"$card\"/hwmon/hwmon*/temp1_input; do " +
+            "        if [ -f \"$t\" ]; then raw=$(tr -dc '0-9' < \"$t\" 2>/dev/null); [ -n \"$raw\" ] && gpu_temp=$((raw / 1000)); break; fi; " +
+            "      done; break; " +
+            "    fi; " +
+            "  done; " +
+            "fi; " +
+            "jq -cn --arg cpu \"$cpu\" --argjson ct \"${cpu_temp:-0}\" --argjson rp \"${ram_pct:-0}\" --arg rl \"$ram_label\" --argjson dp \"${disk_pct:-0}\" --arg dl \"$disk_label\" --arg gn \"$gpu_name\" --argjson gu \"${gpu_util:-0}\" --argjson gt \"${gpu_temp:-0}\" " +
+            "'{cpu_raw:$cpu, cpu_temp:$ct, ram_pct:$rp, ram_label:$rl, disk_pct:$dp, disk_label:$dl, gpu_name:$gn, gpu_util:$gu, gpu_temp:$gt}'"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -157,25 +241,60 @@ Singleton {
                             root._prevCpuIdle = idle;
                         }
                     }
-                    const g = obj.gpu || {};
-                    if (typeof g.cpu_temp === "number") root.cpuTemp = Math.round(g.cpu_temp);
-                    if (typeof g.ram_pct === "number") root.ramPct = Math.max(0, Math.min(100, Math.round(g.ram_pct)));
-                    if (typeof g.ram_label === "string") root.ramLabel = g.ram_label;
-                    if (typeof g.disk_pct === "number") root.diskPct = Math.max(0, Math.min(100, Math.round(g.disk_pct)));
-                    if (typeof g.disk_label === "string") root.diskLabel = g.disk_label;
-                    if (typeof g.gpu_util === "number") root.gpuUtil = Math.max(0, Math.min(100, Math.round(g.gpu_util)));
-                    if (typeof g.gpu_temp === "number") root.gpuTemp = Math.round(g.gpu_temp);
-                    if (typeof g.gpu_name === "string") root.gpuName = g.gpu_name;
+                    if (typeof obj.cpu_temp === "number") root.cpuTemp = Math.round(obj.cpu_temp);
+                    if (typeof obj.ram_pct === "number") root.ramPct = Math.max(0, Math.min(100, Math.round(obj.ram_pct)));
+                    if (typeof obj.ram_label === "string") root.ramLabel = obj.ram_label;
+                    if (typeof obj.disk_pct === "number") root.diskPct = Math.max(0, Math.min(100, Math.round(obj.disk_pct)));
+                    if (typeof obj.disk_label === "string") root.diskLabel = obj.disk_label;
+                    if (typeof obj.gpu_util === "number") root.gpuUtil = Math.max(0, Math.min(100, Math.round(obj.gpu_util)));
+                    if (typeof obj.gpu_temp === "number") root.gpuTemp = Math.round(obj.gpu_temp);
+                    if (typeof obj.gpu_name === "string") root.gpuName = obj.gpu_name;
                 } catch (e) {
                 }
             }
         }
     }
 
-    // Control info (Brightness, Night Light, Huion, Rec, Game Mode, Keep Awake)
+    // Lightweight live screen recording probe (gpu-screen-recorder + start timestamp)
+    Process {
+        id: recProbeProc
+        command: [
+            "sh", "-c",
+            "if pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1; then " +
+            "  now=$(date +%s); start=''; " +
+            "  [ -r /tmp/arzon-replay-gsr.start ] && read -r start < /tmp/arzon-replay-gsr.start; " +
+            "  case \"$start\" in ''|*[!0-9]*) start=$now ;; esac; " +
+            "  printf '1 %s %s\\n' \"$start\" \"$now\"; " +
+            "else printf '0 0 0\\n'; fi"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = text.trim();
+                if (!raw)
+                    return;
+                const parts = raw.split(/\s+/);
+                const active = parts[0] === "1";
+                if (active) {
+                    const startEpoch = parseInt(parts[1], 10) || 0;
+                    const nowEpoch = parseInt(parts[2], 10) || Math.floor(Date.now() / 1000);
+                    root._recStartEpoch = startEpoch > 0 ? startEpoch : nowEpoch;
+                    root.recSeconds = Math.max(0, nowEpoch - root._recStartEpoch);
+                    root.recOn = true;
+                    root.recSub = "Recording · " + root.recElapsed;
+                } else {
+                    root.recOn = false;
+                    root.recSeconds = 0;
+                    root._recStartEpoch = 0;
+                    root.recSub = "Ready · 60fps";
+                }
+            }
+        }
+    }
+
+    // Control info (Brightness, Night Light, Huion, Rec, Wi-Fi/Network, Game Mode, Keep Awake)
     Process {
         id: ctrlProc
-        command: [root.controlInfo]
+        command: ["sh", "-c", "rm -f /tmp/arzon-wl-cache-control.json; exec \"$1\"", "_", root.controlInfo]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = text.trim();
@@ -195,8 +314,16 @@ Singleton {
                     root.huionDisplayMode = o.huion_display_mode || "extend";
                     root.huionRotation = String(o.huion_rotation || "0");
                     root.drawingMode = !!o.drawing_mode;
-                    root.recOn = !!o.rec_on;
-                    root.recSub = o.rec_sub || "Idle";
+                    if (!o.rec_on) {
+                        root.recOn = false;
+                        root.recSub = o.rec_sub || "Ready · 60fps";
+                    } else if (!root.recOn) {
+                        root.refreshRecording();
+                    }
+                    root.wifiOn = !!o.wifi_on;
+                    root.wifiLabel = o.wifi_label || (root.wifiOn ? "On" : "Off");
+                    root.netOnline = !!o.net_online;
+                    root.netIface = o.net_iface || "Network";
                     root.keepAwake = !!o.keep_awake;
                     root.gameMode = !!o.game_mode;
                     root.phoneConnected = !!o.phone_connected;
@@ -282,6 +409,10 @@ Singleton {
         if (!notifProc.running) notifProc.running = true;
     }
 
+    function refreshRecording() {
+        if (!recProbeProc.running) recProbeProc.running = true;
+    }
+
     function setBrightness(val) {
         const clamped = Math.max(5, Math.min(100, Math.round(val)));
         root.brightness = clamped;
@@ -326,6 +457,18 @@ Singleton {
 
     function toggleRecording() {
         Quickshell.execDetached([root.controlCtl, "rec-toggle"]);
+        recCheckSoonTimer.restart();
+        postActionTimer.restart();
+    }
+
+    function stopRecording() {
+        Quickshell.execDetached([root.replayCtl, "stop"]);
+        recCheckSoonTimer.restart();
+        postActionTimer.restart();
+    }
+
+    function toggleWifi() {
+        Quickshell.execDetached([root.controlCtl, "wifi-toggle"]);
         postActionTimer.restart();
     }
 
@@ -391,5 +534,6 @@ Singleton {
     Component.onCompleted: {
         root.refreshNotifs();
         root.refreshHardware();
+        root.refreshRecording();
     }
 }

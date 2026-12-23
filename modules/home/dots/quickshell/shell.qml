@@ -21,13 +21,106 @@ ShellRoot {
     // Single active overlay/popup coordination:
     // "" | "control" | "audio" | "media" | "clock" | "notif" | "power" | "drawer" | "overview" | "edit"
     property string activePanel: ""
+    property var lastAnchorScreen: null
 
-    function togglePanel(name) {
-        root.activePanel = (root.activePanel === name) ? "" : name;
+    function findBar(preferredScreen) {
+        const list = bars.instances;
+        if (!list || list.length === 0)
+            return null;
+        if (preferredScreen) {
+            for (let i = 0; i < list.length; i++) {
+                if (list[i].targetScreen === preferredScreen)
+                    return list[i];
+            }
+        }
+        return list[0];
     }
 
-    function openPanel(name) {
+    function applyAnchor(panelName, anchor) {
+        let a = anchor;
+        if (!a || a.x === undefined || a.x < 0) {
+            const b = root.findBar(root.lastAnchorScreen);
+            if (b && typeof b.anchorFor === "function")
+                a = b.anchorFor(panelName);
+        }
+        if (!a)
+            return;
+        if (a.screen)
+            root.lastAnchorScreen = a.screen;
+
+        const target = panelName === "control" ? controlCenter
+                     : panelName === "audio"   ? audioMixer
+                     : panelName === "media"   ? mediaPlayer
+                     : panelName === "clock"   ? clockPanel
+                     : panelName === "notif"   ? notifPanel
+                     : panelName === "power"   ? powerPanel
+                     : null;
+        if (!target)
+            return;
+        target.targetScreen = a.screen || null;
+        target.anchorX = (typeof a.x === "number") ? Math.round(a.x) : -1;
+        target.anchorWidth = (typeof a.width === "number") ? Math.round(a.width) : 0;
+        target.anchorHeight = (typeof a.height === "number") ? Math.round(a.height) : Prefs.barHeight;
+        target.screenWidth = (typeof a.screenWidth === "number" && a.screenWidth > 0) ? Math.round(a.screenWidth) : 1920;
+    }
+
+    function togglePanel(name, anchor) {
+        if (root.activePanel === name) {
+            root.activePanel = "";
+            return;
+        }
+        root.applyAnchor(name, anchor);
         root.activePanel = name;
+    }
+
+    function openPanel(name, anchor) {
+        root.applyAnchor(name, anchor);
+        root.activePanel = name;
+    }
+
+    function closePanel(name) {
+        if (root.activePanel === name)
+            root.activePanel = "";
+    }
+
+    // Final panel footprint forwarded to BarWindow so only the source pill & truly colliding neighbors hide
+    readonly property var morphOverlay: {
+        const pairs = [
+            { name: "control", item: controlCenter },
+            { name: "audio",   item: audioMixer },
+            { name: "media",   item: mediaPlayer },
+            { name: "clock",   item: clockPanel },
+            { name: "notif",   item: notifPanel },
+            { name: "power",   item: powerPanel }
+        ];
+        // Prefer currently open panel if another is finishing its close morph
+        for (let i = 0; i < pairs.length; i++) {
+            const p = pairs[i];
+            if (p.item.open && p.item.morphActive) {
+                return {
+                    active: true,
+                    open: true,
+                    panel: p.name,
+                    screen: p.item.targetScreen,
+                    left: p.item.panelLeft,
+                    right: p.item.panelRight
+                };
+            }
+        }
+        for (let i = 0; i < pairs.length; i++) {
+            const p = pairs[i];
+            if (p.item.morphActive) {
+                return {
+                    active: true,
+                    open: false,
+                    panel: p.name,
+                    screen: p.item.targetScreen,
+                    left: p.item.panelLeft,
+                    right: p.item.panelRight
+                };
+            }
+        }
+        return { active: false, open: false, panel: "", screen: null, left: 0, right: 0 };
     }
 
     function closeAllPanels() {
@@ -77,19 +170,21 @@ ShellRoot {
             required property var modelData
             targetScreen: modelData
             barVisible: root.barEnabled
+            activePanel: root.activePanel
+            morphOverlay: root.morphOverlay
 
             onLauncherRequested: root.triggerLauncher()
             onOverviewRequested: root.togglePanel("overview")
-            onClockRequested: root.togglePanel("clock")
-            onMediaRequested: root.togglePanel("media")
-            onNotifRequested: root.togglePanel("notif")
-            onAudioRequested: root.togglePanel("audio")
-            onControlRequested: root.togglePanel("control")
+            onClockRequested: (anchor) => root.togglePanel("clock", anchor)
+            onMediaRequested: (anchor) => root.togglePanel("media", anchor)
+            onNotifRequested: (anchor) => root.togglePanel("notif", anchor)
+            onAudioRequested: (anchor) => root.togglePanel("audio", anchor)
+            onControlRequested: (anchor) => root.togglePanel("control", anchor)
             onSettingsRequested: {
                 root.closeAllPanels();
                 settingsHub.open = !settingsHub.open;
             }
-            onPowerRequested: root.togglePanel("power")
+            onPowerRequested: (anchor) => root.togglePanel("power", anchor)
         }
     }
 
@@ -104,11 +199,11 @@ ShellRoot {
         }
     }
 
-    // === Phase 2 Popups ===
+    // === Phase 2 Popups (Lucid pill->panel morph) ===
     ControlCenter {
         id: controlCenter
         open: root.activePanel === "control"
-        onCloseRequested: root.closeAllPanels()
+        onCloseRequested: root.closePanel("control")
         onOpenAudioMixer: root.openPanel("audio")
         onOpenMediaPlayer: root.openPanel("media")
         onOpenPowerMenu: root.openPanel("power")
@@ -117,31 +212,31 @@ ShellRoot {
     AudioMixerPanel {
         id: audioMixer
         open: root.activePanel === "audio"
-        onCloseRequested: root.closeAllPanels()
+        onCloseRequested: root.closePanel("audio")
     }
 
     MediaPlayerPanel {
         id: mediaPlayer
         open: root.activePanel === "media"
-        onCloseRequested: root.closeAllPanels()
+        onCloseRequested: root.closePanel("media")
     }
 
     ClockPanel {
         id: clockPanel
         open: root.activePanel === "clock"
-        onCloseRequested: root.closeAllPanels()
+        onCloseRequested: root.closePanel("clock")
     }
 
     NotifPanel {
         id: notifPanel
         open: root.activePanel === "notif"
-        onCloseRequested: root.closeAllPanels()
+        onCloseRequested: root.closePanel("notif")
     }
 
     PowerPanel {
         id: powerPanel
         open: root.activePanel === "power"
-        onCloseRequested: root.closeAllPanels()
+        onCloseRequested: root.closePanel("power")
     }
 
     // === Phase 3 & 4 Overlays & Windows ===

@@ -31,8 +31,10 @@ Singleton {
     property var sinks: []
     property var apps: []
 
-    // Active polling demand (set true while AudioMixerPanel or ControlCenter is open)
-    property bool mixerActive: false
+    // Active polling demand (separate flags so switching CC <-> Mixer never cancels polling)
+    property bool mixerOpen: false
+    property bool ccOpen: false
+    readonly property bool mixerActive: root.mixerOpen || root.ccOpen
     property bool dragging: false
 
     readonly property int masterVolumePct: {
@@ -90,13 +92,15 @@ Singleton {
         id: snapProc
         command: [
             "sh", "-c",
+            "export LC_NUMERIC=C; " +
             "dsink=$(timeout 2 pactl get-default-sink 2>/dev/null || echo ''); " +
             "sinks=$(timeout 2 pactl -f json list sinks 2>/dev/null || echo '[]'); " +
             "apps=$(timeout 2 pactl -f json list sink-inputs 2>/dev/null || echo '[]'); " +
             "mic=$(timeout 2 pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null || echo ''); " +
             "mic_m=false; case \"$mic\" in *yes*) mic_m=true ;; esac; " +
             "mpv_t=''; case \"$apps\" in *mpv*|*MPV*) mpv_t=$(timeout 0.6 playerctl -p mpv metadata title 2>/dev/null | tr -d '\\r\\n' || true) ;; esac; " +
-            "[ -z \"$sinks\" ] && sinks='[]'; [ -z \"$apps\" ] && apps='[]'; " +
+            "case \"$sinks\" in '['*) ;; *) sinks='[]' ;; esac; " +
+            "case \"$apps\" in '['*) ;; *) apps='[]' ;; esac; " +
             "jq -cn --arg ds \"$dsink\" --arg mpvt \"$mpv_t\" --argjson mm \"$mic_m\" --argjson sinks \"$sinks\" --argjson apps \"$apps\" '" +
             "def avg_pct: [(.volume // {}) | to_entries[]?.value.value_percent // empty | rtrimstr(\"%\") | tonumber] | if length > 0 then (add / length | round) else 0 end | if . > 150 then 150 elif . < 0 then 0 else . end; " +
             "def clean($n): tostring | gsub(\"^\\\\([0-9]+\\\\)\\\\s*\"; \"\") | gsub(\"[[:space:]]+\"; \" \") | sub(\"^ \"; \"\") | sub(\" $\"; \"\") | if length > $n then .[0:($n-1)] + \"…\" else . end; " +
@@ -105,11 +109,11 @@ Singleton {
             "def clean_media($an): ($an | ascii_downcase) as $alc | (tostring | gsub(\"^[[:space:]]+|[[:space:]]+$\"; \"\") | gsub(\"\\\\s+[-—]\\\\s+mpv$\"; \"\")) as $r | if $alc == \"mpv\" then (if ($mpvt|length)>0 then ($mpvt|clean(26)) elif (is_noise($r;$alc)|not) then ($r|clean(26)) else \"\" end) elif is_noise($r;$alc) then \"\" else ($r|clean(26)) end; " +
             "def clean_sink: tostring | gsub(\"\\\\s*\\\\((HDMI|DisplayPort|Analog|Digital)[^)]*\\\\)\"; \"\") | gsub(\"\\\\s+(Analog|Digital) Stereo$\"; \"\") | gsub(\"\\\\s+Digital Surround.*$\"; \"\") | clean(28); " +
             "($sinks | map(select(.name == $ds)) | .[0] // $sinks[0] // null) as $cur | " +
-            "($apps | map(select((.corked // false) == false or ((.properties[\"application.name\"] // \"\") | ascii_downcase | test(\"firefox|chrom|brave|vesktop|discord|spotify|mpv|vlc\")))) " +
-            "| map({id: (.index | tostring), app: ((.properties[\"application.name\"] // .properties[\"media.name\"] // \"App\") | pretty_app), media: ((.properties[\"media.name\"] // \"\") | clean_media((.properties[\"application.name\"] // \"App\") | pretty_app)), vol: avg_pct, mute: (.mute // false), corked: (.corked // false)}) " +
+            "($apps | map(select((.corked // false) == false or ((.properties[\"application.name\"] // .properties[\"application.process.binary\"] // \"\") | ascii_downcase | test(\"firefox|chrom|brave|vesktop|discord|spotify|mpv|vlc|steam|wine|proton\")))) " +
+            "| map(((.properties[\"application.name\"] // .properties[\"application.process.binary\"] // .properties[\"media.name\"] // \"App\") | pretty_app) as $an | {id: (.index | tostring), app: $an, media: ((.properties[\"media.name\"] // \"\") | clean_media($an)), vol: avg_pct, mute: (.mute // false), corked: (.corked // false)}) " +
             "| group_by(.app | ascii_downcase) " +
             "| map({ids: (map(.id) | join(\",\")), count: length, app: .[0].app, media: ((map(.media) | map(select(length > 0)) | .[0]) // \"\"), vol: (map(.vol) | max), mute: (all(.mute)), active: (any(.corked | not))}) " +
-            "| map(select(.active or .media != \"\")) | sort_by(.app | ascii_downcase)) as $grouped | " +
+            "| map(select(.active or .media != \"\" or (.app | ascii_downcase | test(\"firefox|chrom|brave|vesktop|discord|spotify|mpv|vlc\")))) | sort_by(.app | ascii_downcase)) as $grouped | " +
             "{master_vol: (if $cur then ($cur | avg_pct) else 0 end), master_mute: (if $cur then ($cur.mute // false) else false end), master_desc: (if $cur then (($cur.description // $cur.name // \"Output\") | clean_sink) else \"No Output\" end), mic_mute: $mm, sinks: ($sinks | map({name: .name, desc: ((.description // .name) | clean_sink), active: (.name == $ds)})), apps: $grouped}'"
         ]
         stdout: StdioCollector {
@@ -173,6 +177,7 @@ Singleton {
     function setAppGroupPct(ids, pct) {
         const clamped = Math.max(0, Math.min(root.maxVolumePct, Math.round(pct)));
         Quickshell.execDetached([root.audioCtl, "app-vol", String(ids), String(clamped)]);
+        postActionRefresh.restart();
     }
 
     function toggleAppGroupMute(ids) {

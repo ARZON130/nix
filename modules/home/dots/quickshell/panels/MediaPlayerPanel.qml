@@ -15,7 +15,9 @@ PopupSurface {
 
     align: "right"
     panelWidth: 420
-    panelHeight: 620
+    panelHeight: root.activeTab === "player"
+        ? Math.max(220, Math.round(headerRow.height + tabsRow.height + nowCard.implicitHeight + 48))
+        : 620
     layerNamespace: "arzon-qs-media"
 
     onOpenChanged: MediaService.panelOpen = root.open
@@ -27,11 +29,13 @@ PopupSurface {
     }
 
     Column {
-        anchors.fill: parent
+        id: rootCol
+        width: parent.width
         spacing: 10
 
-        // Header + Player switcher
+        // Header
         Row {
+            id: headerRow
             width: parent.width
             height: 28
             spacing: 8
@@ -51,29 +55,11 @@ PopupSurface {
                 font.weight: Font.Bold
                 color: Theme.text
             }
-
-            Item {
-                width: Math.max(8, parent.width - 235)
-                height: 1
-            }
-
-            Chip {
-                visible: MediaService.hasPlayer
-                anchors.verticalCenter: parent.verticalCenter
-                icon: MediaService.playerCount > 1 ? "󰓦" : "󰐊"
-                label: MediaService.playerLabel
-                chipHeight: 24
-                padX: 8
-                fontSize: 11
-                onClicked: {
-                    if (MediaService.playerCount > 1)
-                        MediaService.nextPlayer();
-                }
-            }
         }
 
         // Mode tabs: Player | My Music
         Tabs {
+            id: tabsRow
             width: parent.width
             currentId: root.activeTab
             tabs: [
@@ -282,65 +268,11 @@ PopupSurface {
             }
         }
 
-        // === PLAYER TAB EXTRAS ===
-        Card {
-            visible: root.activeTab === "player"
-            width: parent.width
-            padX: 12
-            padY: 12
-
-            Column {
-                width: parent.width
-                spacing: 8
-
-                Text {
-                    text: "QUICK ACTIONS"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 11
-                    font.weight: Font.Bold
-                    color: Theme.subtext
-                }
-
-                Row {
-                    spacing: 6
-
-                    Chip {
-                        icon: "󰐊"
-                        label: "Play All"
-                        onClicked: MediaService.playAll()
-                    }
-
-                    Chip {
-                        icon: "󰒝"
-                        label: "Shuffle"
-                        active: MediaService.shuffleOn
-                        onClicked: MediaService.shuffle()
-                    }
-
-                    Chip {
-                        icon: "󰲸"
-                        label: "Library (" + MediaService.libraryCount + ")"
-                        onClicked: root.activeTab = "music"
-                    }
-                }
-
-                Text {
-                    visible: MediaService.statusMsg !== ""
-                    width: parent.width
-                    text: MediaService.statusMsg
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 11
-                    color: Theme.subtext
-                    elide: Text.ElideRight
-                }
-            }
-        }
-
         // === MY MUSIC TAB (YouTube Search + Full Native ListView) ===
         Column {
             visible: root.activeTab === "music"
             width: parent.width
-            height: parent.height - nowCard.height - 92
+            height: Math.max(200, Math.round(root.panelHeight - 28 - headerRow.height - tabsRow.height - nowCard.implicitHeight - 30))
             spacing: 8
 
             // YouTube Search bar

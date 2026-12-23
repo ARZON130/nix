@@ -4,11 +4,12 @@ import "../ui"
 import "../services"
 
 // Hybrid Lucid + Arzon Control Center:
-// 1) Clean Volume slider (with 150% Boost toggle)
-// 2) Clean Brightness slider (DDC/CI)
-// 3) Compact Media card (mpv/MPRIS)
-// 4) 4 Circular Hardware Gauges (CPU, RAM, Disk, GPU/Temp — desktop PC, no battery)
-// 5) Quick tiles & subpages: Huion Drawing Mode, Night Light, Bluetooth, Screen Record, DND, Network, Picker, Clipboard.
+// 1) Header (Control Center + Power)
+// 2) Volume (with right-aligned 150% Boost) & Brightness sliders
+// 3) 2x3 Quick Toggles (Wi-Fi/Network | Bluetooth, Screen Rec | Night Light, DND | Huion Tablet)
+// 4) Utility Chips (Clipboard, Awake, Game)
+// 5) Compact Media Card with subtle Lucid-style progress bar
+// 6) 4 Circular Hardware Gauges (CPU, RAM, Disk, GPU) at the footer
 PopupSurface {
     id: root
 
@@ -26,9 +27,12 @@ PopupSurface {
     onOpenChanged: {
         HardwareService.ccOpen = root.open;
         HardwareService.btOpen = root.open && (root.page === "bluetooth");
-        AudioService.mixerActive = root.open;
+        AudioService.ccOpen = root.open;
         MediaService.panelOpen = root.open;
-        if (!root.open)
+    }
+
+    onMorphVisibleChanged: {
+        if (!root.morphVisible && !root.open)
             root.page = "main";
     }
 
@@ -165,53 +169,45 @@ PopupSurface {
             width: parent.width
             spacing: 10
 
-            // Header bar
-            Row {
+            // === 1. Header bar (no Mixer button; Power cleanly aligned top-right) ===
+            Item {
                 width: parent.width
                 height: 30
-                spacing: 6
 
-                Icon {
+                Row {
+                    anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "󰕮"
-                    size: 16
-                    color: Theme.accent
-                }
+                    spacing: 8
 
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Control Center"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 15
-                    font.weight: Font.Bold
-                    color: Theme.text
-                }
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "󰕮"
+                        size: 16
+                        color: Theme.accent
+                    }
 
-                Item {
-                    width: Math.max(8, parent.width - 270)
-                    height: 1
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Control Center"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 15
+                        font.weight: Font.Bold
+                        color: Theme.text
+                    }
                 }
 
                 Chip {
-                    anchors.verticalCenter: parent.verticalCenter
-                    icon: "󰕾"
-                    label: "Mixer"
-                    chipHeight: 26
-                    padX: 9
-                    onClicked: root.openAudioMixer()
-                }
-
-                Chip {
+                    anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     icon: "⏻"
                     danger: true
                     chipHeight: 26
-                    padX: 8
+                    padX: 9
                     onClicked: root.openPowerMenu()
                 }
             }
 
-            // === BLOCK 1 & 2 (Lucid): Clean Volume & Brightness Sliders ===
+            // === 2. Sliders Card (Volume + Brightness aligned flush right) ===
             Card {
                 width: parent.width
                 padX: 12
@@ -221,12 +217,14 @@ PopupSurface {
                     width: parent.width
                     spacing: 10
 
-                    // Block 1: Volume slider
-                    Row {
+                    // Volume slider row (150% chip anchored flush right)
+                    Item {
                         width: parent.width
-                        spacing: 8
+                        height: 26
 
                         Chip {
+                            id: volMuteChip
+                            anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             icon: AudioService.masterMuted ? "󰝟" : (AudioService.masterVolumePct < 35 ? "󰕿" : (AudioService.masterVolumePct < 75 ? "󰖀" : "󰕾"))
                             active: AudioService.masterMuted
@@ -236,22 +234,25 @@ PopupSurface {
                             onClicked: AudioService.toggleMasterMute()
                         }
 
-                        Slider {
-                            id: ccVolSlider
+                        Chip {
+                            id: boostChip
+                            anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 134
-                            from: 0
-                            to: AudioService.maxVolumePct
-                            value: Math.min(AudioService.maxVolumePct, AudioService.masterVolumePct)
-                            warningAbove: 100
-                            onDraggingChanged: AudioService.dragging = dragging
-                            onMoved: (v) => AudioService.setMasterPct(v)
-                            onCommitted: (v) => AudioService.setMasterPct(v)
+                            label: "150%"
+                            fontSize: 10
+                            active: AudioService.boostEnabled
+                            danger: AudioService.boostEnabled
+                            chipHeight: 22
+                            padX: 7
+                            onClicked: AudioService.toggleBoost()
                         }
 
                         Text {
+                            id: volPctText
+                            anchors.right: boostChip.left
+                            anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 38
+                            width: 36
                             horizontalAlignment: Text.AlignRight
                             text: AudioService.masterMuted ? "MUTE" : (Math.round(ccVolSlider.effectiveValue) + "%")
                             font.family: Theme.fontFamily
@@ -260,24 +261,31 @@ PopupSurface {
                             color: (AudioService.masterMuted || ccVolSlider.inWarning) ? Theme.error : Theme.text
                         }
 
-                        Chip {
+                        Slider {
+                            id: ccVolSlider
+                            anchors.left: volMuteChip.right
+                            anchors.leftMargin: 8
+                            anchors.right: volPctText.left
+                            anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            label: "150%"
-                            fontSize: 10
-                            active: AudioService.boostEnabled
-                            danger: AudioService.boostEnabled
-                            chipHeight: 22
-                            padX: 6
-                            onClicked: AudioService.toggleBoost()
+                            from: 0
+                            to: AudioService.maxVolumePct
+                            value: Math.min(AudioService.maxVolumePct, AudioService.masterVolumePct)
+                            warningAbove: 100
+                            onDraggingChanged: AudioService.dragging = dragging
+                            onMoved: (v) => AudioService.setMasterPct(v)
+                            onCommitted: (v) => AudioService.setMasterPct(v)
                         }
                     }
 
-                    // Block 2: Brightness (DDC/CI) slider
-                    Row {
+                    // Brightness (DDC/CI) slider row (aligned flush right)
+                    Item {
                         width: parent.width
-                        spacing: 8
+                        height: 26
 
                         Chip {
+                            id: brightChip
+                            anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             icon: "󰃠"
                             chipHeight: 26
@@ -285,10 +293,26 @@ PopupSurface {
                             onClicked: HardwareService.setBrightness(HardwareService.brightness >= 90 ? 50 : 100)
                         }
 
+                        Text {
+                            id: brightPctText
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 36
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(ccBrightSlider.effectiveValue) + "%"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                            color: Theme.text
+                        }
+
                         Slider {
                             id: ccBrightSlider
+                            anchors.left: brightChip.right
+                            anchors.leftMargin: 8
+                            anchors.right: brightPctText.left
+                            anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 84
                             from: 5
                             to: 100
                             stepSize: 1
@@ -297,112 +321,371 @@ PopupSurface {
                             onMoved: (v) => HardwareService.setBrightness(v)
                             onCommitted: (v) => HardwareService.setBrightness(v)
                         }
-
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 38
-                            horizontalAlignment: Text.AlignRight
-                            text: Math.round(ccBrightSlider.effectiveValue) + "%"
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                            color: Theme.text
-                        }
                     }
                 }
             }
 
-            // === BLOCK 3 (Lucid): Compact Media Card ===
+            // === 3. 2x3 Quick Toggles Grid ===
+            Grid {
+                width: parent.width
+                columns: 2
+                columnSpacing: 8
+                rowSpacing: 8
+
+                readonly property int tileW: Math.floor((width - 8) / 2)
+
+                // Row 1 Left: Wi-Fi (Network)
+                QuickTile {
+                    width: parent.tileW
+                    icon: HardwareService.wifiOn ? "󰤨" : (HardwareService.netOnline ? "󰈀" : "󰤭")
+                    title: HardwareService.wifiOn ? "Wi-Fi" : "Network"
+                    subtitle: HardwareService.wifiOn
+                            ? HardwareService.wifiLabel
+                            : (HardwareService.netOnline ? HardwareService.netIface : "Connections")
+                    active: HardwareService.wifiOn || HardwareService.netOnline
+                    onClicked: {
+                        root.closeRequested();
+                        HardwareService.openNetworkConfig();
+                    }
+                }
+
+                // Row 1 Right: Bluetooth
+                QuickTile {
+                    width: parent.tileW
+                    icon: "󰂯"
+                    title: "Bluetooth"
+                    subtitle: HardwareService.btPowered
+                            ? (HardwareService.btConnectedCount > 0 ? (HardwareService.btConnectedCount + " connected") : "On")
+                            : "Open"
+                    active: HardwareService.btPowered
+                    hasSubpage: true
+                    onClicked: root.page = "bluetooth"
+                    onSubpageClicked: root.page = "bluetooth"
+                }
+
+                // Row 2 Left: Screen Rec
+                QuickTile {
+                    width: parent.tileW
+                    icon: HardwareService.recOn ? "󰻃" : "󰑋"
+                    title: "Screen Rec"
+                    subtitle: HardwareService.recOn ? ("Rec · " + HardwareService.recElapsed) : HardwareService.recSub
+                    active: HardwareService.recOn
+                    danger: HardwareService.recOn
+                    onClicked: HardwareService.toggleRecording()
+                }
+
+                // Row 2 Right: Night Light
+                QuickTile {
+                    width: parent.tileW
+                    icon: "󰖔"
+                    title: "Night Light"
+                    subtitle: HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off"
+                    active: HardwareService.nightLightOn
+                    onClicked: HardwareService.toggleNightLight()
+                }
+
+                // Row 3 Left: Do Not Disturb
+                QuickTile {
+                    width: parent.tileW
+                    icon: HardwareService.dndPaused ? "󰂛" : "󰂚"
+                    title: "Do Not Disturb"
+                    subtitle: HardwareService.dndPaused ? "Silenced" : "Active"
+                    active: HardwareService.dndPaused
+                    onClicked: HardwareService.toggleDnd()
+                }
+
+                // Row 3 Right: Huion Tablet
+                QuickTile {
+                    width: parent.tileW
+                    icon: "󰏫"
+                    title: HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet"
+                    subtitle: HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus
+                    active: HardwareService.drawingMode || HardwareService.huionOn
+                    hasSubpage: true
+                    onClicked: HardwareService.toggleDrawingMode()
+                    onSubpageClicked: root.page = "huion"
+                }
+            }
+
+            // === 4. Utility Chips Row (Clipboard, Awake, Game — evenly distributed, no Picker) ===
+            Row {
+                width: parent.width
+                spacing: 8
+
+                readonly property int chipW: Math.floor((width - 16) / 3)
+
+                Chip {
+                    width: parent.chipW
+                    icon: "󰅌"
+                    label: "Clipboard"
+                    chipHeight: 28
+                    padX: 8
+                    onClicked: {
+                        root.closeRequested();
+                        HardwareService.openClipboard();
+                    }
+                }
+
+                Chip {
+                    width: parent.chipW
+                    icon: "󰅶"
+                    label: "Awake"
+                    active: HardwareService.keepAwake
+                    chipHeight: 28
+                    padX: 8
+                    onClicked: HardwareService.toggleKeepAwake()
+                }
+
+                Chip {
+                    width: parent.chipW
+                    icon: "󰊗"
+                    label: "Game"
+                    active: HardwareService.gameMode
+                    chipHeight: 28
+                    padX: 8
+                    onClicked: HardwareService.toggleGameMode()
+                }
+            }
+
+            // === 5. Compact Media Card with Lucid-style subtle wave/linear progress bar ===
             Card {
                 width: parent.width
                 padX: 11
                 padY: 10
 
-                Row {
+                Column {
                     width: parent.width
-                    spacing: 10
-
-                    // Cover thumbnail
-                    RoundedArt {
-                        width: 46
-                        height: 46
-                        source: MediaService.art
-                        iconSize: 18
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openMediaPlayer()
-                        }
-                    }
-
-                    Item {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 156
-                        height: 42
-
-                        Column {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width
-                            spacing: 2
-
-                            Text {
-                                width: parent.width
-                                text: MediaService.hasPlayer ? MediaService.title : "My Music"
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Bold
-                                color: Theme.text
-                                elide: Text.ElideRight
-                            }
-
-                            Text {
-                                width: parent.width
-                                text: MediaService.hasPlayer ? (MediaService.artist || MediaService.playerLabel) : "Open player & library"
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 11
-                                color: Theme.subtext
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openMediaPlayer()
-                        }
-                    }
+                    spacing: 8
 
                     Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
+                        width: parent.width
+                        spacing: 10
 
-                        Chip {
-                            icon: "󰒮"
-                            chipHeight: 28
-                            padX: 7
-                            onClicked: MediaService.prev()
+                        RoundedArt {
+                            width: 44
+                            height: 44
+                            source: MediaService.art
+                            iconSize: 18
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openMediaPlayer()
+                            }
                         }
 
-                        Chip {
-                            icon: MediaService.playing ? "󰏤" : "󰐊"
-                            active: MediaService.playing
-                            chipHeight: 28
-                            padX: 8
-                            onClicked: MediaService.playPause()
+                        Item {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 154
+                            height: 40
+
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width
+                                spacing: 2
+
+                                Text {
+                                    width: parent.width
+                                    text: MediaService.hasPlayer ? MediaService.title : "My Music"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
+                                    color: Theme.text
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: MediaService.hasPlayer ? (MediaService.artist || MediaService.playerLabel) : "Open player & library"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    color: Theme.subtext
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openMediaPlayer()
+                            }
                         }
 
-                        Chip {
-                            icon: "󰒭"
-                            chipHeight: 28
-                            padX: 7
-                            onClicked: MediaService.next()
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+
+                            Chip {
+                                icon: "󰒮"
+                                chipHeight: 28
+                                padX: 7
+                                onClicked: MediaService.prev()
+                            }
+
+                            Chip {
+                                icon: MediaService.playing ? "󰏤" : "󰐊"
+                                active: MediaService.playing
+                                chipHeight: 28
+                                padX: 8
+                                onClicked: MediaService.playPause()
+                            }
+
+                            Chip {
+                                icon: "󰒭"
+                                chipHeight: 28
+                                padX: 7
+                                onClicked: MediaService.next()
+                            }
+                        }
+                    }
+
+                    // Lucid-style subtle wave/linear progress indicator synced to MediaService.position & duration
+                    Item {
+                        id: mediaProgRow
+                        width: parent.width
+                        height: 14
+
+                        readonly property real progress: (MediaService.hasPlayer && MediaService.duration > 0)
+                            ? Math.max(0, Math.min(1, MediaService.position / MediaService.duration))
+                            : 0
+
+                        Text {
+                            id: posLbl
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 32
+                            text: MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.posStr : "0:00"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            color: Theme.subtext
+                        }
+
+                        Text {
+                            id: durLbl
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 32
+                            horizontalAlignment: Text.AlignRight
+                            text: MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.durStr : "--:--"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            color: Theme.subtext
+                        }
+
+                        Canvas {
+                            id: waveProgress
+                            anchors.left: posLbl.right
+                            anchors.leftMargin: 6
+                            anchors.right: durLbl.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 12
+
+                            property real progress: mediaProgRow.progress
+                            property real smoothProgress: progress
+                            property real waveAmp: (MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0) ? 2.0 : 0.0
+                            property real phase: 0
+
+                            Behavior on smoothProgress {
+                                NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
+                            }
+                            Behavior on waveAmp {
+                                NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                            }
+
+                            onSmoothProgressChanged: requestPaint()
+                            onWaveAmpChanged: requestPaint()
+                            onPhaseChanged: requestPaint()
+                            onWidthChanged: requestPaint()
+
+                            Connections {
+                                target: Theme
+                                function onRecoloured() { waveProgress.requestPaint(); }
+                            }
+
+                            Timer {
+                                interval: 50
+                                repeat: true
+                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0
+                                onTriggered: {
+                                    waveProgress.phase = (waveProgress.phase + 0.24) % (Math.PI * 2);
+                                }
+                            }
+
+                            onPaint: {
+                                const ctx = getContext("2d");
+                                ctx.reset();
+                                const w = width;
+                                const h = height;
+                                if (w <= 2 || h <= 2)
+                                    return;
+                                const mid = h / 2;
+                                const thick = 3;
+                                const split = Math.max(0, Math.min(w, smoothProgress * w));
+                                const gap = 5;
+
+                                // Inactive track
+                                const trackStart = split > 1 ? Math.min(w, split + gap) : 0;
+                                if (w - trackStart > 2) {
+                                    ctx.beginPath();
+                                    ctx.strokeStyle = Theme.bgTrack;
+                                    ctx.lineWidth = thick;
+                                    ctx.lineCap = "round";
+                                    ctx.moveTo(trackStart + thick / 2, mid);
+                                    ctx.lineTo(w - thick / 2, mid);
+                                    ctx.stroke();
+
+                                    // M3 subtle end-stop dot
+                                    if (w - trackStart > thick * 3) {
+                                        ctx.beginPath();
+                                        ctx.fillStyle = Theme.alpha(Theme.accent, 0.72);
+                                        ctx.arc(w - thick / 2, mid, thick / 2, 0, Math.PI * 2);
+                                        ctx.fill();
+                                    }
+                                }
+
+                                // Active progress (subtle travelling sine wave while playing, clean line while paused)
+                                if (split > 1.5) {
+                                    ctx.beginPath();
+                                    ctx.strokeStyle = Theme.accent;
+                                    ctx.lineWidth = thick;
+                                    ctx.lineCap = "round";
+                                    ctx.lineJoin = "round";
+                                    const x0 = thick / 2;
+                                    const xEnd = Math.max(x0, split - thick / 2);
+                                    if (waveAmp > 0.08 && xEnd - x0 > 4) {
+                                        const wavelength = 20;
+                                        const k = (Math.PI * 2) / wavelength;
+                                        ctx.moveTo(x0, mid + waveAmp * Math.sin(x0 * k - phase));
+                                        for (let x = x0 + 2; x < xEnd; x += 2) {
+                                            ctx.lineTo(x, mid + waveAmp * Math.sin(x * k - phase));
+                                        }
+                                        ctx.lineTo(xEnd, mid + waveAmp * Math.sin(xEnd * k - phase));
+                                    } else {
+                                        ctx.moveTo(x0, mid);
+                                        ctx.lineTo(xEnd, mid);
+                                    }
+                                    ctx.stroke();
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: MediaService.canSeek && MediaService.duration > 0
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: (mouse) => {
+                                    if (MediaService.duration > 0 && parent.width > 0) {
+                                        const frac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                                        MediaService.seek(Math.round(frac * MediaService.duration));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // === BLOCK 4 (Lucid): 4 Circular Desktop Hardware Gauges (CPU, RAM, Disk, GPU/Temp) ===
+            // === 6. 4 Circular Hardware Gauges (CPU, RAM, Disk, GPU) at panel footer ===
             Card {
                 width: parent.width
                 padX: 10
@@ -451,124 +734,6 @@ PopupSurface {
                         ringColor: HardwareService.gpuTemp >= 82 ? Theme.error : Theme.success
                         ringSize: 60
                     }
-                }
-            }
-
-            // === Arzon Quick Controls Grid (2 columns) ===
-            Grid {
-                width: parent.width
-                columns: 2
-                columnSpacing: 8
-                rowSpacing: 8
-
-                readonly property int tileW: Math.floor((width - 8) / 2)
-
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰏫"
-                    title: HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet"
-                    subtitle: HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus
-                    active: HardwareService.drawingMode || HardwareService.huionOn
-                    hasSubpage: true
-                    onClicked: HardwareService.toggleDrawingMode()
-                    onSubpageClicked: root.page = "huion"
-                }
-
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰖔"
-                    title: "Night Light"
-                    subtitle: HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off"
-                    active: HardwareService.nightLightOn
-                    onClicked: HardwareService.toggleNightLight()
-                }
-
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰂯"
-                    title: "Bluetooth"
-                    subtitle: HardwareService.btPowered ? (HardwareService.btConnectedCount > 0 ? (HardwareService.btConnectedCount + " connected") : "On") : "Open"
-                    active: HardwareService.btPowered
-                    hasSubpage: true
-                    onClicked: root.page = "bluetooth"
-                    onSubpageClicked: root.page = "bluetooth"
-                }
-
-                QuickTile {
-                    width: parent.tileW
-                    icon: HardwareService.recOn ? "󰻃" : "󰑋"
-                    title: "Screen Rec"
-                    subtitle: HardwareService.recOn ? "Recording..." : HardwareService.recSub
-                    active: HardwareService.recOn
-                    danger: HardwareService.recOn
-                    onClicked: HardwareService.toggleRecording()
-                }
-
-                QuickTile {
-                    width: parent.tileW
-                    icon: HardwareService.dndPaused ? "󰂛" : "󰂚"
-                    title: "Do Not Disturb"
-                    subtitle: HardwareService.dndPaused ? "Silenced" : "Active"
-                    active: HardwareService.dndPaused
-                    onClicked: HardwareService.toggleDnd()
-                }
-
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰈀"
-                    title: "Network"
-                    subtitle: "Connections"
-                    active: false
-                    onClicked: {
-                        root.closeRequested();
-                        HardwareService.openNetworkConfig();
-                    }
-                }
-            }
-
-            // Compact Utility Footer Chips
-            Row {
-                width: parent.width
-                spacing: 6
-
-                Chip {
-                    icon: "󰈊"
-                    label: "Picker"
-                    chipHeight: 28
-                    padX: 9
-                    onClicked: {
-                        root.closeRequested();
-                        HardwareService.openColorPicker();
-                    }
-                }
-
-                Chip {
-                    icon: "󰅌"
-                    label: "Clipboard"
-                    chipHeight: 28
-                    padX: 9
-                    onClicked: {
-                        root.closeRequested();
-                        HardwareService.openClipboard();
-                    }
-                }
-
-                Chip {
-                    icon: "󰅶"
-                    label: "Awake"
-                    active: HardwareService.keepAwake
-                    chipHeight: 28
-                    padX: 9
-                    onClicked: HardwareService.toggleKeepAwake()
-                }
-
-                Chip {
-                    icon: "󰊗"
-                    label: "Game"
-                    active: HardwareService.gameMode
-                    chipHeight: 28
-                    padX: 9
-                    onClicked: HardwareService.toggleGameMode()
                 }
             }
         }
