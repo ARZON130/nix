@@ -6,9 +6,8 @@ import ".."
 import "../ui"
 import "../services"
 
-// Dedicated bottom Wallpaper Picker drawer with 3 switchable view modes
-// (Carousel | Grid | List), smooth open/close & layout transitions, live search,
-// and direct awww + ThemeBridge wallpaper application.
+// Dynamic bottom Wallpaper Picker drawer with 3 switchable view modes (Carousel | Grid | List).
+// Window geometry adapts tightly to the active mode with zero dead space and never reserves exclusiveZone.
 PanelWindow {
     id: root
 
@@ -20,10 +19,15 @@ PanelWindow {
     property bool _revealed: false
 
     readonly property string viewMode: Prefs.wallpaperViewMode
-    readonly property int targetWidth: root.viewMode === "list" ? 780 : (root.viewMode === "grid" ? 980 : 960)
-    readonly property int targetHeight: root.viewMode === "carousel" ? 286 : (root.viewMode === "grid" ? 536 : 504)
-    readonly property int maxDrawerW: 992
-    readonly property int maxDrawerH: 556
+    readonly property int targetWidth: root.viewMode === "list" ? 740 : (root.viewMode === "grid" ? 960 : 940)
+    readonly property int targetHeight: root.viewMode === "carousel" ? 276 : (root.viewMode === "grid" ? 524 : 412)
+    readonly property int shadowPad: 12
+
+    readonly property var modeModel: [
+        { id: "carousel", label: "Carousel", icon: "󰕬" },
+        { id: "grid",     label: "Grid",     icon: "󰕰" },
+        { id: "list",     label: "List",     icon: "󰉹" }
+    ]
 
     function _syncOpenState() {
         if (root.open) {
@@ -66,7 +70,7 @@ PanelWindow {
 
     Timer {
         id: closeTimer
-        interval: Theme.animExit + 20
+        interval: Math.max(20, Theme.animExit + 20)
         repeat: false
         onTriggered: {
             if (!root.open)
@@ -89,7 +93,9 @@ PanelWindow {
 
     WlrLayershell.namespace: "arzon-qs-drawer"
     WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.exclusionMode: ExclusionMode.Ignore
     WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    exclusiveZone: 0
 
     anchors {
         bottom: true
@@ -99,8 +105,9 @@ PanelWindow {
         bottom: Prefs.barBottom ? (Prefs.barHeight + Prefs.effectiveTopMargin + 10) : 14
     }
 
-    implicitWidth: root.maxDrawerW
-    implicitHeight: root.maxDrawerH
+    // Dynamic window size matching active mode (zero fixed Grid reservation in Carousel/List)
+    implicitWidth: Math.round(stage.width) + root.shadowPad * 2
+    implicitHeight: Math.round(stage.height) + root.shadowPad * 2
 
     HyprlandFocusGrab {
         active: root.open && root._shown
@@ -117,19 +124,12 @@ PanelWindow {
         onActivated: root.closeRequested()
     }
 
-    // Dismiss when clicking transparent area outside the dynamically sized drawer box
-    MouseArea {
-        anchors.fill: parent
-        enabled: root.open
-        onClicked: root.closeRequested()
-    }
-
-    // Animated stage for smooth slide-up + fade + scale open/close
+    // Animated stage for smooth dynamic height/width + slide-up + fade transitions
     Item {
         id: stage
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root._revealed ? 6 : -14
+        anchors.bottomMargin: root._revealed ? root.shadowPad : -12
         width: root.targetWidth
         height: root.targetHeight
         opacity: root._revealed ? 1.0 : 0.0
@@ -137,48 +137,34 @@ PanelWindow {
         transformOrigin: Item.Bottom
 
         Behavior on width {
-            NumberAnimation {
-                duration: Theme.animEnter
-                easing.type: Easing.Bezier
-                easing.bezierCurve: Theme.curveEnter
-            }
+            enabled: root._shown
+            Anim { type: Anim.FastSpatial }
         }
         Behavior on height {
-            NumberAnimation {
-                duration: Theme.animEnter
-                easing.type: Easing.Bezier
-                easing.bezierCurve: Theme.curveEnter
-            }
+            enabled: root._shown
+            Anim { type: Anim.FastSpatial }
         }
         Behavior on anchors.bottomMargin {
-            NumberAnimation {
-                duration: root._revealed ? Theme.animEnter : Theme.animExit
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root._revealed ? Theme.curveEnter : Theme.curveExit
-            }
+            enabled: root._shown
+            Anim { type: root._revealed ? Anim.DefaultSpatial : Anim.FastEffects }
         }
         Behavior on opacity {
-            NumberAnimation {
-                duration: root._revealed ? Theme.animNormal : Theme.animExit
-                easing.type: Easing.OutCubic
-            }
+            enabled: root._shown
+            Anim { type: Anim.FastEffects }
         }
         Behavior on scale {
-            NumberAnimation {
-                duration: root._revealed ? Theme.animEnter : Theme.animExit
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root._revealed ? Theme.curveEnter : Theme.curveExit
-            }
+            enabled: root._shown
+            Anim { type: root._revealed ? Anim.DefaultSpatial : Anim.FastEffects }
         }
 
         // Soft elevation halo
         Rectangle {
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 3
-            width: parent.width + 6
-            height: parent.height + 4
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: 3
+            width: parent.width + 8
+            height: parent.height + 6
             radius: Theme.radius + 7
-            color: Theme.alpha(Theme.scrim, 0.22)
+            color: Theme.alpha(Theme.scrim, 0.24)
         }
 
         Rectangle {
@@ -190,7 +176,6 @@ PanelWindow {
             border.color: Theme.pillBorder
             clip: true
 
-            // Prevent clicks inside drawer from dismissing
             MouseArea {
                 anchors.fill: parent
             }
@@ -211,7 +196,7 @@ PanelWindow {
                 anchors.margins: 14
                 spacing: 12
 
-                // Top bar: Wallpapers title + View Mode segmented picker + Search + Refresh/Close
+                // Top bar: Wallpapers title + Dynamic-width mode pills + Search + Refresh/Close
                 Item {
                     width: parent.width
                     height: 36
@@ -232,30 +217,117 @@ PanelWindow {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "Wallpapers"
-                            font.family: Theme.fontFamily
+                            font.family: Theme.fontSans
                             font.pixelSize: 15
                             font.weight: Font.Bold
                             color: Theme.text
                         }
                     }
 
-                    // Segmented view mode switcher (persisted in Prefs.wallpaperViewMode)
-                    Tabs {
-                        id: viewTabs
+                    // Dynamic-width mode pills with animated sliding indicator
+                    Rectangle {
+                        id: modePillsBox
                         anchors.left: leftTitle.right
-                        anchors.leftMargin: 14
+                        anchors.leftMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 256
+                        width: modeRow.implicitWidth + 6
                         height: 32
-                        currentId: Prefs.wallpaperViewMode
-                        tabs: [
-                            { id: "carousel", label: "Carousel", icon: "󰕬" },
-                            { id: "grid",     label: "Grid",     icon: "󰕰" },
-                            { id: "list",     label: "List",     icon: "󰉹" }
-                        ]
-                        onSelected: (m) => {
-                            Prefs.set("wallpaperViewMode", m);
-                            searchInput.forceActiveFocus();
+                        radius: Theme.radiusPill
+                        color: Theme.alpha(Theme.surfaceLow, 0.88)
+                        border.width: 1
+                        border.color: Theme.borderSoft
+
+                        property real indicatorX: 3
+                        property real indicatorW: 72
+
+                        function syncIndicator() {
+                            const ids = ["carousel", "grid", "list"];
+                            for (let i = 0; i < ids.length && i < modeRep.count; i++) {
+                                const it = modeRep.itemAt(i);
+                                if (it && ids[i] === Prefs.wallpaperViewMode) {
+                                    modePillsBox.indicatorX = it.x + 3;
+                                    modePillsBox.indicatorW = it.width;
+                                    return;
+                                }
+                            }
+                        }
+
+                        Connections {
+                            target: Prefs
+                            function onWallpaperViewModeChanged() { modePillsBox.syncIndicator(); }
+                        }
+
+                        Component.onCompleted: Qt.callLater(modePillsBox.syncIndicator)
+
+                        Rectangle {
+                            x: modePillsBox.indicatorX
+                            y: 3
+                            width: modePillsBox.indicatorW
+                            height: parent.height - 6
+                            radius: Theme.radiusPill
+                            color: Theme.accent
+
+                            Behavior on x { Anim { type: Anim.FastSpatial } }
+                            Behavior on width { Anim { type: Anim.FastSpatial } }
+                        }
+
+                        Row {
+                            id: modeRow
+                            x: 3
+                            y: 3
+                            height: parent.height - 6
+                            spacing: 2
+
+                            Repeater {
+                                id: modeRep
+                                model: root.modeModel
+
+                                Item {
+                                    id: pillBtn
+                                    required property var modelData
+                                    readonly property string modeId: modelData.id
+                                    readonly property bool isActive: Prefs.wallpaperViewMode === modeId
+
+                                    width: pillContent.implicitWidth + 18
+                                    height: parent.height
+
+                                    onXChanged: if (isActive) modePillsBox.syncIndicator()
+                                    onWidthChanged: if (isActive) modePillsBox.syncIndicator()
+
+                                    Row {
+                                        id: pillContent
+                                        anchors.centerIn: parent
+                                        spacing: 5
+
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: pillBtn.modelData.icon
+                                            size: 12
+                                            color: pillBtn.isActive ? Theme.fgAccent : Theme.subtext
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: pillBtn.modelData.label
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 11
+                                            font.weight: pillBtn.isActive ? Font.Bold : Font.Medium
+                                            color: pillBtn.isActive ? Theme.fgAccent : Theme.text
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            Prefs.set("wallpaperViewMode", pillBtn.modeId);
+                                            modePillsBox.syncIndicator();
+                                            searchInput.forceActiveFocus();
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -282,9 +354,9 @@ PanelWindow {
                         }
                     }
 
-                    // Live Search field filling exact space between viewTabs and rightActions
+                    // Live Search field filling exact space between mode pills and right actions
                     Rectangle {
-                        anchors.left: viewTabs.right
+                        anchors.left: modePillsBox.right
                         anchors.leftMargin: 10
                         anchors.right: rightActions.left
                         anchors.rightMargin: 10
@@ -312,7 +384,7 @@ PanelWindow {
                                 id: searchInput
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 26
-                                font.family: Theme.fontFamily
+                                font.family: Theme.fontSans
                                 font.pixelSize: 13
                                 color: Theme.text
                                 selectionColor: Theme.accent
@@ -344,7 +416,7 @@ PanelWindow {
                                 Text {
                                     visible: searchInput.text === ""
                                     text: "Filter wallpapers... (Enter: Apply)"
-                                    font.family: Theme.fontFamily
+                                    font.family: Theme.fontSans
                                     font.pixelSize: 12
                                     color: Theme.subtext
                                     elide: Text.ElideRight

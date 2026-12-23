@@ -72,6 +72,45 @@ Singleton {
             statusClearTimer.restart();
     }
 
+    // Instant probe of currently reachable paired devices via `kdeconnect-cli -a --id-name-only`
+    // followed by full battery/offline discovery so PhoneDropZone shows "Connected · <Device>" immediately.
+    function refreshFast() {
+        if (!fastProbeProc.running)
+            fastProbeProc.running = true;
+        root.refresh(false);
+    }
+
+    Process {
+        id: fastProbeProc
+        command: [
+            "sh", "-c",
+            "command -v kdeconnect-cli >/dev/null 2>&1 || exit 0; " +
+            "timeout 1.5 kdeconnect-cli -a --id-name-only 2>/dev/null || true"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = text.trim();
+                if (!raw)
+                    return;
+                const lines = raw.split(/\r?\n/);
+                const quick = [];
+                for (let i = 0; i < lines.length; i++) {
+                    const line = lines[i].trim();
+                    const sp = line.indexOf(" ");
+                    if (sp <= 0)
+                        continue;
+                    const id = line.slice(0, sp).trim();
+                    const name = line.slice(sp + 1).trim();
+                    if (!id || !name)
+                        continue;
+                    quick.push({ id: id, name: name, reachable: true, paired: true, battery: -1 });
+                }
+                if (quick.length > 0 && root.onlineCount === 0)
+                    root.devices = quick;
+            }
+        }
+    }
+
     function refresh(forceNetRefresh) {
         if (probeProc.running)
             return;

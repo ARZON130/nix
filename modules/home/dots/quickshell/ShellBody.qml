@@ -5,6 +5,7 @@ import "."
 import "./bar"
 import "./panels"
 import "./dock"
+import "./launcher"
 import "./overview"
 import "./widgets"
 import "./edit"
@@ -21,7 +22,7 @@ Scope {
 
     property bool barEnabled: true
     // Single active overlay/popup coordination:
-    // "" | "control" | "audio" | "media" | "clock" | "notif" | "power" | "dropzone" | "drawer" | "overview" | "edit"
+    // "" | "control" | "audio" | "media" | "clock" | "notif" | "power" | "dropzone" | "palette" | "drawer" | "overview" | "edit"
     property string activePanel: ""
     property var lastAnchorScreen: null
 
@@ -31,6 +32,7 @@ Scope {
     property string shotPendingAction: ""   // "" | "begin" | "instant"
 
     readonly property bool dropzoneOpen: root.activePanel === "dropzone"
+    readonly property bool paletteOpen: root.activePanel === "palette"
     readonly property bool drawerOpen: root.activePanel === "drawer"
     readonly property bool overviewOpen: root.activePanel === "overview"
     readonly property bool editOpen: root.activePanel === "edit"
@@ -40,6 +42,13 @@ Scope {
             dropzoneHold.stop();
         else if (dropzoneLoader.active)
             dropzoneHold.restart();
+    }
+
+    onPaletteOpenChanged: {
+        if (root.paletteOpen)
+            paletteHold.stop();
+        else if (paletteLoader.active)
+            paletteHold.restart();
     }
 
     onDrawerOpenChanged: {
@@ -64,10 +73,13 @@ Scope {
     }
 
     onHubOpenChanged: {
-        if (root.hubOpen)
+        if (root.hubOpen) {
             hubHold.stop();
-        else if (hubLoader.active)
+            if (root.activePanel !== "")
+                root.closeAllPanels();
+        } else if (hubLoader.active) {
             hubHold.restart();
+        }
     }
 
     function findBar(preferredScreen) {
@@ -116,11 +128,13 @@ Scope {
             root.activePanel = "";
             return;
         }
+        root.hubOpen = false;
         root.applyAnchor(name, anchor);
         root.activePanel = name;
     }
 
     function openPanel(name, anchor) {
+        root.hubOpen = false;
         root.applyAnchor(name, anchor);
         root.activePanel = name;
     }
@@ -164,16 +178,72 @@ Scope {
             root.activePanel = "";
             return;
         }
+        root.hubOpen = false;
         root.activePanel = "drawer";
     }
 
     function triggerLauncher() {
+        if (Prefs.launcherMode === "command-palette") {
+            root.togglePanel("palette");
+            return;
+        }
         if (Prefs.launcherMode === "dock-drawer") {
             root.openDrawerMode("apps");
             return;
         }
         root.closeAllPanels();
         Quickshell.execDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/launcher.rasi"]);
+    }
+
+    function executePaletteAction(actionId) {
+        switch (actionId) {
+        case "lock":
+            root.triggerLock();
+            break;
+        case "shot-region":
+            root.requestShot("begin");
+            break;
+        case "shot-full":
+            root.requestShot("instant");
+            break;
+        case "rec-toggle":
+            HardwareService.toggleRecording();
+            break;
+        case "dropzone":
+            root.openPanel("dropzone");
+            break;
+        case "wallpapers":
+            root.openPanel("drawer");
+            break;
+        case "hub":
+            root.closeAllPanels();
+            root.hubOpen = true;
+            break;
+        case "edit-widgets":
+            root.openPanel("edit");
+            break;
+        case "toggle-dnd":
+            HardwareService.toggleDnd();
+            break;
+        case "toggle-game":
+            HardwareService.toggleGameMode();
+            break;
+        case "reload-shell":
+            Quickshell.execDetached([
+                "sh", "-c",
+                "d=\"$HOME/.config/hypr/scripts\"; [ -d \"$d\" ] || d=\"$HOME/arzon130/modules/home/dots/hypr/scripts\"; exec \"$d/shell-ipc.sh\" reload"
+            ]);
+            break;
+        case "suspend":
+            Quickshell.execDetached(["systemctl", "suspend"]);
+            break;
+        case "reboot":
+            Quickshell.execDetached(["systemctl", "reboot"]);
+            break;
+        case "poweroff":
+            Quickshell.execDetached(["systemctl", "poweroff"]);
+            break;
+        }
     }
 
     // Eagerly initialize lightweight core singletons
@@ -195,6 +265,7 @@ Scope {
 
     // === 45-second Grace Teardown Timers for Heavy Overlays ===
     Timer { id: dropzoneHold; interval: 45000; repeat: false }
+    Timer { id: paletteHold;  interval: 45000; repeat: false }
     Timer { id: drawerHold;   interval: 45000; repeat: false }
     Timer { id: overviewHold; interval: 45000; repeat: false }
     Timer { id: editHold;     interval: 45000; repeat: false }
@@ -247,6 +318,11 @@ Scope {
         onOpenMediaPlayer: root.openPanel("media")
         onOpenPowerMenu: root.openPanel("power")
         onOpenDropZone: root.openPanel("dropzone")
+        onOpenEditMode: root.openPanel("edit")
+        onOpenSettingsHub: {
+            root.closeAllPanels();
+            root.hubOpen = true;
+        }
     }
 
     AudioMixerPanel {
@@ -293,6 +369,17 @@ Scope {
         PhoneDropZone {
             open: root.dropzoneOpen
             onCloseRequested: root.closePanel("dropzone")
+        }
+    }
+
+    LazyLoader {
+        id: paletteLoader
+        activeAsync: root.paletteOpen || paletteHold.running
+
+        CommandPalette {
+            open: root.paletteOpen
+            onCloseRequested: root.closePanel("palette")
+            onActionTriggered: (act) => root.executePaletteAction(act)
         }
     }
 
@@ -401,7 +488,7 @@ Scope {
         function close(): void { if (root.activePanel === "control") root.closeAllPanels(); }
         function openPage(page: string): void {
             if (page === "audio") { root.openPanel("audio"); return; }
-            if (page === "main" || page === "huion" || page === "bluetooth" || page === "kdeconnect")
+            if (page === "main" || page === "huion" || page === "bluetooth" || page === "kdeconnect" || page === "network")
                 controlCenter.page = page;
             root.openPanel("control");
         }
@@ -488,8 +575,19 @@ Scope {
         target: "launcher"
 
         function toggle(): void { root.triggerLauncher(); }
-        function open(): void { root.openDrawerMode("apps"); }
-        function close(): void { if (root.activePanel === "drawer") root.closeAllPanels(); }
+        function open(): void {
+            if (Prefs.launcherMode === "command-palette")
+                root.openPanel("palette");
+            else if (Prefs.launcherMode === "dock-drawer")
+                root.openPanel("drawer");
+            else
+                root.triggerLauncher();
+        }
+        function palette(): void { root.togglePanel("palette"); }
+        function close(): void {
+            if (root.activePanel === "palette" || root.activePanel === "drawer")
+                root.closeAllPanels();
+        }
     }
 
     IpcHandler {

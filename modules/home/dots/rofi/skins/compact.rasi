@@ -17,27 +17,7 @@ configuration {
     me-accept-entry: "MousePrimary";
 }
 
-* {
-    bg: rgba(14, 15, 18, 0.94);
-    bg-input: rgba(24, 26, 31, 0.92);
-    bg-card: rgba(24, 26, 31, 0.90);
-    bg-selected: rgba(42, 46, 56, 0.96);
-    border-col: rgba(215, 207, 197, 0.22);
-    border-soft: rgba(215, 207, 197, 0.12);
-    fg: #e6e9f2;
-    muted: #8b92a8;
-    accent: #ded6cc;
-    accent-fg: #111111;
-    accent-tint: rgba(222, 214, 204, 0.18);
-    arzon-radius: 14px;
-    arzon-tile-radius: 10px;
-    arzon-inner-radius: 8px;
-    arzon-font: "JetBrainsMono Nerd Font 10";
-    arzon-font-bold: "JetBrainsMono Nerd Font Bold 11";
-    arzon-font-sm: "JetBrainsMono Nerd Font 9";
-}
-
-@import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
+@import "/home/arzon130/.config/rofi/colors.rasi"
 
 * {
     background-color: transparent;

@@ -3,6 +3,8 @@ import ".."
 import "../ui"
 import "../services"
 
+// Unified Workspaces pill: displays active & occupied workspaces and opens
+// Workspace Overview directly on any left-click anywhere on the pill.
 Pill {
     id: root
 
@@ -20,8 +22,13 @@ Pill {
         return m;
     }
 
-    horizontalPadding: 8
-    interactive: false
+    horizontalPadding: 9
+    interactive: true
+    onClicked: root.overviewRequested()
+    onRightClicked: root.overviewRequested()
+    onWheeled: (deltaY) => {
+        HyprService.stepWorkspace(deltaY > 0 ? 1 : -1);
+    }
 
     Row {
         spacing: 4
@@ -37,21 +44,17 @@ Pill {
                 readonly property bool isActive: root.activeId === wsId
                 readonly property bool isOccupied: HyprService.isOccupied(wsId)
 
+                anchors.verticalCenter: parent.verticalCenter
                 width: isActive ? 28 : 22
                 height: 22
                 radius: Theme.radiusPill
-                scale: wsMa.pressed ? 0.90 : (wsMa.containsMouse && !isActive ? 1.08 : 1.0)
                 color: isActive ? Theme.accent
-                     : (wsMa.containsMouse ? Theme.bgHover
-                     : (isOccupied ? Theme.alpha(Theme.secondary, 0.22) : "transparent"))
+                     : (isOccupied ? Theme.alpha(Theme.secondary, 0.22) : "transparent")
                 border.width: (!isActive && isOccupied) ? 1 : 0
                 border.color: Theme.alpha(Theme.secondary, 0.35)
 
                 Behavior on width {
                     Anim { type: Anim.FastSpatial }
-                }
-                Behavior on scale {
-                    Anim { type: Anim.FastEffects }
                 }
                 Behavior on color {
                     ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
@@ -60,14 +63,14 @@ Pill {
                 Text {
                     anchors.centerIn: parent
                     text: String(wsChip.wsId)
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontMono
                     font.pixelSize: 12
                     font.weight: wsChip.isActive ? Font.Bold : Font.Medium
                     color: wsChip.isActive ? Theme.fgAccent
-                         : (wsChip.isOccupied ? Theme.text : Theme.alpha(Theme.subtext, 0.55))
+                         : (wsChip.isOccupied ? Theme.text : Theme.inkFaint)
 
                     Behavior on color {
-                        ColorAnimation { duration: 150 }
+                        ColorAnimation { duration: Theme.animFast }
                     }
                 }
 
@@ -85,26 +88,16 @@ Pill {
                     Behavior on width { Anim { type: Anim.FastSpatial } }
                     Behavior on opacity { Anim { type: Anim.FastEffects } }
                 }
-
-                MouseArea {
-                    id: wsMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: (mouse) => {
-                        if (mouse.button === Qt.RightButton)
-                            root.overviewRequested();
-                        else if (wsChip.isActive)
-                            root.overviewRequested();
-                        else
-                            HyprService.focusWorkspace(wsChip.wsId);
-                    }
-                    onWheel: (wheel) => {
-                        HyprService.stepWorkspace(wheel.angleDelta.y > 0 ? 1 : -1);
-                    }
-                }
             }
+        }
+
+        // Discreet overview cue glyph at the trailing edge of the pill
+        Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            leftPadding: 2
+            text: "󰕰"
+            size: 12
+            color: Theme.inkFaint
         }
     }
 }

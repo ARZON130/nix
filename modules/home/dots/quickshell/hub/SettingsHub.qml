@@ -1657,8 +1657,9 @@ PanelWindow {
                                             height: 32
                                             currentId: Prefs.launcherMode
                                             tabs: [
-                                                { id: "classic",     label: "Classic (Rofi)",  icon: "󰍉" },
-                                                { id: "dock-drawer", label: "Unified Drawer",  icon: "󰀻" }
+                                                { id: "command-palette", label: "Command Palette (Hybrid)", icon: "󰍉" },
+                                                { id: "dock-drawer",     label: "Unified Drawer",           icon: "󰀻" },
+                                                { id: "rofi",            label: "Classic (Rofi)",           icon: "󰀜" }
                                             ]
                                             onSelected: (m) => Prefs.set("launcherMode", m)
                                         }

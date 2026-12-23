@@ -48,7 +48,7 @@ Singleton {
         weatherCity: "São Luís, MA",
         weatherLat: -2.5307,
         weatherLon: -44.3068,
-        launcherMode: "classic",
+        launcherMode: "command-palette",
         wallpaperViewMode: "carousel",
         wallpaperTransition: "grow",
         dynamicFolders: true,
@@ -130,7 +130,7 @@ Singleton {
     property real weatherLon: -44.3068
 
     // Launcher / Wallpaper Picker
-    property string launcherMode: "classic"
+    property string launcherMode: "command-palette"   // "command-palette" | "dock-drawer" | "rofi"
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
     property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
     property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
@@ -487,8 +487,10 @@ Singleton {
             root.weatherLat = obj.weatherLat;
         if (typeof obj.weatherLon === "number")
             root.weatherLon = obj.weatherLon;
-        if (obj.launcherMode === "classic" || obj.launcherMode === "dock-drawer")
+        if (obj.launcherMode === "command-palette" || obj.launcherMode === "dock-drawer" || obj.launcherMode === "rofi")
             root.launcherMode = obj.launcherMode;
+        else if (obj.launcherMode === "classic")
+            root.launcherMode = "rofi";
         if (typeof obj.wallpaperDir === "string" && obj.wallpaperDir.trim() !== "")
             root.wallpaperDir = obj.wallpaperDir.trim();
         if (obj.wallpaperViewMode === "carousel" || obj.wallpaperViewMode === "grid" || obj.wallpaperViewMode === "list")

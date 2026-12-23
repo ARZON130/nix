@@ -1,0 +1,564 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import ".."
+import "../services"
+
+// Lightweight pure-QML/JS reactive dispatcher for the Hybrid Command Palette.
+// Supports unified search (Apps with frecency + Open Windows) and explicit prefixes:
+// ";" Files (fd in $HOME), ">" Run Command (with persistent history), "/" System Actions.
+Item {
+    id: root
+
+    property bool active: false
+    property string query: ""
+    property string filterTab: "all"       // "all" | "apps" | "windows" | "actions"
+
+    readonly property string homeDir: Quickshell.env("HOME")
+    readonly property string frecencyPath: homeDir + "/.config/arzon/launcher-frecency.json"
+    readonly property string cmdHistoryPath: homeDir + "/.config/arzon/launcher-cmd-history.json"
+
+    property var frecencyMap: ({})         // { "<appId>": { count: N, last: ms } }
+    property var cmdHistory: []            // ["htop", "pavucontrol", ...]
+    property int _rev: 0
+
+    // Async fd file search state
+    property var fileItems: []             // [{ path, relPath, name, isDir }]
+    property bool fileAvailable: true
+    property bool fileBusy: false
+    property string lastFileQuery: ""
+
+    signal requestClose()
+    signal feedback(string message)
+    signal triggerAction(string actionId)
+
+    // Detect leading prefix or active tab
+    readonly property string trimmedQuery: root.query.trim()
+    readonly property string leadingChar: root.trimmedQuery.length > 0 ? root.trimmedQuery.charAt(0) : ""
+    readonly property bool hasExplicitPrefix: leadingChar === ";" || leadingChar === ">" || leadingChar === "/"
+
+    readonly property string effectiveMode: {
+        if (leadingChar === ";") return "files";
+        if (leadingChar === ">") return "run";
+        if (leadingChar === "/") return "actions";
+        return root.filterTab;
+    }
+
+    readonly property string searchTerm: root.hasExplicitPrefix
+        ? root.trimmedQuery.slice(1).trim()
+        : root.trimmedQuery
+
+    readonly property bool isRestState: root.trimmedQuery === "" && root.filterTab === "all"
+    readonly property bool busy: root.fileBusy
+
+    // === FRECENCY STORE ===
+    function frecencyScore(appId) {
+        const entry = appId ? root.frecencyMap[appId] : null;
+        if (!entry) return 0;
+        if (typeof entry === "number") return entry * 100;
+        const count = Number(entry.count) || 0;
+        const last = Number(entry.last) || 0;
+        const ageHours = Math.max(0, (Date.now() - last) / 3600000);
+        const recency = ageHours < 1 ? 80 : (ageHours < 24 ? 40 : (ageHours < 168 ? 15 : 0));
+        return count * 100 + recency;
+    }
+
+    function recordAppLaunch(appId) {
+        const id = String(appId || "").trim();
+        if (!id) return;
+        const next = {};
+        for (const k in root.frecencyMap)
+            next[k] = root.frecencyMap[k];
+        const prev = next[id];
+        const prevCount = typeof prev === "number" ? prev : (prev && typeof prev.count === "number" ? prev.count : 0);
+        next[id] = { count: prevCount + 1, last: Date.now() };
+        root.frecencyMap = next;
+        frecencySaveTimer.restart();
+    }
+
+    Timer {
+        id: frecencySaveTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            const payload = JSON.stringify(root.frecencyMap, null, 2) + "\n";
+            Quickshell.execDetached([
+                "sh", "-c",
+                "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+                "arzon-frecency", root.frecencyPath, payload
+            ]);
+        }
+    }
+
+    FileView {
+        id: frecencyFile
+        path: root.frecencyPath
+        watchChanges: true
+        printErrors: false
+        onLoaded: {
+            try {
+                const obj = JSON.parse(frecencyFile.text());
+                if (obj && typeof obj === "object")
+                    root.frecencyMap = obj;
+            } catch (e) {
+            }
+        }
+        onFileChanged: frecencyFile.reload()
+    }
+
+    // === RUN COMMAND HISTORY STORE (~/.config/arzon/launcher-cmd-history.json) ===
+    function recordCommand(cmd) {
+        const clean = String(cmd || "").trim();
+        if (!clean) return;
+        const next = [clean];
+        for (let i = 0; i < root.cmdHistory.length; i++) {
+            if (root.cmdHistory[i] !== clean)
+                next.push(root.cmdHistory[i]);
+            if (next.length >= 25)
+                break;
+        }
+        root.cmdHistory = next;
+        cmdHistorySaveTimer.restart();
+    }
+
+    Timer {
+        id: cmdHistorySaveTimer
+        interval: 200
+        repeat: false
+        onTriggered: {
+            const payload = JSON.stringify(root.cmdHistory, null, 2) + "\n";
+            Quickshell.execDetached([
+                "sh", "-c",
+                "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+                "arzon-cmd-history", root.cmdHistoryPath, payload
+            ]);
+        }
+    }
+
+    FileView {
+        id: cmdHistoryFile
+        path: root.cmdHistoryPath
+        watchChanges: true
+        printErrors: false
+        onLoaded: {
+            try {
+                const arr = JSON.parse(cmdHistoryFile.text());
+                if (Array.isArray(arr))
+                    root.cmdHistory = arr.filter((x) => typeof x === "string" && x.trim() !== "");
+            } catch (e) {
+            }
+        }
+        onFileChanged: cmdHistoryFile.reload()
+    }
+
+    // === INTERNAL SYSTEM & SHELL ACTIONS CATALOG ===
+    readonly property var actionCatalog: [
+        { id: "lock",         title: "Lock Screen",                     subtitle: "Lock Wayland session via PAM",           icon: "󰌾", shortcut: "Super+Ctrl+Shift+L", needsConfirm: false, keys: "lock screen pam session" },
+        { id: "shot-region",  title: "Screenshot · Frozen Area",        subtitle: "Freeze monitors, crop and annotate",     icon: "󰹑", shortcut: "Print",              needsConfirm: false, keys: "screenshot region area crop annotate capture shot" },
+        { id: "shot-full",    title: "Screenshot · Instant Fullscreen", subtitle: "Capture focused monitor immediately",    icon: "󰊓", shortcut: "Super+Print",        needsConfirm: false, keys: "screenshot fullscreen full print instant shot" },
+        { id: "rec-toggle",   title: "Toggle Screen Recording",         subtitle: HardwareService.recOn ? ("Stop recording · " + HardwareService.recElapsed) : ("Start recording (" + Prefs.recFps + "fps)"), icon: HardwareService.recOn ? "󰻃" : "󰑋", shortcut: "Super+Shift+R", needsConfirm: false, keys: "record screen video rec gsr mp4" },
+        { id: "dropzone",     title: "Phone Drop Zone",                 subtitle: "Drag & drop files or clipboard to phone", icon: "󰄜", shortcut: "Super+Ctrl+P",      needsConfirm: false, keys: "phone kde connect drop zone share mobile" },
+        { id: "wallpapers",   title: "Wallpaper Picker",                subtitle: "Browse Carousel, Grid or List views",    icon: "󰸉", shortcut: "Super+W",            needsConfirm: false, keys: "wallpaper background theme matugen" },
+        { id: "hub",          title: "Arzon Hub",                       subtitle: "Open Quickshell & Hyprland settings",    icon: "󰒓", shortcut: "Super+'",            needsConfirm: false, keys: "hub settings preferences config" },
+        { id: "edit-widgets", title: "Edit Desktop Widgets",            subtitle: "Reposition and resize widgets with snap", icon: "󰏫", shortcut: "Super+Alt+E",       needsConfirm: false, keys: "edit widgets layout desktop" },
+        { id: "toggle-dnd",   title: "Toggle Do Not Disturb",           subtitle: Prefs.notifMode === "dnd" ? "Currently silenced (DND)" : "Silence incoming notifications", icon: Prefs.notifMode === "dnd" ? "󰂛" : "󰂚", shortcut: "", needsConfirm: false, keys: "dnd do not disturb mute notifications" },
+        { id: "toggle-game",  title: "Toggle Game Mode",                subtitle: HardwareService.gameMode ? "Currently active (restore FX)" : "Disable blur, shadows & animations live", icon: "󰊗", shortcut: "", needsConfirm: false, keys: "game mode performance latency blur" },
+        { id: "reload-shell", title: "Reload Quickshell",               subtitle: "Clean restart of Quickshell daemon",     icon: "󰑐", shortcut: "Super+Ctrl+Shift+E", needsConfirm: false, keys: "reload restart quickshell shell" },
+        { id: "suspend",      title: "Suspend",                         subtitle: "Put system to sleep (systemctl suspend)", icon: "󰤄", shortcut: "",                  needsConfirm: false, keys: "suspend sleep power" },
+        { id: "reboot",       title: "Reboot",                          subtitle: "Restart computer (requires confirmation)", icon: "󰜉", shortcut: "",                 needsConfirm: true,  keys: "reboot restart power" },
+        { id: "poweroff",     title: "Power Off",                       subtitle: "Shut down computer (requires confirmation)", icon: "⏻", shortcut: "",               needsConfirm: true,  keys: "poweroff shutdown turn off" }
+    ]
+
+    // === ASYNC FD FILE SEARCH (180ms debounce, max-depth 4, limit 25) ===
+    Timer {
+        id: fileDebounce
+        interval: 180
+        repeat: false
+        onTriggered: {
+            const term = root.searchTerm;
+            if (!root.active || root.effectiveMode !== "files")
+                return;
+            if (term.length < 1) {
+                root.fileItems = [];
+                root.fileBusy = false;
+                root.lastFileQuery = "";
+                root._rev += 1;
+                return;
+            }
+            if (fdProc.running)
+                fdProc.running = false;
+            root.fileBusy = true;
+            root.lastFileQuery = term;
+            fdProc.command = [
+                "sh", "-c",
+                "if ! command -v fd >/dev/null 2>&1; then printf '__NO_FD__\\n'; exit 0; fi; " +
+                "timeout 3 fd --max-depth 4 --hidden --exclude .git --max-results 25 --color never -- \"$1\" \"$2\" 2>/dev/null || true",
+                "arzon-fd", term, root.homeDir
+            ];
+            fdProc.running = true;
+        }
+    }
+
+    Process {
+        id: fdProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.fileBusy = false;
+                const raw = text.trim();
+                if (raw === "__NO_FD__") {
+                    root.fileAvailable = false;
+                    root.fileItems = [];
+                    root._rev += 1;
+                    return;
+                }
+                root.fileAvailable = true;
+                const lines = raw ? raw.split(/\r?\n/) : [];
+                const out = [];
+                const prefix = root.homeDir + "/";
+                for (let i = 0; i < lines.length; i++) {
+                    const p = lines[i].trim();
+                    if (!p) continue;
+                    const isDir = p.endsWith("/");
+                    const clean = isDir ? p.slice(0, -1) : p;
+                    const slash = clean.lastIndexOf("/");
+                    const name = slash >= 0 ? clean.slice(slash + 1) : clean;
+                    const rel = clean.indexOf(prefix) === 0 ? ("~/" + clean.slice(prefix.length)) : clean;
+                    out.push({ path: clean, relPath: rel, name: name || clean, isDir: isDir });
+                }
+                root.fileItems = out;
+                root._rev += 1;
+            }
+        }
+    }
+
+    function syncAsyncProviders() {
+        if (!root.active)
+            return;
+        if (root.effectiveMode === "files") {
+            const t = root.searchTerm;
+            if (t.length >= 1) {
+                if (t !== root.lastFileQuery)
+                    fileDebounce.restart();
+            } else {
+                fileDebounce.stop();
+                root.fileItems = [];
+                root.lastFileQuery = "";
+                root.fileBusy = false;
+            }
+        } else {
+            fileDebounce.stop();
+        }
+    }
+
+    onActiveChanged: {
+        if (root.active) {
+            root.lastFileQuery = "";
+            root.syncAsyncProviders();
+        } else {
+            fileDebounce.stop();
+            if (fdProc.running)
+                fdProc.running = false;
+            root.fileBusy = false;
+        }
+    }
+
+    onQueryChanged: root.syncAsyncProviders()
+    onFilterTabChanged: root.syncAsyncProviders()
+
+    // === PROVIDERS ===
+    function buildAppRows(term, maxCount) {
+        const raw = DesktopEntries.applications ? DesktopEntries.applications.values : [];
+        const q = String(term || "").toLowerCase();
+        const scored = [];
+        for (let i = 0; i < raw.length; i++) {
+            const e = raw[i];
+            if (!e || e.noDisplay) continue;
+            const name = String(e.name || "").trim();
+            if (!name) continue;
+            const lowName = name.toLowerCase();
+            const comment = String(e.comment || "").trim();
+            const generic = String(e.genericName || "").trim();
+            const kw = Array.isArray(e.keywords) ? e.keywords.join(" ") : String(e.keywords || "");
+            const hay = (lowName + " " + comment + " " + generic + " " + kw + " " + String(e.execString || "")).toLowerCase();
+
+            let matchScore = 0;
+            if (q !== "") {
+                if (lowName === q) matchScore = 1000;
+                else if (lowName.indexOf(q) === 0) matchScore = 600;
+                else if (lowName.indexOf(q) !== -1) matchScore = 350;
+                else if (hay.indexOf(q) !== -1) matchScore = 150;
+                else continue;
+            }
+            const appId = String(e.id || name).toLowerCase();
+            const fScore = root.frecencyScore(appId);
+            scored.push({
+                entry: e,
+                appId: appId,
+                name: name,
+                comment: comment || generic || "Application",
+                score: matchScore * 10 + fScore
+            });
+        }
+        scored.sort((a, b) => {
+            if (b.score !== a.score) return b.score - a.score;
+            return a.name.localeCompare(b.name);
+        });
+        const out = [];
+        const limit = Math.min(maxCount, scored.length);
+        for (let j = 0; j < limit; j++) {
+            const s = scored[j];
+            out.push({
+                id: "app:" + s.appId,
+                kind: "app",
+                title: s.name,
+                subtitle: s.comment,
+                badge: "App",
+                icon: "󰣆",
+                iconPath: s.entry.icon ? Quickshell.iconPath(s.entry.icon, true) : "",
+                shortcut: "",
+                needsConfirm: false,
+                payload: { entry: s.entry, appId: s.appId }
+            });
+        }
+        return out;
+    }
+
+    function buildWindowRows(term, maxCount) {
+        const list = HyprService.toplevels || [];
+        const q = String(term || "").toLowerCase();
+        const out = [];
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            if (!t) continue;
+            const o = t.lastIpcObject;
+            const addr = String(t.address || (o && o.address) || "").trim();
+            if (!addr) continue;
+            const title = String(t.title || (o && o.title) || "").trim();
+            const cls = String((t.wayland && t.wayland.appId) || (o && o.class) || "Window").trim();
+            const wsId = t.workspace ? t.workspace.id : (o && o.workspace ? o.workspace.id : 0);
+            const hay = (title + " " + cls + " ws" + wsId).toLowerCase();
+            if (q !== "" && hay.indexOf(q) === -1)
+                continue;
+            out.push({
+                id: "win:" + addr,
+                kind: "window",
+                title: title || cls,
+                subtitle: cls + (wsId > 0 ? (" · Workspace " + wsId) : " · Special"),
+                badge: wsId > 0 ? ("WS " + wsId) : "Window",
+                icon: "󰖯",
+                iconPath: "",
+                shortcut: "Focus",
+                needsConfirm: false,
+                payload: { address: addr }
+            });
+            if (out.length >= maxCount)
+                break;
+        }
+        return out;
+    }
+
+    function buildActionRows(term) {
+        const q = String(term || "").toLowerCase();
+        const out = [];
+        for (let i = 0; i < root.actionCatalog.length; i++) {
+            const a = root.actionCatalog[i];
+            if (q !== "") {
+                const hay = (a.title + " " + a.subtitle + " " + a.keys).toLowerCase();
+                if (hay.indexOf(q) === -1)
+                    continue;
+            }
+            out.push({
+                id: "action:" + a.id,
+                kind: "action",
+                title: a.title,
+                subtitle: a.subtitle,
+                badge: a.needsConfirm ? "Confirm" : "Action",
+                icon: a.icon,
+                iconPath: "",
+                shortcut: a.shortcut,
+                needsConfirm: a.needsConfirm,
+                payload: { actionId: a.id }
+            });
+        }
+        return out;
+    }
+
+    function buildRunRows(term) {
+        const clean = String(term || "").trim();
+        const low = clean.toLowerCase();
+        const out = [];
+        if (clean !== "") {
+            out.push({
+                id: "run:live:" + clean,
+                kind: "run",
+                title: "Run command: " + clean,
+                subtitle: "Enter: run in background  ·  Shift+Enter: run in Alacritty",
+                badge: "Run",
+                icon: "",
+                iconPath: "",
+                shortcut: "",
+                needsConfirm: false,
+                payload: { cmd: clean }
+            });
+        }
+        for (let i = 0; i < root.cmdHistory.length; i++) {
+            const h = root.cmdHistory[i];
+            if (h === clean) continue;
+            if (low !== "" && h.toLowerCase().indexOf(low) === -1)
+                continue;
+            out.push({
+                id: "run:hist:" + h,
+                kind: "run",
+                title: h,
+                subtitle: "Recent command  ·  Enter: background · Shift+Enter: terminal",
+                badge: "History",
+                icon: "󰋚",
+                iconPath: "",
+                shortcut: "",
+                needsConfirm: false,
+                payload: { cmd: h }
+            });
+            if (out.length >= 16)
+                break;
+        }
+        return out;
+    }
+
+    function buildFileRows() {
+        const out = [];
+        for (let i = 0; i < root.fileItems.length; i++) {
+            const f = root.fileItems[i];
+            out.push({
+                id: "file:" + f.path,
+                kind: "file",
+                title: f.name,
+                subtitle: f.relPath + "  ·  Enter open · Ctrl+C copy path",
+                badge: f.isDir ? "Folder" : "File",
+                icon: f.isDir ? "󰉋" : "󰈔",
+                iconPath: "",
+                shortcut: "",
+                needsConfirm: false,
+                payload: { path: f.path, isDir: f.isDir }
+            });
+        }
+        return out;
+    }
+
+    readonly property var results: {
+        void root._rev;
+        void root.frecencyMap;
+        void root.cmdHistory;
+        void HyprService.toplevels;
+        void HardwareService.recOn;
+        void HardwareService.gameMode;
+        void Prefs.notifMode;
+
+        if (root.isRestState)
+            return [];
+
+        const m = root.effectiveMode;
+        const t = root.searchTerm;
+
+        if (m === "run")
+            return root.buildRunRows(t);
+        if (m === "actions")
+            return root.buildActionRows(t);
+        if (m === "files")
+            return root.buildFileRows();
+        if (m === "apps")
+            return root.buildAppRows(t, 36);
+        if (m === "windows")
+            return root.buildWindowRows(t, 30);
+
+        // Unified "all" mode: matching apps + open windows
+        const merged = [];
+        const apps = root.buildAppRows(t, 18);
+        for (let i = 0; i < apps.length; i++)
+            merged.push(apps[i]);
+        const wins = root.buildWindowRows(t, 8);
+        for (let j = 0; j < wins.length; j++)
+            merged.push(wins[j]);
+        return merged;
+    }
+
+    readonly property string emptyHint: {
+        if (root.busy) return "Searching...";
+        const m = root.effectiveMode;
+        if (m === "run") return "Type a shell command (e.g. > htop or > pavucontrol)";
+        if (m === "files") {
+            if (!root.fileAvailable) return "fd is not installed";
+            return root.searchTerm === "" ? "Type a filename to search in ~ (up to 4 levels)" : ("No files matching \"" + root.searchTerm + "\"");
+        }
+        if (m === "windows") return "No open windows found";
+        if (m === "actions") return "No matching system actions";
+        return "No results matching \"" + root.searchTerm + "\"";
+    }
+
+    function copyTextToClipboard(val, label) {
+        const s = String(val || "");
+        if (!s) return;
+        Quickshell.execDetached([
+            "sh", "-c",
+            "command -v wl-copy >/dev/null 2>&1 && printf '%s' \"$1\" | wl-copy || true",
+            "arzon-wl-copy", s
+        ]);
+        root.feedback("Copied " + (label || s) + " to clipboard");
+    }
+
+    function copyItem(item) {
+        if (!item || !item.payload) return false;
+        if (item.kind === "file" && item.payload.path) {
+            root.copyTextToClipboard(item.payload.path, item.title);
+            return true;
+        }
+        if (item.kind === "run" && item.payload.cmd) {
+            root.copyTextToClipboard(item.payload.cmd, item.payload.cmd);
+            return true;
+        }
+        return false;
+    }
+
+    function executeItem(item, inTerminal) {
+        if (!item) return false;
+        if (item.kind === "run") {
+            const cmd = String(item.payload.cmd || "").trim();
+            if (!cmd) return false;
+            root.recordCommand(cmd);
+            if (inTerminal) {
+                Quickshell.execDetached([
+                    "alacritty", "-e", "sh", "-c",
+                    cmd + '; echo ""; read -n 1 -p "Press any key..."'
+                ]);
+            } else {
+                Quickshell.execDetached(["sh", "-c", cmd]);
+            }
+            root.requestClose();
+            return true;
+        }
+        if (item.kind === "app") {
+            if (item.payload.entry) {
+                root.recordAppLaunch(item.payload.appId);
+                item.payload.entry.execute();
+                root.requestClose();
+                return true;
+            }
+            return false;
+        }
+        if (item.kind === "window") {
+            HyprService.focusWindow(item.payload.address);
+            root.requestClose();
+            return true;
+        }
+        if (item.kind === "action") {
+            root.triggerAction(item.payload.actionId);
+            root.requestClose();
+            return true;
+        }
+        if (item.kind === "file") {
+            Quickshell.execDetached(["xdg-open", item.payload.path]);
+            root.requestClose();
+            return true;
+        }
+        return false;
+    }
+}

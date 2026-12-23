@@ -13,12 +13,15 @@ import "../services"
 PopupSurface {
     id: root
 
-    property string page: "main"   // "main" | "huion" | "bluetooth" | "kdeconnect"
+    property string page: "main"   // "main" | "network" | "bluetooth" | "huion" | "kdeconnect"
+    property string wifiPromptSsid: ""
 
     signal openAudioMixer()
     signal openMediaPlayer()
     signal openPowerMenu()
     signal openDropZone()
+    signal openSettingsHub()
+    signal openEditMode()
 
     readonly property int kdcContentHeight: {
         let h = 30 + 10 + 36 + 10; // header + drop zone button + spacings
@@ -38,19 +41,40 @@ PopupSurface {
         return h;
     }
 
+    readonly property int btContentHeight: {
+        let h = 34 + 10; // header
+        if (BluetoothService.statusMsg !== "")
+            h += 22;
+        if (!BluetoothService.hasAdapter || !BluetoothService.powered || BluetoothService.devices.length === 0)
+            return h + 168;
+        const shown = Math.min(6, BluetoothService.devices.length);
+        return h + shown * 58 + Math.max(0, shown - 1) * 6 + 6;
+    }
+
     align: "right"
-    panelWidth: 400
-    panelHeight: root.page === "kdeconnect"
-        ? Math.min(580, root.kdcContentHeight + 32)
-        : (root.page === "huion" ? 390 : 620)
+    panelWidth: 408
+    panelHeight: {
+        if (root.page === "kdeconnect")
+            return Math.min(580, root.kdcContentHeight + 32);
+        if (root.page === "bluetooth")
+            return Math.min(540, root.btContentHeight + 32);
+        if (root.page === "network")
+            return 596;
+        if (root.page === "huion")
+            return 390;
+        return 620;
+    }
     layerNamespace: "arzon-qs-cc"
 
     onOpenChanged: {
         HardwareService.ccOpen = root.open;
-        HardwareService.btOpen = root.open && (root.page === "bluetooth");
+        NetworkService.activeOpen = root.open && (root.page === "network");
+        BluetoothService.activeOpen = root.open && (root.page === "bluetooth");
         KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
         AudioService.ccOpen = root.open;
         MediaService.panelOpen = root.open;
+        if (!root.open)
+            root.wifiPromptSsid = "";
     }
 
     onMorphVisibleChanged: {
@@ -59,8 +83,11 @@ PopupSurface {
     }
 
     onPageChanged: {
-        HardwareService.btOpen = root.open && (root.page === "bluetooth");
+        NetworkService.activeOpen = root.open && (root.page === "network");
+        BluetoothService.activeOpen = root.open && (root.page === "bluetooth");
         KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
+        if (root.page !== "network")
+            root.wifiPromptSsid = "";
     }
 
     // Helper component for 2-column quick action tiles
@@ -219,14 +246,28 @@ PopupSurface {
                     }
                 }
 
-                Chip {
+                Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    icon: "⏻"
-                    danger: true
-                    chipHeight: 26
-                    padX: 9
-                    onClicked: root.openPowerMenu()
+                    spacing: 6
+
+                    Chip {
+                        icon: "󰒓"
+                        chipHeight: 26
+                        padX: 8
+                        onClicked: {
+                            root.closeRequested();
+                            root.openSettingsHub();
+                        }
+                    }
+
+                    Chip {
+                        icon: "⏻"
+                        danger: true
+                        chipHeight: 26
+                        padX: 9
+                        onClicked: root.openPowerMenu()
+                    }
                 }
             }
 
@@ -357,30 +398,27 @@ PopupSurface {
 
                 readonly property int tileW: Math.floor((width - 8) / 2)
 
-                // Row 1 Left: Wi-Fi (Network)
+                // Row 1 Left: Network / Wi-Fi (opens rich live telemetry & DNS subpage)
                 QuickTile {
                     width: parent.tileW
-                    icon: HardwareService.wifiOn ? "󰤨" : (HardwareService.netOnline ? "󰈀" : "󰤭")
-                    title: HardwareService.wifiOn ? "Wi-Fi" : "Network"
-                    subtitle: HardwareService.wifiOn
-                            ? HardwareService.wifiLabel
-                            : (HardwareService.netOnline ? HardwareService.netIface : "Connections")
-                    active: HardwareService.wifiOn || HardwareService.netOnline
-                    onClicked: {
-                        root.closeRequested();
-                        HardwareService.openNetworkConfig();
-                    }
+                    icon: NetworkService.connectionType === "wifi" ? "󰤨" : (NetworkService.connected ? "󰈀" : "󰤭")
+                    title: NetworkService.connectionType === "wifi" ? "Wi-Fi" : "Network"
+                    subtitle: NetworkService.connected
+                            ? NetworkService.activeConnName
+                            : (NetworkService.hasWifiRadio && NetworkService.wifiEnabled ? "Not connected" : "Offline")
+                    active: NetworkService.connected
+                    hasSubpage: true
+                    onClicked: root.page = "network"
+                    onSubpageClicked: root.page = "network"
                 }
 
-                // Row 1 Right: Bluetooth
+                // Row 1 Right: Bluetooth (backed by native BluetoothService)
                 QuickTile {
                     width: parent.tileW
                     icon: "󰂯"
                     title: "Bluetooth"
-                    subtitle: HardwareService.btPowered
-                            ? (HardwareService.btConnectedCount > 0 ? (HardwareService.btConnectedCount + " connected") : "On")
-                            : "Open"
-                    active: HardwareService.btPowered
+                    subtitle: BluetoothService.summary
+                    active: BluetoothService.powered
                     hasSubpage: true
                     onClicked: root.page = "bluetooth"
                     onSubpageClicked: root.page = "bluetooth"
@@ -430,35 +468,24 @@ PopupSurface {
                 }
             }
 
-            // === 4. Utility Chips Row (Clipboard, Awake, Game, Phone / KDE Connect) ===
+            // === 4. Utility Chips Row (3 balanced chips: Edit, Game, Phone) ===
             Row {
                 width: parent.width
-                spacing: 6
+                spacing: 8
 
-                readonly property int chipW: Math.floor((width - 18) / 4)
+                readonly property int chipW: Math.floor((width - 16) / 3)
 
                 Chip {
                     width: parent.chipW
-                    icon: "󰅌"
-                    label: "Clip"
+                    icon: "󰏫"
+                    label: "Edit"
                     fontSize: 11
                     chipHeight: 28
-                    padX: 6
+                    padX: 8
                     onClicked: {
                         root.closeRequested();
-                        HardwareService.openClipboard();
+                        root.openEditMode();
                     }
-                }
-
-                Chip {
-                    width: parent.chipW
-                    icon: "󰅶"
-                    label: "Awake"
-                    fontSize: 11
-                    active: HardwareService.keepAwake
-                    chipHeight: 28
-                    padX: 6
-                    onClicked: HardwareService.toggleKeepAwake()
                 }
 
                 Chip {
@@ -468,7 +495,7 @@ PopupSurface {
                     fontSize: 11
                     active: HardwareService.gameMode
                     chipHeight: 28
-                    padX: 6
+                    padX: 8
                     onClicked: HardwareService.toggleGameMode()
                 }
 
@@ -479,7 +506,7 @@ PopupSurface {
                     fontSize: 11
                     active: KdeConnectService.onlineCount > 0
                     chipHeight: 28
-                    padX: 6
+                    padX: 8
                     onClicked: root.page = "kdeconnect"
                 }
             }
@@ -944,59 +971,729 @@ PopupSurface {
         }
     }
 
-    // === BLUETOOTH SUBPAGE ===
+    // === NETWORK & WI-FI SUBPAGE (Live Telemetry + DNS Provider + Networks/Profiles) ===
+    Flickable {
+        visible: root.page === "network"
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: netCol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        Column {
+            id: netCol
+            width: parent.width
+            spacing: 10
+
+            // Header
+            Item {
+                width: parent.width
+                height: 36
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.right: netHdrRight.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Chip {
+                        anchors.verticalCenter: parent.verticalCenter
+                        icon: "󰅁"
+                        chipHeight: 28
+                        padX: 8
+                        onClicked: root.page = "main"
+                    }
+
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: NetworkService.connectionType === "wifi" ? "󰤨" : (NetworkService.connected ? "󰈀" : "󰤭")
+                        size: 16
+                        color: NetworkService.connected ? Theme.accent : Theme.subtext
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 66
+                        spacing: 0
+
+                        Text {
+                            width: parent.width
+                            text: NetworkService.connected ? (NetworkService.activeConnName || NetworkService.activeIface) : "Network"
+                            font.family: Theme.fontSans
+                            font.pixelSize: 13
+                            font.weight: Font.Bold
+                            color: Theme.text
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: NetworkService.statusSummary
+                            font.family: Theme.fontSans
+                            font.pixelSize: 10
+                            color: NetworkService.connected ? Theme.accent : Theme.subtext
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                Row {
+                    id: netHdrRight
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+
+                    Chip {
+                        anchors.verticalCenter: parent.verticalCenter
+                        icon: "󰑐"
+                        label: NetworkService.scanning ? "Scan" : ""
+                        active: NetworkService.busy || NetworkService.scanning
+                        chipHeight: 26
+                        padX: 7
+                        fontSize: 10
+                        onClicked: NetworkService.refresh(true)
+                    }
+
+                    Switch {
+                        visible: NetworkService.hasWifiRadio
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: NetworkService.wifiEnabled
+                        onToggled: NetworkService.toggleWifi()
+                    }
+                }
+            }
+
+            // Status toast
+            Text {
+                visible: NetworkService.statusMsg !== ""
+                width: parent.width
+                text: NetworkService.statusMsg
+                font.family: Theme.fontSans
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                color: Theme.accent
+                elide: Text.ElideRight
+            }
+
+            // 2-Column Live Telemetry Grid (Theme.fontMono)
+            Card {
+                width: parent.width
+                padX: 11
+                padY: 10
+
+                Column {
+                    width: parent.width
+                    spacing: 8
+
+                    Grid {
+                        id: netTeleGrid
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 8
+                        rowSpacing: 7
+
+                        readonly property int cellW: Math.floor((width - 8) / 2)
+
+                        Repeater {
+                            model: [
+                                { lbl: "PING",       val: NetworkService.pingMs,     col: Theme.accent },
+                                { lbl: "PACKET LOSS", val: NetworkService.packetLoss, col: NetworkService.packetLoss === "0%" ? Theme.success : Theme.warning },
+                                { lbl: "RECEIVING",  val: NetworkService.rxRate,     col: Theme.tertiary },
+                                { lbl: "SENDING",    val: NetworkService.txRate,     col: Theme.secondary },
+                                { lbl: "DOWNLOADED", val: NetworkService.rxTotal,    col: Theme.text },
+                                { lbl: "UPLOADED",   val: NetworkService.txTotal,    col: Theme.text },
+                                { lbl: "IP ADDRESS", val: NetworkService.ipAddress,  col: Theme.text },
+                                { lbl: "GATEWAY",    val: NetworkService.gateway,    col: Theme.subtext }
+                            ]
+
+                            Rectangle {
+                                required property var modelData
+                                width: netTeleGrid.cellW
+                                height: 38
+                                radius: Theme.radiusSm
+                                color: Theme.alpha(Theme.surfaceLow, 0.78)
+                                border.width: 1
+                                border.color: Theme.borderSoft
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 9
+                                    anchors.rightMargin: 8
+                                    spacing: 1
+
+                                    Text {
+                                        text: modelData.lbl
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: 9
+                                        font.weight: Font.Bold
+                                        color: Theme.inkFaint
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.val
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 12
+                                        font.weight: Font.Bold
+                                        color: modelData.col
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Link speed / Wi-Fi band strip
+                    Rectangle {
+                        width: parent.width
+                        height: 24
+                        radius: Theme.radiusSm
+                        color: Theme.alpha(Theme.primaryContainer, 0.30)
+                        border.width: 1
+                        border.color: Theme.borderSoft
+
+                        Text {
+                            anchors.centerIn: parent
+                            width: parent.width - 16
+                            horizontalAlignment: Text.AlignHCenter
+                            text: NetworkService.linkInfo
+                            font.family: Theme.fontMono
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: Theme.accent
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+
+            // DNS Provider 4-segment selector
+            Card {
+                width: parent.width
+                padX: 11
+                padY: 10
+
+                Column {
+                    width: parent.width
+                    spacing: 8
+
+                    Text {
+                        text: "DNS PROVIDER"
+                        font.family: Theme.fontSans
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        color: Theme.subtext
+                    }
+
+                    Tabs {
+                        width: parent.width
+                        height: 28
+                        currentId: NetworkService.dnsMode
+                        tabs: [
+                            { id: "dhcp",       label: "DHCP" },
+                            { id: "cloudflare", label: "Cloudflare" },
+                            { id: "google",     label: "Google" },
+                            { id: "custom",     label: "Custom" }
+                        ]
+                        onSelected: (m) => {
+                            if (m === "custom")
+                                NetworkService.dnsMode = "custom";
+                            else
+                                NetworkService.setDnsProvider(m, "");
+                        }
+                    }
+
+                    Row {
+                        visible: NetworkService.dnsMode === "custom"
+                        width: parent.width
+                        spacing: 6
+
+                        Rectangle {
+                            width: parent.width - 66
+                            height: 28
+                            radius: Theme.radiusSm
+                            color: Theme.alpha(Theme.surfaceLow, 0.92)
+                            border.width: 1
+                            border.color: customDnsInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                            TextInput {
+                                id: customDnsInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                font.family: Theme.fontMono
+                                font.pixelSize: 11
+                                color: Theme.text
+                                text: NetworkService.customDns
+                                onAccepted: NetworkService.setDnsProvider("custom", text)
+
+                                Text {
+                                    visible: customDnsInput.text === ""
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "9.9.9.9 149.112.112.112"
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 11
+                                    color: Theme.inkFaint
+                                }
+                            }
+                        }
+
+                        Chip {
+                            label: "Apply"
+                            active: true
+                            fontSize: 11
+                            chipHeight: 28
+                            padX: 10
+                            onClicked: NetworkService.setDnsProvider("custom", customDnsInput.text)
+                        }
+                    }
+                }
+            }
+
+            // Inline Wi-Fi password prompt when connecting to secured network
+            Card {
+                visible: root.wifiPromptSsid !== ""
+                width: parent.width
+                padX: 11
+                padY: 10
+
+                Column {
+                    width: parent.width
+                    spacing: 7
+
+                    Text {
+                        text: "Password for " + root.wifiPromptSsid
+                        font.family: Theme.fontSans
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                        color: Theme.accent
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 6
+
+                        Rectangle {
+                            width: parent.width - 116
+                            height: 28
+                            radius: Theme.radiusSm
+                            color: Theme.alpha(Theme.surfaceLow, 0.92)
+                            border.width: 1
+                            border.color: wifiPwInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                            TextInput {
+                                id: wifiPwInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                echoMode: TextInput.Password
+                                font.family: Theme.fontSans
+                                font.pixelSize: 11
+                                color: Theme.text
+                                onAccepted: {
+                                    NetworkService.connectWifi(root.wifiPromptSsid, wifiPwInput.text);
+                                    wifiPwInput.text = "";
+                                    root.wifiPromptSsid = "";
+                                }
+                            }
+                        }
+
+                        Chip {
+                            label: "Join"
+                            active: true
+                            fontSize: 11
+                            chipHeight: 28
+                            padX: 10
+                            onClicked: {
+                                NetworkService.connectWifi(root.wifiPromptSsid, wifiPwInput.text);
+                                wifiPwInput.text = "";
+                                root.wifiPromptSsid = "";
+                            }
+                        }
+
+                        Chip {
+                            icon: "󰅖"
+                            chipHeight: 28
+                            padX: 7
+                            onClicked: {
+                                wifiPwInput.text = "";
+                                root.wifiPromptSsid = "";
+                            }
+                        }
+                    }
+                }
+            }
+
+            // WI-FI: KNOWN NETWORKS & OTHER NETWORKS
+            Column {
+                visible: NetworkService.hasWifiRadio && NetworkService.wifiEnabled
+                width: parent.width
+                spacing: 8
+
+                Text {
+                    visible: NetworkService.knownWifi.length > 0
+                    text: "KNOWN NETWORKS"
+                    font.family: Theme.fontSans
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                    color: Theme.subtext
+                }
+
+                Repeater {
+                    model: NetworkService.knownWifi
+
+                    Card {
+                        required property var modelData
+                        width: parent.width
+                        padX: 10
+                        padY: 8
+
+                        Item {
+                            width: parent.width
+                            height: 26
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.right: kwBtn.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.signal >= 70 ? "󰤨" : (modelData.signal >= 40 ? "󰤥" : "󰤟")
+                                    size: 14
+                                    color: modelData.active ? Theme.accent : Theme.subtext
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 26
+                                    text: modelData.ssid + (modelData.security ? " 󰌾" : "")
+                                    font.family: Theme.fontSans
+                                    font.pixelSize: 12
+                                    font.weight: modelData.active ? Font.Bold : Font.Medium
+                                    color: Theme.text
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Chip {
+                                id: kwBtn
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                label: modelData.active ? "Connected" : "Connect"
+                                active: !!modelData.active
+                                fontSize: 10
+                                chipHeight: 24
+                                padX: 8
+                                onClicked: {
+                                    if (!modelData.active)
+                                        NetworkService.connectWifi(modelData.ssid, "");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    visible: NetworkService.otherWifi.length > 0
+                    text: "OTHER NETWORKS"
+                    font.family: Theme.fontSans
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                    color: Theme.subtext
+                }
+
+                Repeater {
+                    model: NetworkService.otherWifi
+
+                    Card {
+                        required property var modelData
+                        width: parent.width
+                        padX: 10
+                        padY: 8
+
+                        Item {
+                            width: parent.width
+                            height: 26
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.right: owBtn.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.signal >= 70 ? "󰤨" : (modelData.signal >= 40 ? "󰤥" : "󰤟")
+                                    size: 14
+                                    color: Theme.subtext
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 26
+                                    text: modelData.ssid + (modelData.security ? " 󰌾" : "") + " · " + modelData.signal + "%"
+                                    font.family: Theme.fontSans
+                                    font.pixelSize: 11
+                                    color: Theme.text
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Chip {
+                                id: owBtn
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                label: "Connect"
+                                fontSize: 10
+                                chipHeight: 24
+                                padX: 8
+                                onClicked: {
+                                    if (modelData.security && modelData.security !== "--") {
+                                        root.wifiPromptSsid = modelData.ssid;
+                                        wifiPwInput.text = "";
+                                        wifiPwInput.forceActiveFocus();
+                                    } else {
+                                        NetworkService.connectWifi(modelData.ssid, "");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // WIRED / VPN: ACTIVE INTERFACE & PROFILES
+            Column {
+                visible: NetworkService.profiles.length > 0
+                width: parent.width
+                spacing: 7
+
+                Text {
+                    text: "ACTIVE INTERFACE & PROFILES"
+                    font.family: Theme.fontSans
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                    color: Theme.subtext
+                }
+
+                Repeater {
+                    model: NetworkService.profiles
+
+                    Card {
+                        required property var modelData
+                        width: parent.width
+                        padX: 10
+                        padY: 8
+
+                        Item {
+                            width: parent.width
+                            height: 28
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.right: profBtn.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.type.indexOf("ethernet") !== -1 ? "󰈀" : "󰖂"
+                                    size: 15
+                                    color: modelData.active ? Theme.accent : Theme.subtext
+                                }
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 26
+                                    spacing: 0
+
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.name
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: 12
+                                        font.weight: modelData.active ? Font.Bold : Font.Medium
+                                        color: Theme.text
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        text: (modelData.device ? (modelData.device + " · ") : "") + (modelData.active ? "Active" : "Inactive")
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        color: modelData.active ? Theme.accent : Theme.subtext
+                                    }
+                                }
+                            }
+
+                            Chip {
+                                id: profBtn
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                label: modelData.active ? "Disconnect" : "Connect"
+                                active: !!modelData.active
+                                fontSize: 10
+                                chipHeight: 24
+                                padX: 8
+                                onClicked: NetworkService.toggleProfile(modelData.name, !!modelData.active)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // === BLUETOOTH SUBPAGE (Native BluetoothService + Compact Dynamic Empty State) ===
     Column {
         visible: root.page === "bluetooth"
         anchors.fill: parent
         spacing: 10
 
-        Row {
+        Item {
             width: parent.width
-            spacing: 8
+            height: 32
 
-            Chip {
-                icon: "󰅁"
-                label: "Back"
-                chipHeight: 28
-                onClicked: root.page = "main"
-            }
-
-            Text {
+            Row {
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Bluetooth"
-                font.family: Theme.fontFamily
-                font.pixelSize: 15
-                font.weight: Font.Bold
-                color: Theme.text
+                spacing: 8
+
+                Chip {
+                    icon: "󰅁"
+                    label: "Back"
+                    chipHeight: 28
+                    onClicked: root.page = "main"
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Bluetooth"
+                    font.family: Theme.fontSans
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
             }
 
-            Item {
-                width: Math.max(8, parent.width - 230)
-                height: 1
-            }
-
-            Chip {
+            Row {
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                icon: "󰑐"
-                label: HardwareService.btScanning ? "Scanning" : "Scan"
-                active: HardwareService.btScanning
-                chipHeight: 26
-                onClicked: HardwareService.btToggleScan()
-            }
+                spacing: 8
 
-            Switch {
-                anchors.verticalCenter: parent.verticalCenter
-                checked: HardwareService.btPowered
-                onToggled: HardwareService.btTogglePower()
+                Chip {
+                    visible: BluetoothService.hasAdapter && BluetoothService.powered
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon: "󰑐"
+                    label: BluetoothService.scanning ? "Stop Scan" : "Scan"
+                    active: BluetoothService.scanning
+                    chipHeight: 26
+                    fontSize: 11
+                    padX: 8
+                    onClicked: BluetoothService.toggleScan()
+                }
+
+                Switch {
+                    visible: BluetoothService.hasAdapter
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: BluetoothService.powered
+                    onToggled: BluetoothService.togglePower()
+                }
             }
         }
 
-        ListView {
+        Text {
+            visible: BluetoothService.statusMsg !== ""
             width: parent.width
-            height: parent.height - 46
+            text: BluetoothService.statusMsg
+            font.family: Theme.fontSans
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            color: Theme.accent
+            elide: Text.ElideRight
+        }
+
+        // Compact Empty / Disabled / No-Adapter state
+        Card {
+            visible: !BluetoothService.hasAdapter || !BluetoothService.powered || BluetoothService.devices.length === 0
+            width: parent.width
+            padX: 14
+            padY: 18
+
+            Column {
+                width: parent.width
+                spacing: 8
+
+                Icon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: !BluetoothService.hasAdapter ? "󰂲" : (BluetoothService.powered ? "󰂯" : "󰂲")
+                    size: 28
+                    color: Theme.subtext
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: !BluetoothService.hasAdapter
+                        ? "No Bluetooth adapter found"
+                        : (!BluetoothService.powered ? "Bluetooth is turned off" : "No Bluetooth devices found")
+                    font.family: Theme.fontSans
+                    font.pixelSize: 13
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: !BluetoothService.hasAdapter
+                        ? "Check BlueZ service or connect a Bluetooth adapter."
+                        : (!BluetoothService.powered
+                           ? "Enable Bluetooth to connect headphones, controllers, or phones."
+                           : "Put your device in pairing mode and run a 15-second scan.")
+                    font.family: Theme.fontSans
+                    font.pixelSize: 11
+                    color: Theme.subtext
+                }
+
+                Chip {
+                    visible: BluetoothService.hasAdapter
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    icon: BluetoothService.powered ? "󰑐" : "󰂯"
+                    label: BluetoothService.powered ? (BluetoothService.scanning ? "Scanning..." : "Scan for Devices") : "Enable Bluetooth"
+                    active: true
+                    chipHeight: 28
+                    padX: 12
+                    onClicked: {
+                        if (!BluetoothService.powered)
+                            BluetoothService.togglePower();
+                        else
+                            BluetoothService.toggleScan();
+                    }
+                }
+            }
+        }
+
+        // Devices List
+        ListView {
+            visible: BluetoothService.hasAdapter && BluetoothService.powered && BluetoothService.devices.length > 0
+            width: parent.width
+            height: Math.max(60, parent.height - (BluetoothService.statusMsg !== "" ? 64 : 42))
             spacing: 6
             clip: true
-            model: HardwareService.btDevices
+            boundsBehavior: Flickable.StopAtBounds
+            model: BluetoothService.devices
 
             delegate: Card {
                 required property var modelData
@@ -1004,47 +1701,68 @@ PopupSurface {
                 padX: 11
                 padY: 9
 
-                Row {
+                Item {
                     width: parent.width
-                    spacing: 10
+                    height: 36
 
-                    Icon {
+                    Row {
+                        anchors.left: parent.left
+                        anchors.right: btActChip.left
+                        anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.glyph || "󰂯"
-                        size: 16
-                        color: modelData.connected ? Theme.accent : Theme.subtext
-                    }
+                        spacing: 10
 
-                    Column {
-                        width: parent.width - 110
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 1
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 30
+                            height: 30
+                            radius: 15
+                            color: modelData.connected ? Theme.accentTint : Theme.alpha(Theme.surfaceHighest, 0.72)
+                            border.width: 1
+                            border.color: modelData.connected ? Theme.accentBorder : Theme.borderSoft
 
-                        Text {
-                            width: parent.width
-                            text: modelData.name || modelData.mac
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: modelData.connected ? Font.Bold : Font.Medium
-                            color: Theme.text
-                            elide: Text.ElideRight
+                            Icon {
+                                anchors.centerIn: parent
+                                text: modelData.glyph || "󰂯"
+                                size: 14
+                                color: modelData.connected ? Theme.accent : Theme.subtext
+                            }
                         }
 
-                        Text {
-                            text: (modelData.status || "") + (modelData.battery ? (" · " + modelData.battery) : "")
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
-                            color: modelData.connected ? Theme.accent : Theme.subtext
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 42
+                            spacing: 1
+
+                            Text {
+                                width: parent.width
+                                text: modelData.name || modelData.mac
+                                font.family: Theme.fontSans
+                                font.pixelSize: 12
+                                font.weight: modelData.connected ? Font.Bold : Font.Medium
+                                color: Theme.text
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                text: modelData.status + (modelData.battery >= 0 ? (" · 󰁹 " + modelData.battery + "%") : "")
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                color: modelData.connected ? Theme.accent : Theme.subtext
+                            }
                         }
                     }
 
                     Chip {
+                        id: btActChip
+                        anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        label: modelData.connected ? "Disconnect" : "Connect"
+                        label: modelData.connected ? "Disconnect" : (modelData.paired ? "Connect" : "Pair")
                         active: !!modelData.connected
+                        fontSize: 11
                         chipHeight: 26
-                        padX: 8
-                        onClicked: HardwareService.btToggleDevice(modelData.mac)
+                        padX: 9
+                        onClicked: BluetoothService.deviceAction(modelData.mac, !!modelData.connected, !!modelData.paired, modelData.name)
                     }
                 }
             }

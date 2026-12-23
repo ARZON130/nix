@@ -29,6 +29,10 @@ Singleton {
     property string icon: "󰖕"
     property int todayHigh: 0
     property int todayLow: 0
+    property int sunriseSec: 6 * 3600
+    property int sunsetSec: 18 * 3600
+    property string sunriseStr: "06:00"
+    property string sunsetStr: "18:00"
     property string updatedAt: ""
 
     // 3-day upcoming forecast [{day, icon, high, low}]
@@ -46,6 +50,36 @@ Singleton {
 
     function formatTemp(celsius) {
         return root.tempNum(celsius) + (Prefs.weatherUnit === "f" ? "°F" : "°C");
+    }
+
+    function _parseIsoClockSec(isoStr) {
+        if (!isoStr || typeof isoStr !== "string")
+            return -1;
+        const idx = isoStr.indexOf("T");
+        if (idx < 0)
+            return -1;
+        const hm = isoStr.slice(idx + 1).split(":");
+        const h = parseInt(hm[0], 10);
+        const m = parseInt(hm[1], 10);
+        if (isNaN(h) || isNaN(m))
+            return -1;
+        return h * 3600 + m * 60;
+    }
+
+    function solarProgress(dt) {
+        const d = dt || new Date();
+        const nowSec = d.getHours() * 3600 + d.getMinutes() * 60;
+        const rise = root.sunriseSec;
+        const set = root.sunsetSec;
+        if (set > rise) {
+            if (nowSec >= rise && nowSec <= set) {
+                return { isDay: true, frac: Math.max(0, Math.min(1, (nowSec - rise) / (set - rise))) };
+            }
+            const nightLen = (86400 - set) + rise;
+            const elapsed = nowSec > set ? (nowSec - set) : ((86400 - set) + nowSec);
+            return { isDay: false, frac: Math.max(0, Math.min(1, elapsed / Math.max(1, nightLen))) };
+        }
+        return { isDay: d.getHours() >= 6 && d.getHours() < 18, frac: nowSec / 86400.0 };
     }
 
     function wmoInfo(code, day) {
@@ -94,6 +128,20 @@ Singleton {
                     root.todayHigh = Math.round(daily.temperature_2m_max[0]);
                 if (daily.temperature_2m_min && daily.temperature_2m_min.length > 0)
                     root.todayLow = Math.round(daily.temperature_2m_min[0]);
+                if (daily.sunrise && daily.sunrise.length > 0) {
+                    const rs = root._parseIsoClockSec(daily.sunrise[0]);
+                    if (rs >= 0) {
+                        root.sunriseSec = rs;
+                        root.sunriseStr = String(daily.sunrise[0]).slice(11, 16);
+                    }
+                }
+                if (daily.sunset && daily.sunset.length > 0) {
+                    const ss = root._parseIsoClockSec(daily.sunset[0]);
+                    if (ss >= 0) {
+                        root.sunsetSec = ss;
+                        root.sunsetStr = String(daily.sunset[0]).slice(11, 16);
+                    }
+                }
                 for (let i = 1; i < Math.min(4, daily.time.length); i++) {
                     const code = daily.weather_code ? Math.round(daily.weather_code[i] || 0) : 0;
                     days.push({
@@ -126,7 +174,7 @@ Singleton {
         const url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
                   + "&longitude=" + lon
                   + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day"
-                  + "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4";
+                  + "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=4";
         weatherProc.command = [
             "sh", "-c",
             "mkdir -p \"$(dirname \"$1\")\" && out=$(timeout 10 curl -fsSL --max-time 8 \"$2\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s' \"$out\" > \"$1.tmp.$$\" && mv -f \"$1.tmp.$$\" \"$1\" && printf '%s' \"$out\"",

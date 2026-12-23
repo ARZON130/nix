@@ -63,6 +63,8 @@ Singleton {
     readonly property color borderSoft: root.alpha(root.mix(root.outlineVariant, root.primary, 0.22), 0.44)
 
     // Typography & radii helpers
+    readonly property string fontSans: "Adwaita Sans"
+    readonly property string fontMono: Prefs.fontFamily
     readonly property string fontFamily: Prefs.fontFamily
     readonly property string iconFont: "JetBrainsMono Nerd Font Propo"
     readonly property int radius: Prefs.cornerRadius
