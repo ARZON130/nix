@@ -354,6 +354,7 @@ Scope {
         open: root.activePanel === "power"
         onCloseRequested: root.closePanel("power")
         onLockRequested: root.triggerLock()
+        onReloadShellRequested: root.executePaletteAction("reload-shell")
     }
 
     // === Native Quickshell Session Lock Screen (ALWAYS resident for instant & secure lock) ===
@@ -536,6 +537,7 @@ Scope {
 
         function toggle(): void { root.togglePanel("audio"); }
         function toggleBoost(): void { AudioService.toggleBoost(); }
+        function cycle(): void { AudioService.cycleAudioOutput(); }
     }
 
     IpcHandler {

@@ -28,11 +28,12 @@ Singleton {
     property var sinks: []
     property var apps: []
 
-    // Active polling demand (separate flags so switching CC <-> Mixer never cancels polling)
     property bool mixerOpen: false
     property bool ccOpen: false
     readonly property bool mixerActive: root.mixerOpen || root.ccOpen
     property bool dragging: false
+    property double _subStartedAt: 0
+    property int _subQuickExits: 0
 
     readonly property int masterVolumePct: {
         const raw = root.sinkReady ? Math.round((root.defaultSink.audio.volume || 0) * 100) : root.snapMasterVol;
@@ -91,12 +92,58 @@ Singleton {
             root.refresh();
     }
 
+    // Event-driven PipeWire/PulseAudio listener (zero idle polling; folds bursts via 150ms debounce)
+    Process {
+        id: subProc
+        command: [
+            "sh", "-c",
+            "if command -v setpriv >/dev/null 2>&1; then exec setpriv --pdeathsig TERM pactl subscribe; else exec pactl subscribe; fi"
+        ]
+        environment: ({ LC_ALL: "C" })
+        onStarted: {
+            root._subStartedAt = Date.now();
+            eventDebounce.restart();
+        }
+        onExited: {
+            eventDebounce.stop();
+            const fastExit = (Date.now() - root._subStartedAt) < 1000;
+            root._subQuickExits = fastExit ? (root._subQuickExits + 1) : 0;
+            reconnectTimer.interval = Math.min(60000, 2000 * Math.pow(2, Math.max(0, root._subQuickExits - 3)));
+            reconnectTimer.restart();
+        }
+        stdout: SplitParser {
+            onRead: (line) => {
+                if (line.indexOf(" on sink") !== -1
+                    || line.indexOf(" on source") !== -1
+                    || line.indexOf(" on card") !== -1
+                    || line.indexOf(" on server") !== -1) {
+                    if (!root.dragging)
+                        eventDebounce.restart();
+                }
+            }
+        }
+    }
+
     Timer {
-        id: pollTimer
-        interval: 1200
-        repeat: true
-        running: root.mixerActive && !root.dragging
-        onTriggered: root.refresh()
+        id: eventDebounce
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (snapProc.running)
+                eventDebounce.restart();
+            else if (!root.dragging)
+                root.refresh();
+        }
+    }
+
+    Timer {
+        id: reconnectTimer
+        interval: 2000
+        repeat: false
+        onTriggered: {
+            if (!subProc.running)
+                subProc.running = true;
+        }
     }
 
     Timer {
@@ -250,14 +297,64 @@ Singleton {
     }
 
     function setSink(name) {
-        Quickshell.execDetached([root.audioCtl, "set-sink", String(name)]);
+        const target = String(name || "").trim();
+        if (!target)
+            return;
+        Quickshell.execDetached([
+            "sh", "-c",
+            "target=\"$1\"; pactl set-default-sink \"$target\" >/dev/null 2>&1 || exit 0; " +
+            "for sid in $(pactl list short sink-inputs 2>/dev/null | awk '{print $1}'); do " +
+            "  pactl move-sink-input \"$sid\" \"$target\" >/dev/null 2>&1 || true; " +
+            "done",
+            "arzon-set-sink", target
+        ]);
+        postActionRefresh.restart();
+    }
+
+    // Cycle to the next available audio output (filtering out unplugged "not available" ports),
+    // move active streams to the new sink, and show friendly output notification feedback.
+    function cycleAudioOutput() {
+        Quickshell.execDetached([
+            "sh", "-c",
+            "export LC_ALL=C; " +
+            "cur=$(timeout 2 pactl get-default-sink 2>/dev/null || true); " +
+            "sinks=$(timeout 2 pactl -f json list sinks 2>/dev/null || echo '[]'); " +
+            "case \"$sinks\" in '['*) ;; *) exit 0 ;; esac; " +
+            "picked=$(printf '%s' \"$sinks\" | jq -r --arg cur \"$cur\" '" +
+            "  def clean_sink: tostring | gsub(\"\\\\s*\\\\((HDMI|DisplayPort|Analog|Digital)[^)]*\\\\)\"; \"\") | gsub(\"\\\\s+(Analog|Digital) Stereo$\"; \"\") | gsub(\"\\\\s+Digital Surround.*$\"; \"\") | gsub(\"[[:space:]]+\"; \" \") | sub(\"^ \"; \"\") | sub(\" $\"; \"\"); " +
+            "  [.[] | select(((.ports // []) | length == 0) or ([.ports[]? | .availability != \"not available\"] | any))] as $avail | " +
+            "  if ($avail | length) == 0 then \"\" else " +
+            "    (($avail | map(.name) | index($cur)) as $i | if $i != null then ($i + 1) % ($avail | length) else 0 end) as $ni | " +
+            "    $avail[$ni] | .name + \"\\t\" + ((.description // .properties.\"device.description\" // .name) | clean_sink) " +
+            "  end'); " +
+            "[ -n \"$picked\" ] || { command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'Audio' 'Audio Output' 'No available output devices'; exit 0; }; " +
+            "next_name=$(printf '%s' \"$picked\" | cut -f1); " +
+            "next_desc=$(printf '%s' \"$picked\" | cut -f2-); " +
+            "pactl set-default-sink \"$next_name\" >/dev/null 2>&1 || true; " +
+            "for sid in $(pactl list short sink-inputs 2>/dev/null | awk '{print $1}'); do " +
+            "  pactl move-sink-input \"$sid\" \"$next_name\" >/dev/null 2>&1 || true; " +
+            "done; " +
+            "command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'Audio' -h 'string:x-dunst-stack-tag:arzon-audio-output' 'Audio Output' \"$next_desc\" || true"
+        ]);
         postActionRefresh.restart();
     }
 
     function nextSink() {
-        Quickshell.execDetached([root.audioCtl, "next-sink"]);
-        postActionRefresh.restart();
+        root.cycleAudioOutput();
     }
 
-    Component.onCompleted: root.refresh()
+    Component.onCompleted: {
+        root.refresh();
+        subProc.running = true;
+    }
+
+    Component.onDestruction: {
+        reconnectTimer.stop();
+        eventDebounce.stop();
+        postActionRefresh.stop();
+        if (subProc.running)
+            subProc.running = false;
+        if (snapProc.running)
+            snapProc.running = false;
+    }
 }

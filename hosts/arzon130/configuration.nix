@@ -7,6 +7,7 @@
     ../../modules/nixos/gtk-overlay.nix
     ../../modules/nixos/x11-legacy.nix
     ../../modules/nixos/shell.nix
+    ../../modules/nixos/performance.nix
   ];
 
   # Legacy X11 + bspwm session (set to true to re-enable xserver, bspwm, polybar, picom, sxhkd, i3lock & X11 tools)

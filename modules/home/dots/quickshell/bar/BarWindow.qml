@@ -17,8 +17,11 @@ PanelWindow {
     // Auto-hide state ("off" | "smart" | "always"). In default "off" mode, exclusiveZone
     // and bar geometry remain 100% identical to the classic always-visible bar.
     readonly property bool autoHideEnabled: Prefs.barAutoHideMode === "smart" || Prefs.barAutoHideMode === "always"
-    readonly property int myWorkspaceId: HyprService.workspaceOnScreen(bar.targetScreen ? bar.targetScreen.name : "")
+    readonly property string screenName: bar.targetScreen ? bar.targetScreen.name : ""
+    readonly property int myWorkspaceId: HyprService.workspaceOnScreen(bar.screenName)
     readonly property bool workspaceHasWindows: HyprService.toplevelsOnWorkspace(bar.myWorkspaceId).length > 0
+    // True fullscreen on this monitor drops bar input completely (unless a shell popup is explicitly open)
+    readonly property bool underFullscreen: HyprService.fullscreenOnScreen(bar.screenName) && bar.activePanel === ""
     property bool hoverReveal: false
     readonly property bool barAutoHidden: {
         if (!bar.autoHideEnabled)
@@ -114,18 +117,25 @@ PanelWindow {
         return Prefs.barHeight + Prefs.effectiveTopMargin;
     }
 
-    // While hidden in Smart/Always auto-hide, shrink input mask to a 4px screen-edge strip
-    // so clicks on top window titlebars/tabs pass straight through. In "off" mode, full bar mask.
-    mask: Region {
+    // Under true fullscreen (e.g. 180Hz games), apply an empty Region so the bar layer never steals
+    // top-edge clicks or hover even when barAutoHideMode is "off". Otherwise use normal/auto-hide mask.
+    Region {
+        id: noInputRegion
+    }
+
+    Region {
+        id: normalInputRegion
         x: 0
         y: bar.barAutoHidden ? (Prefs.barBottom ? Math.max(0, bar.height - 4) : 0) : 0
         width: bar.width
         height: bar.barAutoHidden ? 4 : bar.height
     }
 
-    // Thin edge trigger & hover tracker active ONLY when auto-hide is enabled
+    mask: bar.underFullscreen ? noInputRegion : normalInputRegion
+
+    // Thin edge trigger & hover tracker active ONLY when auto-hide is enabled and not under fullscreen
     HoverHandler {
-        enabled: bar.autoHideEnabled
+        enabled: bar.autoHideEnabled && !bar.underFullscreen
         onHoveredChanged: {
             bar.hoverReveal = hovered;
             if (!hovered)

@@ -264,6 +264,8 @@ PanelWindow {
             if (low.indexOf("shellipc settings") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Arzon Settings Hub" };
             if (low.indexOf("shellipc control") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Control Center" };
             if (low.indexOf("shellipc bluetooth") !== -1) return { cat: "Quickshell & UI", desc: "Open Bluetooth Panel" };
+            if (low.indexOf("shellipc audio-cycle") !== -1) return { cat: "Media & Audio", desc: "Cycle Audio Output Device" };
+            if (low.indexOf("windowpop") !== -1 || low.indexOf("window-pop") !== -1) return { cat: "Windows & Layout", desc: "Pop Window Out (Float & Pin)" };
             if (low.indexOf("shellipc themes") !== -1) return { cat: "Quickshell & UI", desc: "Open Theme Settings" };
             if (low.indexOf("shellipc power") !== -1) return { cat: "Lock & System", desc: "Toggle Power & Session Menu" };
             if (low.indexOf("shellipc lock") !== -1) return { cat: "Lock & System", desc: "Lock Screen (Quickshell PAM)" };

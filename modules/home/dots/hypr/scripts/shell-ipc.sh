@@ -92,6 +92,13 @@ case "$cmd" in
     exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-audio "$@"
     ;;
 
+  audio-cycle)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call audio cycle; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/audio-ctl.sh" next-sink
+    ;;
+
   media|music)
     if [ "$SHELL_MODE" = "quickshell" ] && qs_call media toggle; then
       exit 0

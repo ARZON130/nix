@@ -20,11 +20,104 @@ Singleton {
         return root.monitors.length > 0 && root.monitors[0] ? root.monitors[0].name : "";
     }
 
+    property int _fsRev: 0
+
     readonly property bool activeFullscreen: {
+        void root._fsRev;
         const t = Hyprland.activeToplevel;
         if (!t || !t.lastIpcObject)
             return false;
         return !!t.lastIpcObject.fullscreen;
+    }
+
+    // Per-monitor true fullscreen check (bit 2 of Hyprland's fullscreen mode, excluding maximized mode 1).
+    // Respects special workspaces covering a normal workspace on the same monitor.
+    function fullscreenOnScreen(screenName) {
+        void root._fsRev;
+        const name = String(screenName || "");
+        if (!name)
+            return false;
+        let mon = null;
+        for (let i = 0; i < root.monitors.length; i++) {
+            const m = root.monitors[i];
+            if (m && m.name === name) {
+                mon = m;
+                break;
+            }
+        }
+        if (!mon)
+            return false;
+
+        const ipc = mon.lastIpcObject || {};
+        const special = ipc.specialWorkspace;
+        const specialName = (special && special.name) ? String(special.name) : "";
+        if (specialName !== "") {
+            for (let s = 0; s < root.toplevels.length; s++) {
+                const st = root.toplevels[s];
+                if (!st) continue;
+                const sws = st.workspace || (st.lastIpcObject ? st.lastIpcObject.workspace : null);
+                if (!sws || String(sws.name || "") !== specialName)
+                    continue;
+                const stipc = st.lastIpcObject || {};
+                if ((Number(stipc.fullscreen) & 2) !== 0)
+                    return true;
+            }
+            return false;
+        }
+
+        const ws = mon.activeWorkspace;
+        if (!ws)
+            return false;
+        const wsId = ws.id;
+        for (let k = 0; k < root.toplevels.length; k++) {
+            const t = root.toplevels[k];
+            if (!t) continue;
+            const tid = t.workspace ? t.workspace.id : (t.lastIpcObject && t.lastIpcObject.workspace ? t.lastIpcObject.workspace.id : 0);
+            if (tid !== wsId)
+                continue;
+            const tipc = t.lastIpcObject || {};
+            if ((Number(tipc.fullscreen) & 2) !== 0)
+                return true;
+        }
+        return false;
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            switch (event.name) {
+            case "fullscreen":
+            case "openwindow":
+            case "closewindow":
+            case "movewindowv2":
+            case "activewindowv2":
+            case "workspacev2":
+            case "focusedmonv2":
+            case "activespecial":
+            case "activespecialv2":
+                fsRefreshTimer.restart();
+                break;
+            }
+        }
+    }
+
+    Timer {
+        id: fsRefreshTimer
+        interval: 80
+        repeat: false
+        onTriggered: {
+            Hyprland.refreshMonitors();
+            Hyprland.refreshWorkspaces();
+            Hyprland.refreshToplevels();
+            fsSettleTimer.restart();
+        }
+    }
+
+    Timer {
+        id: fsSettleTimer
+        interval: 160
+        repeat: false
+        onTriggered: root._fsRev += 1
     }
 
     function toplevelsOnWorkspace(wsId) {
