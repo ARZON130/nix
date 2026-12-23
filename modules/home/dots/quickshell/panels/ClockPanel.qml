@@ -258,7 +258,7 @@ PopupSurface {
                                 spacing: 2
 
                                 Text {
-                                    text: WeatherService.loaded ? (WeatherService.tempC + "°C") : (WeatherService.errorMsg || "--°C")
+                                    text: WeatherService.loaded ? WeatherService.formatTemp(WeatherService.tempC) : (WeatherService.errorMsg || (Prefs.weatherUnit === "f" ? "--°F" : "--°C"))
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 24
                                     font.weight: Font.Bold
@@ -279,7 +279,7 @@ PopupSurface {
 
                                 Text {
                                     horizontalAlignment: Text.AlignRight
-                                    text: WeatherService.loaded ? ("↑" + WeatherService.todayHigh + "° ↓" + WeatherService.todayLow + "°") : ""
+                                    text: WeatherService.loaded ? ("↑" + WeatherService.tempNum(WeatherService.todayHigh) + "° ↓" + WeatherService.tempNum(WeatherService.todayLow) + "°") : ""
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.DemiBold
@@ -340,7 +340,7 @@ PopupSurface {
 
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: modelData.high + "°/" + modelData.low + "°"
+                                                text: WeatherService.tempNum(modelData.high) + "°/" + WeatherService.tempNum(modelData.low) + "°"
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: 11
                                                 color: Theme.text

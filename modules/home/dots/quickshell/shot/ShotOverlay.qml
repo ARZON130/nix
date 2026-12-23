@@ -24,6 +24,22 @@ Item {
 
     // Freeze ALL active monitors in parallel via grim -o <name> -l 0, opening only after PNGs exist on disk
     function begin() {
+        if (freezeProc.running || root.open || delayBeginTimer.running)
+            return;
+        if (Prefs.screenshotDelay > 0) {
+            Quickshell.execDetached([
+                "sh", "-c",
+                "command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'Screenshot' \"Capturing in ${1}s...\" || true",
+                "arzon-shot-delay", String(Prefs.screenshotDelay)
+            ]);
+            delayBeginTimer.interval = Prefs.screenshotDelay * 1000;
+            delayBeginTimer.restart();
+            return;
+        }
+        root._beginNow();
+    }
+
+    function _beginNow() {
         if (freezeProc.running || root.open)
             return;
 
@@ -72,16 +88,52 @@ Item {
 
     // Instant automatic fullscreen screenshot on focused monitor (saves + copies without opening overlay)
     function instantFullscreen() {
+        if (delayInstantTimer.running)
+            return;
+        if (Prefs.screenshotDelay > 0) {
+            Quickshell.execDetached([
+                "sh", "-c",
+                "command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'Screenshot' \"Fullscreen capture in ${1}s...\" || true",
+                "arzon-shot-delay", String(Prefs.screenshotDelay)
+            ]);
+            delayInstantTimer.interval = Prefs.screenshotDelay * 1000;
+            delayInstantTimer.restart();
+            return;
+        }
+        root._instantFullscreenNow();
+    }
+
+    function _instantFullscreenNow() {
         const mon = HyprService.focusedMonitorName;
         const dir = Prefs.screenshotDir;
+        const cp = Prefs.screenshotCopy ? "1" : "0";
+        const sv = Prefs.screenshotSave ? "1" : "0";
         Quickshell.execDetached([
             "sh", "-c",
-            "mkdir -p \"$2\" && out=\"$2/$(date '+%Y-%m-%d_%H-%M-%S').png\" && " +
-            "(if [ -n \"$1\" ]; then grim -o \"$1\" \"$out\"; else grim \"$out\"; fi) && " +
-            "(command -v wl-copy >/dev/null 2>&1 && wl-copy < \"$out\" || true) && " +
-            "(command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'Screenshot saved' \"Copied & saved · $out\" || true)",
-            "arzon-shot-instant", mon, dir
+            "mon=\"$1\"; dir=\"$2\"; cp_f=\"$3\"; sv_f=\"$4\"; " +
+            "tmp=\"/tmp/arzon-shot-instant-$$.png\"; " +
+            "(if [ -n \"$mon\" ]; then grim -o \"$mon\" \"$tmp\"; else grim \"$tmp\"; fi) && " +
+            "dst=''; " +
+            "if [ \"$sv_f\" = '1' ]; then mkdir -p \"$dir\" && dst=\"$dir/$(date '+%Y-%m-%d_%H-%M-%S').png\" && cp -f \"$tmp\" \"$dst\"; fi; " +
+            "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy < \"$tmp\" || true; fi; " +
+            "msg=''; [ \"$cp_f\" = '1' ] && msg='Copied to clipboard'; " +
+            "[ -n \"$dst\" ] && msg=\"${msg:+${msg} · }$dst\"; " +
+            "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'Screenshot saved' \"$msg\" || true; " +
+            "rm -f \"$tmp\"",
+            "arzon-shot-instant", mon, dir, cp, sv
         ]);
+    }
+
+    Timer {
+        id: delayBeginTimer
+        repeat: false
+        onTriggered: root._beginNow()
+    }
+
+    Timer {
+        id: delayInstantTimer
+        repeat: false
+        onTriggered: root._instantFullscreenNow()
     }
 
     function closeOverlay() {

@@ -18,10 +18,31 @@ PopupSurface {
     signal openAudioMixer()
     signal openMediaPlayer()
     signal openPowerMenu()
+    signal openDropZone()
+
+    readonly property int kdcContentHeight: {
+        let h = 30 + 10 + 36 + 10; // header + drop zone button + spacings
+        if (KdeConnectService.statusMsg !== "")
+            h += 24;
+        const devs = KdeConnectService.devices || [];
+        if (devs.length === 0) {
+            h += 172;
+        } else {
+            const shown = Math.min(3, devs.length);
+            for (let i = 0; i < shown; i++) {
+                h += (devs[i] && devs[i].reachable ? 132 : 58);
+                if (i > 0)
+                    h += 8;
+            }
+        }
+        return h;
+    }
 
     align: "right"
     panelWidth: 400
-    panelHeight: 620
+    panelHeight: root.page === "kdeconnect"
+        ? Math.min(580, root.kdcContentHeight + 32)
+        : (root.page === "huion" ? 390 : 620)
     layerNamespace: "arzon-qs-cc"
 
     onOpenChanged: {
@@ -1087,6 +1108,21 @@ PopupSurface {
             elide: Text.ElideRight
         }
 
+        // Prominent floating Phone Drop Zone launcher
+        Chip {
+            width: parent.width
+            icon: "󰕒"
+            label: "Open Drop Zone"
+            active: true
+            fontSize: 12
+            chipHeight: 34
+            padX: 12
+            onClicked: {
+                root.closeRequested();
+                root.openDropZone();
+            }
+        }
+
         // Empty / unavailable state
         Card {
             visible: KdeConnectService.devices.length === 0
@@ -1141,7 +1177,7 @@ PopupSurface {
         ListView {
             visible: KdeConnectService.devices.length > 0
             width: parent.width
-            height: parent.height - (KdeConnectService.statusMsg !== "" ? 64 : 44)
+            height: Math.max(58, parent.height - (KdeConnectService.statusMsg !== "" ? 108 : 84))
             spacing: 8
             clip: true
             boundsBehavior: Flickable.StopAtBounds

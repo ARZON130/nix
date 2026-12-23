@@ -61,12 +61,13 @@ Singleton {
     readonly property int radiusSm: Math.max(4, Prefs.cornerRadius - 4)
     readonly property int radiusPill: 999
 
-    // Centralized Material 3 / Lucid motion timing & easing curves
-    readonly property int animFast: 130
-    readonly property int animNormal: 210
-    readonly property int animEnter: 300
-    readonly property int animExit: 190
-    readonly property int animSlow: 340
+    // Centralized Material 3 / Lucid motion timing & easing curves (scaled by Prefs.animSpeed)
+    readonly property real animScale: Prefs.animSpeed === "off" ? 0.0 : (Prefs.animSpeed === "fast" ? 0.55 : 1.0)
+    readonly property int animFast: Math.round(130 * root.animScale)
+    readonly property int animNormal: Math.round(210 * root.animScale)
+    readonly property int animEnter: Math.round(300 * root.animScale)
+    readonly property int animExit: Math.round(190 * root.animScale)
+    readonly property int animSlow: Math.round(340 * root.animScale)
     readonly property var curveEnter: [0.05, 0.7, 0.1, 1, 1, 1]
     readonly property var curveExit: [0.4, 0, 0.2, 1, 1, 1]
     readonly property var curveStandard: [0.2, 0, 0, 1, 1, 1]

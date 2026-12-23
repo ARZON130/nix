@@ -109,39 +109,62 @@ PanelWindow {
 
         Pill {
             id: launcherPill
-            horizontalPadding: (Prefs.barLogoMode === "image" && Prefs.barLogoImagePath !== "") ? 8 : 11
+            horizontalPadding: 0
             interactive: true
             onClicked: bar.launcherRequested()
             onRightClicked: Prefs.cycleBarStyle()
 
             readonly property bool useCustomImg: Prefs.barLogoMode === "image" && Prefs.barLogoImagePath !== ""
 
-            Rectangle {
-                visible: launcherPill.useCustomImg && customLogoImg.status === Image.Ready
-                width: 20
-                height: 20
-                radius: 6
-                color: "transparent"
-                clip: true
+            // Symmetric square container matching Prefs.barHeight so Islands, Capsule and Full
+            // always form a true circular/symmetric pill with both glyph and image dead-center.
+            Item {
+                id: launcherInner
+                readonly property int boxSize: Prefs.barHeight
+                readonly property int imgSize: Math.max(16, Math.round(Prefs.barHeight * 0.56))
+                readonly property int glyphPx: Math.max(13, Math.round(Prefs.barHeight * 0.44))
+                width: boxSize
+                height: boxSize
 
-                Image {
-                    id: customLogoImg
-                    anchors.fill: parent
-                    source: launcherPill.useCustomImg ? ("file://" + Prefs.barLogoImagePath) : ""
-                    sourceSize.width: 48
-                    sourceSize.height: 48
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    cache: true
-                    smooth: true
+                Rectangle {
+                    anchors.centerIn: parent
+                    visible: launcherPill.useCustomImg && customLogoImg.status === Image.Ready
+                    width: launcherInner.imgSize
+                    height: launcherInner.imgSize
+                    radius: Math.max(4, Math.round(launcherInner.imgSize * 0.30))
+                    color: "transparent"
+                    clip: true
+
+                    Image {
+                        id: customLogoImg
+                        anchors.centerIn: parent
+                        width: parent.width
+                        height: parent.height
+                        source: launcherPill.useCustomImg ? ("file://" + Prefs.barLogoImagePath) : ""
+                        sourceSize.width: 48
+                        sourceSize.height: 48
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        cache: true
+                        smooth: true
+                    }
                 }
-            }
 
-            Icon {
-                visible: !launcherPill.useCustomImg || customLogoImg.status !== Image.Ready
-                text: Prefs.barLogoIcon || ""
-                size: 16
-                color: Theme.accent
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: parent.height
+                    visible: !launcherPill.useCustomImg || customLogoImg.status !== Image.Ready
+                    text: Prefs.barLogoIcon || ""
+                    font.family: Theme.iconFont
+                    font.pixelSize: launcherInner.glyphPx
+                    color: Theme.accent
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: launcherInner.glyphPx
+                    renderType: Text.QtRendering
+                }
             }
         }
 
@@ -153,6 +176,7 @@ PanelWindow {
 
         ActiveWindowPill {
             id: activeWinPill
+            visible: Prefs.showBarActiveWindow
         }
     }
 
@@ -180,12 +204,14 @@ PanelWindow {
 
         MediaPill {
             id: mediaPill
+            visible: Prefs.showBarMedia
             active: bar.activePanel === "media"
             onOpenMedia: bar.mediaRequested(bar.makeAnchor(mediaPill, rightGroup))
         }
 
         NotifPill {
             id: notifPill
+            visible: Prefs.showBarNotif
             active: bar.activePanel === "notif"
             onOpenNotifs: bar.notifRequested(bar.makeAnchor(notifPill, rightGroup))
         }

@@ -306,15 +306,15 @@ Scope {
                 MultiEffect {
                     anchors.fill: parent
                     source: secWall
-                    visible: secWall.status === Image.Ready
-                    blurEnabled: true
-                    blur: 0.75
+                    visible: secWall.status === Image.Ready && Prefs.lockBlur > 0
+                    blurEnabled: Prefs.lockBlur > 0
+                    blur: Math.max(0, Math.min(1, Prefs.lockBlur / 100.0))
                     blurMax: 48
                 }
 
                 Rectangle {
                     anchors.fill: parent
-                    color: Theme.alpha(Theme.surface, 0.62)
+                    color: Theme.alpha(Theme.surface, 0.24 + (Prefs.lockBlur / 100.0) * 0.50)
                 }
 
                 Column {
@@ -404,9 +404,9 @@ Scope {
                 MultiEffect {
                     anchors.fill: parent
                     source: lockWall
-                    visible: lockWall.status === Image.Ready
-                    blurEnabled: true
-                    blur: 0.72
+                    visible: lockWall.status === Image.Ready && Prefs.lockBlur > 0
+                    blurEnabled: Prefs.lockBlur > 0
+                    blur: Math.max(0, Math.min(1, Prefs.lockBlur / 100.0))
                     blurMax: 48
                     opacity: root.expanded ? 1.0 : 0.0
                     Behavior on opacity { NumberAnimation { duration: root.expanded ? 360 : 180; easing.type: Easing.OutCubic } }
@@ -415,7 +415,7 @@ Scope {
                 // Dynamic Material 3 dark glass scrim over blurred wallpaper
                 Rectangle {
                     anchors.fill: parent
-                    color: Theme.alpha(Theme.mix(Theme.surface, Theme.primaryContainer, 0.14), 0.60)
+                    color: Theme.alpha(Theme.mix(Theme.surface, Theme.primaryContainer, 0.14), 0.22 + (Prefs.lockBlur / 100.0) * 0.52)
                     opacity: root.expanded ? 1.0 : 0.0
                     Behavior on opacity { NumberAnimation { duration: root.expanded ? 340 : 180; easing.type: Easing.OutCubic } }
                 }
@@ -703,9 +703,9 @@ Scope {
                             }
                         }
 
-                        // Discrete Now Playing pill (only shown when music is actively playing)
+                        // Discrete Now Playing pill (controlled by Prefs.lockShowMedia)
                         Rectangle {
-                            visible: MediaService.hasPlayer && MediaService.playing
+                            visible: Prefs.lockShowMedia && MediaService.hasPlayer && MediaService.playing
                             anchors.horizontalCenter: parent.horizontalCenter
                             height: 44
                             width: Math.min(336, Math.max(200, lockMediaRow.implicitWidth + 24))

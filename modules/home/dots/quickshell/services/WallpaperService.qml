@@ -54,12 +54,15 @@ Singleton {
         const clean = (imgPath || "").trim();
         if (!clean)
             return;
+        const tr = (Prefs.wallpaperTransition === "wipe" || Prefs.wallpaperTransition === "grow"
+                 || Prefs.wallpaperTransition === "fade" || Prefs.wallpaperTransition === "center")
+                 ? Prefs.wallpaperTransition : "grow";
         root.activePath = clean;
         Quickshell.execDetached([
             "sh", "-c",
-            "if command -v awww >/dev/null 2>&1; then awww img \"$1\" --transition-type grow --transition-duration 0.6; " +
-            "elif command -v swww >/dev/null 2>&1; then swww img \"$1\" --transition-type grow --transition-duration 0.6; fi",
-            "arzon-wp-apply", clean
+            "if command -v awww >/dev/null 2>&1; then awww img \"$1\" --transition-type \"$2\" --transition-duration 0.6; " +
+            "elif command -v swww >/dev/null 2>&1; then swww img \"$1\" --transition-type \"$2\" --transition-duration 0.6; fi",
+            "arzon-wp-apply", clean, tr
         ]);
         ThemeBridge.applyWallpaper(clean);
     }

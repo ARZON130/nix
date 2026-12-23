@@ -26,7 +26,12 @@ Pill {
 
     readonly property string dateStr: {
         const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         const d = root.now;
+        if (Prefs.clockDateFormat === "d_mmm")
+            return d.getDate() + " " + months[d.getMonth()];
+        if (Prefs.clockDateFormat === "dmy")
+            return root.pad2(d.getDate()) + "/" + root.pad2(d.getMonth() + 1) + "/" + d.getFullYear();
         return days[d.getDay()] + " " + root.pad2(d.getDate()) + "/" + root.pad2(d.getMonth() + 1);
     }
 

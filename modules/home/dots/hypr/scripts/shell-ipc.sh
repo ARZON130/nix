@@ -194,6 +194,13 @@ case "$cmd" in
     exec "$EWW_SCRIPTS/control-ctl.sh" "$@"
     ;;
 
+  dropzone)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call kdeconnect dropzone; then
+      exit 0
+    fi
+    exec "$EWW_SCRIPTS/phone-dropzone-launch.sh" "$@"
+    ;;
+
   kdeconnect|send-file)
     if [ "$SHELL_MODE" = "quickshell" ] && qs_call kdeconnect toggle; then
       exit 0

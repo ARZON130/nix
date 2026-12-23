@@ -24,16 +24,28 @@ Singleton {
         barLogoIcon: "",
         barLogoImagePath: "",
         workspaceCount: 6,
+        showBarActiveWindow: true,
+        showBarMedia: true,
+        showBarNotif: true,
         blurAmount: 0.22,
         cornerRadius: 14,
+        hyprGapsIn: 7,
+        hyprGapsOut: 15,
+        hyprBorderSize: 2,
+        animSpeed: "smooth",
+        lockBlur: 72,
+        lockShowMedia: true,
         fontFamily: "Iosevka Nerd Font",
         clock24h: true,
         clockSeconds: true,
-        weatherCity: "Sao Luis, MA",
+        clockDateFormat: "ddd_dm",
+        weatherUnit: "c",
+        weatherCity: "São Luís, MA",
         weatherLat: -2.5307,
         weatherLon: -44.3068,
         launcherMode: "classic",
         wallpaperViewMode: "carousel",
+        wallpaperTransition: "grow",
         dynamicFolders: true,
         notifMode: "popups",
         soundNotif: true,
@@ -52,7 +64,13 @@ Singleton {
         widgetNotes: false,
         widgetNotesText: "",
         screenshotCopy: true,
-        screenshotSave: true
+        screenshotSave: true,
+        screenshotDelay: 0,
+        recFps: 60,
+        recAudioSystem: true,
+        recAudioMic: false,
+        kdeBindTarget: "dropzone",
+        autoPauseFullscreen: true
     })
 
     readonly property var defaultWidgetGeoms: ({
@@ -76,16 +94,27 @@ Singleton {
     property string barLogoIcon: ""
     property string barLogoImagePath: ""
     property int workspaceCount: 6            // 1..10 fixed workspaces shown on bar
+    property bool showBarActiveWindow: true
+    property bool showBarMedia: true
+    property bool showBarNotif: true
 
-    // Glass, typography & shape
+    // Glass, typography, Hyprland window geometry & lock screen
     property real blurAmount: 0.22            // 0.0 (opaque) .. 1.0 (heavy glass)
     property int cornerRadius: 14
+    property int hyprGapsIn: 7
+    property int hyprGapsOut: 15
+    property int hyprBorderSize: 2
+    property string animSpeed: "smooth"       // "smooth" | "fast" | "off"
+    property int lockBlur: 72                 // 0..100 lock screen blur & dim intensity
+    property bool lockShowMedia: true
     property string fontFamily: "Iosevka Nerd Font"
 
     // Clock & Weather (Clock popup: Today + Calendar)
     property bool clock24h: true
     property bool clockSeconds: true
-    property string weatherCity: "Sao Luis, MA"
+    property string clockDateFormat: "ddd_dm" // "ddd_dm" | "d_mmm" | "dmy"
+    property string weatherUnit: "c"          // "c" | "f"
+    property string weatherCity: "São Luís, MA"
     property real weatherLat: -2.5307
     property real weatherLon: -44.3068
 
@@ -93,6 +122,7 @@ Singleton {
     property string launcherMode: "classic"
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
     property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
+    property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
 
     // Dynamic Nautilus folder icon tinting
     property bool dynamicFolders: true
@@ -130,10 +160,19 @@ Singleton {
         notes:       { x: 616, y: 230, w: 280, h: 196 }
     })
 
-    // Screenshot preferences
+    // Screenshot & Screen Recording preferences
     property string screenshotDir: homeDir + "/Pictures/Screenshots"
     property bool screenshotCopy: true
     property bool screenshotSave: true
+    property int screenshotDelay: 0                 // 0 | 3 | 5 seconds
+    property int recFps: 60                         // 30 | 60
+    property bool recAudioSystem: true
+    property bool recAudioMic: false
+    property string recDir: homeDir + "/Videos/Recordings"
+
+    // KDE Connect shortcut target & Gaming/Performance
+    property string kdeBindTarget: "dropzone"       // "dropzone" | "controlcenter"
+    property bool autoPauseFullscreen: true
 
     readonly property bool barIslands: root.barStyle === "islands"
     readonly property bool barCapsule: root.barStyle === "capsule"
@@ -234,6 +273,24 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function resetAll() {
+        for (const k in root.defaults) {
+            if (root[k] !== undefined)
+                root[k] = root.defaults[k];
+        }
+        root.screenshotDir = root.homeDir + "/Pictures/Screenshots";
+        root.recDir = root.homeDir + "/Videos/Recordings";
+        root.wallpaperDir = root.homeDir + "/Pictures/Wallpapers";
+        root.appBoostMap = ({});
+        root.resetWidgetPositions();
+        Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", String(root.cornerRadius)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", String(root.hyprGapsIn)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", String(root.hyprGapsOut)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "general:border_size", String(root.hyprBorderSize)]);
+        Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", "true"]);
+        saveDebounce.restart();
+    }
+
     function cycleBarStyle() {
         const order = ["islands", "capsule", "full"];
         const idx = order.indexOf(root.barStyle);
@@ -251,17 +308,29 @@ Singleton {
             barLogoIcon: root.barLogoIcon,
             barLogoImagePath: root.barLogoImagePath,
             workspaceCount: root.workspaceCount,
+            showBarActiveWindow: root.showBarActiveWindow,
+            showBarMedia: root.showBarMedia,
+            showBarNotif: root.showBarNotif,
             blurAmount: root.blurAmount,
             cornerRadius: root.cornerRadius,
+            hyprGapsIn: root.hyprGapsIn,
+            hyprGapsOut: root.hyprGapsOut,
+            hyprBorderSize: root.hyprBorderSize,
+            animSpeed: root.animSpeed,
+            lockBlur: root.lockBlur,
+            lockShowMedia: root.lockShowMedia,
             fontFamily: root.fontFamily,
             clock24h: root.clock24h,
             clockSeconds: root.clockSeconds,
+            clockDateFormat: root.clockDateFormat,
+            weatherUnit: root.weatherUnit,
             weatherCity: root.weatherCity,
             weatherLat: root.weatherLat,
             weatherLon: root.weatherLon,
             launcherMode: root.launcherMode,
             wallpaperDir: root.wallpaperDir,
             wallpaperViewMode: root.wallpaperViewMode,
+            wallpaperTransition: root.wallpaperTransition,
             dynamicFolders: root.dynamicFolders,
             notifMode: root.notifMode,
             soundNotif: root.soundNotif,
@@ -283,7 +352,14 @@ Singleton {
             widgetPositions: root.widgetPositions,
             screenshotDir: root.screenshotDir,
             screenshotCopy: root.screenshotCopy,
-            screenshotSave: root.screenshotSave
+            screenshotSave: root.screenshotSave,
+            screenshotDelay: root.screenshotDelay,
+            recFps: root.recFps,
+            recAudioSystem: root.recAudioSystem,
+            recAudioMic: root.recAudioMic,
+            recDir: root.recDir,
+            kdeBindTarget: root.kdeBindTarget,
+            autoPauseFullscreen: root.autoPauseFullscreen
         }, null, 2) + "\n";
     }
 
@@ -308,16 +384,38 @@ Singleton {
             root.barLogoImagePath = obj.barLogoImagePath.trim();
         if (typeof obj.workspaceCount === "number")
             root.workspaceCount = Math.max(1, Math.min(10, Math.round(obj.workspaceCount)));
+        if (typeof obj.showBarActiveWindow === "boolean")
+            root.showBarActiveWindow = obj.showBarActiveWindow;
+        if (typeof obj.showBarMedia === "boolean")
+            root.showBarMedia = obj.showBarMedia;
+        if (typeof obj.showBarNotif === "boolean")
+            root.showBarNotif = obj.showBarNotif;
         if (typeof obj.blurAmount === "number")
             root.blurAmount = Math.max(0, Math.min(1, obj.blurAmount));
         if (typeof obj.cornerRadius === "number")
             root.cornerRadius = Math.max(0, Math.min(22, Math.round(obj.cornerRadius)));
+        if (typeof obj.hyprGapsIn === "number")
+            root.hyprGapsIn = Math.max(0, Math.min(24, Math.round(obj.hyprGapsIn)));
+        if (typeof obj.hyprGapsOut === "number")
+            root.hyprGapsOut = Math.max(0, Math.min(40, Math.round(obj.hyprGapsOut)));
+        if (typeof obj.hyprBorderSize === "number")
+            root.hyprBorderSize = Math.max(0, Math.min(6, Math.round(obj.hyprBorderSize)));
+        if (obj.animSpeed === "smooth" || obj.animSpeed === "fast" || obj.animSpeed === "off")
+            root.animSpeed = obj.animSpeed;
+        if (typeof obj.lockBlur === "number")
+            root.lockBlur = Math.max(0, Math.min(100, Math.round(obj.lockBlur)));
+        if (typeof obj.lockShowMedia === "boolean")
+            root.lockShowMedia = obj.lockShowMedia;
         if (typeof obj.fontFamily === "string" && obj.fontFamily.trim() !== "")
             root.fontFamily = obj.fontFamily.trim();
         if (typeof obj.clock24h === "boolean")
             root.clock24h = obj.clock24h;
         if (typeof obj.clockSeconds === "boolean")
             root.clockSeconds = obj.clockSeconds;
+        if (obj.clockDateFormat === "ddd_dm" || obj.clockDateFormat === "d_mmm" || obj.clockDateFormat === "dmy")
+            root.clockDateFormat = obj.clockDateFormat;
+        if (obj.weatherUnit === "c" || obj.weatherUnit === "f")
+            root.weatherUnit = obj.weatherUnit;
         if (typeof obj.weatherCity === "string" && obj.weatherCity.trim() !== "")
             root.weatherCity = obj.weatherCity.trim();
         if (typeof obj.weatherLat === "number")
@@ -330,6 +428,8 @@ Singleton {
             root.wallpaperDir = obj.wallpaperDir.trim();
         if (obj.wallpaperViewMode === "carousel" || obj.wallpaperViewMode === "grid" || obj.wallpaperViewMode === "list")
             root.wallpaperViewMode = obj.wallpaperViewMode;
+        if (obj.wallpaperTransition === "wipe" || obj.wallpaperTransition === "grow" || obj.wallpaperTransition === "fade" || obj.wallpaperTransition === "center")
+            root.wallpaperTransition = obj.wallpaperTransition;
         if (typeof obj.dynamicFolders === "boolean")
             root.dynamicFolders = obj.dynamicFolders;
         if (obj.notifMode === "popups" || obj.notifMode === "panel" || obj.notifMode === "dnd")
@@ -396,6 +496,20 @@ Singleton {
             root.screenshotCopy = obj.screenshotCopy;
         if (typeof obj.screenshotSave === "boolean")
             root.screenshotSave = obj.screenshotSave;
+        if (obj.screenshotDelay === 0 || obj.screenshotDelay === 3 || obj.screenshotDelay === 5)
+            root.screenshotDelay = obj.screenshotDelay;
+        if (obj.recFps === 30 || obj.recFps === 60)
+            root.recFps = obj.recFps;
+        if (typeof obj.recAudioSystem === "boolean")
+            root.recAudioSystem = obj.recAudioSystem;
+        if (typeof obj.recAudioMic === "boolean")
+            root.recAudioMic = obj.recAudioMic;
+        if (typeof obj.recDir === "string" && obj.recDir.trim() !== "")
+            root.recDir = obj.recDir.trim();
+        if (obj.kdeBindTarget === "dropzone" || obj.kdeBindTarget === "controlcenter")
+            root.kdeBindTarget = obj.kdeBindTarget;
+        if (typeof obj.autoPauseFullscreen === "boolean")
+            root.autoPauseFullscreen = obj.autoPauseFullscreen;
     }
 
     Timer {

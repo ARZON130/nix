@@ -10,10 +10,16 @@ Singleton {
     id: root
 
     property bool activeOpen: false
+    property bool dropZoneOpen: false
     property bool available: true
     property bool busy: false
+    property bool sending: false
     property string statusMsg: ""
     property var devices: []       // [{ id, name, reachable, paired, battery }]
+
+    signal transferStatus(string state, string message)
+
+    readonly property bool pollingActive: root.activeOpen || root.dropZoneOpen
 
     readonly property int onlineCount: {
         let c = 0;
@@ -40,8 +46,8 @@ Singleton {
         return "";
     }
 
-    onActiveOpenChanged: {
-        if (root.activeOpen)
+    onPollingActiveChanged: {
+        if (root.pollingActive)
             root.refresh(false);
     }
 
@@ -49,7 +55,7 @@ Singleton {
         id: pollTimer
         interval: 4000
         repeat: true
-        running: root.activeOpen
+        running: root.pollingActive
         onTriggered: root.refresh(false)
     }
 
@@ -123,6 +129,203 @@ Singleton {
                 }
             }
         }
+    }
+
+    Process {
+        id: transferProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.sending = false;
+                const raw = text.trim();
+                if (!raw)
+                    return;
+                const lines = raw.split(/\r?\n/);
+                const last = lines[lines.length - 1];
+                try {
+                    const o = JSON.parse(last);
+                    const msg = String(o.msg || (o.ok ? "Sent" : "Transfer failed"));
+                    root.setStatus(msg);
+                    root.transferStatus(o.ok ? "ok" : "error", msg);
+                } catch (e) {
+                    root.transferStatus("error", "Transfer failed");
+                }
+            }
+        }
+    }
+
+    function _decodeFileUrl(u) {
+        let s = String(u || "").trim();
+        if (s.indexOf("file://") === 0) {
+            s = s.slice(7);
+            try { s = decodeURIComponent(s); } catch (e) {}
+        }
+        return s;
+    }
+
+    function shareUrls(urls) {
+        if (transferProc.running) {
+            root.transferStatus("error", "Another transfer is in progress");
+            return;
+        }
+        const id = root.firstOnlineId;
+        const name = root.activeDeviceName || "Phone";
+        if (!id) {
+            root.setStatus("No connected device");
+            root.transferStatus("error", "Disconnected · No device found");
+            return;
+        }
+        const items = [];
+        for (let i = 0; i < urls.length; i++) {
+            const raw = String(urls[i] || "").trim();
+            if (!raw) continue;
+            if (raw.indexOf("http://") === 0 || raw.indexOf("https://") === 0)
+                items.push(raw);
+            else
+                items.push(root._decodeFileUrl(raw));
+        }
+        if (items.length === 0) {
+            root.transferStatus("error", "Nothing valid to send");
+            return;
+        }
+        root.sending = true;
+        root.transferStatus("sending", items.length === 1 ? "Sending 1 item..." : ("Sending " + items.length + " items..."));
+        const args = [
+            "sh", "-c",
+            "id=\"$1\"; name=\"$2\"; shift 2; sent=0; first=''; " +
+            "for item in \"$@\"; do " +
+            "  [ -n \"$item\" ] || continue; " +
+            "  if timeout 20 kdeconnect-cli -d \"$id\" --share \"$item\" >/dev/null 2>&1; then " +
+            "    sent=$((sent + 1)); [ -z \"$first\" ] && first=\"$(basename \"$item\")\"; " +
+            "  fi; " +
+            "done; " +
+            "if [ \"$sent\" -gt 0 ]; then " +
+            "  lbl=\"$first\"; [ \"$sent\" -gt 1 ] && lbl=\"${sent} items\"; " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" \"$lbl\" || true; " +
+            "  jq -cn --arg m \"Sent ${lbl} to ${name}\" '{ok:true, msg:$m}'; " +
+            "else " +
+            "  jq -cn --arg m \"Failed to send to ${name}\" '{ok:false, msg:$m}'; " +
+            "fi",
+            "arzon-kdc-urls", id, name
+        ].concat(items);
+        transferProc.command = args;
+        transferProc.running = true;
+    }
+
+    function shareText(textPayload) {
+        if (transferProc.running) {
+            root.transferStatus("error", "Another transfer is in progress");
+            return;
+        }
+        const clean = String(textPayload || "").trim();
+        if (!clean) {
+            root.transferStatus("error", "Dropped text is empty");
+            return;
+        }
+        // Check if plain text actually contains file:// URIs
+        const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0 && l.indexOf("#") !== 0);
+        if (lines.length > 0 && lines.every((l) => l.indexOf("file://") === 0)) {
+            root.shareUrls(lines);
+            return;
+        }
+        if (/^https?:\/\/\S+$/i.test(clean)) {
+            root.shareUrls([clean]);
+            return;
+        }
+        const id = root.firstOnlineId;
+        const name = root.activeDeviceName || "Phone";
+        if (!id) {
+            root.setStatus("No connected device");
+            root.transferStatus("error", "Disconnected · No device found");
+            return;
+        }
+        root.sending = true;
+        root.transferStatus("sending", "Sending text...");
+        transferProc.command = [
+            "sh", "-c",
+            "id=\"$1\"; name=\"$2\"; txt=\"$3\"; " +
+            "if timeout 15 kdeconnect-cli -d \"$id\" --share-text \"$txt\" >/dev/null 2>&1; then " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Shared text' || true; " +
+            "  jq -cn --arg m \"Sent text to ${name}\" '{ok:true, msg:$m}'; " +
+            "else " +
+            "  jq -cn --arg m \"Failed to send text to ${name}\" '{ok:false, msg:$m}'; " +
+            "fi",
+            "arzon-kdc-text", id, name, clean
+        ];
+        transferProc.running = true;
+    }
+
+    function sendCopiedFromClipboard() {
+        if (transferProc.running) {
+            root.transferStatus("error", "Another transfer is in progress");
+            return;
+        }
+        const id = root.firstOnlineId;
+        const name = root.activeDeviceName || "Phone";
+        if (!id) {
+            root.setStatus("No connected device");
+            root.transferStatus("error", "Disconnected · No device found");
+            return;
+        }
+        root.sending = true;
+        root.transferStatus("sending", "Inspecting clipboard...");
+        transferProc.command = [
+            "sh", "-c",
+            "id=\"$1\"; name=\"$2\"; " +
+            "if ! command -v wl-paste >/dev/null 2>&1; then jq -cn '{ok:false, msg:\"wl-paste not installed\"}'; exit 0; fi; " +
+            "types=$(timeout 2 wl-paste --list-types 2>/dev/null || true); " +
+            "if printf '%s\\n' \"$types\" | grep -qx 'text/uri-list'; then " +
+            "  raw=$(timeout 2 wl-paste -t text/uri-list 2>/dev/null || true); " +
+            "  sent=0; first=''; " +
+            "  while IFS= read -r line; do " +
+            "    line=$(printf '%s' \"$line\" | tr -d '\\r'); " +
+            "    [ -n \"$line\" ] || continue; case \"$line\" in '#'*) continue ;; esac; " +
+            "    p=\"$line\"; " +
+            "    case \"$p\" in file://*) " +
+            "      p=\"${p#file://}\"; " +
+            "      if command -v python3 >/dev/null 2>&1; then p=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.unquote(sys.argv[1]))' \"$p\"); fi ;; " +
+            "    esac; " +
+            "    if [ -e \"$p\" ] && timeout 20 kdeconnect-cli -d \"$id\" --share \"$p\" >/dev/null 2>&1; then " +
+            "      sent=$((sent + 1)); [ -z \"$first\" ] && first=$(basename \"$p\"); " +
+            "    fi; " +
+            "  done <<EOF\n$raw\nEOF\n" +
+            "  if [ \"$sent\" -gt 0 ]; then " +
+            "    lbl=\"$first\"; [ \"$sent\" -gt 1 ] && lbl=\"${sent} files\"; " +
+            "    command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" \"$lbl\" || true; " +
+            "    jq -cn --arg m \"Sent ${lbl} to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "  fi; " +
+            "fi; " +
+            "for mime in image/png image/jpeg image/webp; do " +
+            "  if printf '%s\\n' \"$types\" | grep -qx \"$mime\"; then " +
+            "    ext=\"${mime#image/}\"; tmp=\"/tmp/arzon-kdc-clip-$(date +%s).${ext}\"; " +
+            "    if timeout 3 wl-paste -t \"$mime\" > \"$tmp\" 2>/dev/null && [ -s \"$tmp\" ]; then " +
+            "      if timeout 20 kdeconnect-cli -d \"$id\" --share \"$tmp\" >/dev/null 2>&1; then " +
+            "        (sleep 10 && rm -f \"$tmp\") >/dev/null 2>&1 & " +
+            "        command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Clipboard image' || true; " +
+            "        jq -cn --arg m \"Sent image to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "      fi; " +
+            "    fi; rm -f \"$tmp\"; " +
+            "  fi; " +
+            "done; " +
+            "txt=$(timeout 2 wl-paste --no-newline 2>/dev/null || true); " +
+            "if [ -n \"$txt\" ]; then " +
+            "  case \"$txt\" in " +
+            "    http://*|https://*) " +
+            "      if timeout 15 kdeconnect-cli -d \"$id\" --share \"$txt\" >/dev/null 2>&1; then " +
+            "        command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Shared link' || true; " +
+            "        jq -cn --arg m \"Sent link to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "      fi ;; " +
+            "    *) " +
+            "      if timeout 15 kdeconnect-cli -d \"$id\" --share-text \"$txt\" >/dev/null 2>&1; then " +
+            "        command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Shared text' || true; " +
+            "        jq -cn --arg m \"Sent text to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "      fi ;; " +
+            "  esac; " +
+            "  jq -cn --arg m \"Failed to send clipboard to ${name}\" '{ok:false, msg:$m}'; exit 0; " +
+            "fi; " +
+            "jq -cn '{ok:false, msg:\"Clipboard is empty\"}'",
+            "arzon-kdc-clip", id, name
+        ];
+        transferProc.running = true;
     }
 
     function sendFiles(deviceId, deviceName) {

@@ -37,6 +37,17 @@ Singleton {
     // Reminders [{id, text, done}]
     property var reminders: []
 
+    function tempNum(celsius) {
+        const c = Number(celsius) || 0;
+        if (Prefs.weatherUnit === "f")
+            return Math.round(c * 9.0 / 5.0 + 32.0);
+        return Math.round(c);
+    }
+
+    function formatTemp(celsius) {
+        return root.tempNum(celsius) + (Prefs.weatherUnit === "f" ? "°F" : "°C");
+    }
+
     function wmoInfo(code, day) {
         if (code === 0) return { label: day ? "Clear Sky" : "Clear Night", icon: day ? "󰖙" : "󰖔" };
         if (code === 1 || code === 2) return { label: "Partly Cloudy", icon: day ? "󰖕" : "󰼱" };

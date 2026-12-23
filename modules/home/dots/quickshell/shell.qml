@@ -20,7 +20,7 @@ ShellRoot {
 
     property bool barEnabled: true
     // Single active overlay/popup coordination:
-    // "" | "control" | "audio" | "media" | "clock" | "notif" | "power" | "drawer" | "overview" | "edit"
+    // "" | "control" | "audio" | "media" | "clock" | "notif" | "power" | "dropzone" | "drawer" | "overview" | "edit"
     property string activePanel: ""
     property var lastAnchorScreen: null
 
@@ -107,6 +107,10 @@ ShellRoot {
     }
 
     function triggerLauncher() {
+        if (Prefs.launcherMode === "dock-drawer") {
+            root.openDrawerMode("apps");
+            return;
+        }
         root.closeAllPanels();
         Quickshell.execDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/launcher.rasi"]);
     }
@@ -172,6 +176,13 @@ ShellRoot {
         onOpenAudioMixer: root.openPanel("audio")
         onOpenMediaPlayer: root.openPanel("media")
         onOpenPowerMenu: root.openPanel("power")
+        onOpenDropZone: root.openPanel("dropzone")
+    }
+
+    PhoneDropZone {
+        id: phoneDropZone
+        open: root.activePanel === "dropzone"
+        onCloseRequested: root.closePanel("dropzone")
     }
 
     AudioMixerPanel {
@@ -246,6 +257,11 @@ ShellRoot {
         onRunInstantShot: shotOverlay.instantFullscreen()
         onOpenAudioMixer: root.openPanel("audio")
         onOpenMediaPlayer: root.openPanel("media")
+        onOpenDropZone: {
+            settingsHub.open = false;
+            root.openPanel("dropzone");
+        }
+        onTestLockScreen: root.triggerLock()
     }
 
     // === Central IPC Targets (one handler per shell, not per monitor) ===
@@ -283,6 +299,10 @@ ShellRoot {
         target: "kdeconnect"
 
         function toggle(): void {
+            if (Prefs.kdeBindTarget === "dropzone") {
+                root.togglePanel("dropzone");
+                return;
+            }
             if (root.activePanel === "control" && controlCenter.page === "kdeconnect") {
                 root.closeAllPanels();
                 return;
@@ -294,6 +314,10 @@ ShellRoot {
         function open(): void {
             controlCenter.page = "kdeconnect";
             root.openPanel("control");
+        }
+
+        function dropzone(): void {
+            root.togglePanel("dropzone");
         }
 
         function sendFile(): void {
@@ -411,8 +435,20 @@ ShellRoot {
         }
         function openPage(p: string): void {
             root.closeAllPanels();
-            if (p === "appearance" || p === "bar" || p === "launcher" || p === "widgets" || p === "weather" || p === "hardware" || p === "shot" || p === "keybinds")
-                settingsHub.page = p;
+            const map = {
+                "appearance": "appearance",
+                "launcher": "appearance",
+                "bar": "bar",
+                "widgets": "widgets",
+                "weather": "widgets",
+                "capture": "capture",
+                "shot": "capture",
+                "devices": "devices",
+                "hardware": "devices",
+                "keybinds": "keybinds"
+            };
+            if (map[p])
+                settingsHub.page = map[p];
             settingsHub.open = true;
         }
     }

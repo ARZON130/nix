@@ -52,7 +52,7 @@ Singleton {
     property string huionRotation: "0"
     property bool drawingMode: false
     property bool recOn: false
-    property string recSub: "Ready · 60fps"
+    property string recSub: "Ready · " + Prefs.recFps + "fps"
     property int recSeconds: 0
     property real _recStartEpoch: 0
     readonly property string recElapsed: root.formatRecTime(root.recSeconds)
@@ -113,7 +113,7 @@ Singleton {
             root.refreshNotifs();
     }
 
-    readonly property bool gamingQuiet: HyprService.activeFullscreen || root.gameMode
+    readonly property bool gamingQuiet: (Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || root.gameMode
 
     Timer {
         id: hwTimer
@@ -301,7 +301,7 @@ Singleton {
                     root.recOn = false;
                     root.recSeconds = 0;
                     root._recStartEpoch = 0;
-                    root.recSub = "Ready · 60fps";
+                    root.recSub = "Ready · " + Prefs.recFps + "fps";
                 }
                 if (root._recBooted && active !== wasRec) {
                     if (active)
@@ -339,7 +339,7 @@ Singleton {
                     root.drawingMode = !!o.drawing_mode;
                     if (!o.rec_on) {
                         root.recOn = false;
-                        root.recSub = o.rec_sub || "Ready · 60fps";
+                        root.recSub = "Ready · " + Prefs.recFps + "fps";
                     } else if (!root.recOn) {
                         root.refreshRecording();
                     }
@@ -496,13 +496,60 @@ Singleton {
     }
 
     function toggleRecording() {
-        Quickshell.execDetached([root.controlCtl, "rec-toggle"]);
+        if (root.recOn) {
+            root.stopRecording();
+            return;
+        }
+        const fps = (Prefs.recFps === 30 || Prefs.recFps === 60) ? Prefs.recFps : 60;
+        const dir = Prefs.recDir || (root.homeDir + "/Videos/Recordings");
+        const mon = HyprService.focusedMonitorName || "DP-2";
+        const audioSpec = (Prefs.recAudioSystem && Prefs.recAudioMic)
+            ? "default_output|default_input"
+            : (Prefs.recAudioSystem ? "default_output" : (Prefs.recAudioMic ? "default_input" : ""));
+        Quickshell.execDetached([
+            "sh", "-c",
+            "mon=\"$1\"; fps=\"$2\"; dir=\"$3\"; aud=\"$4\"; " +
+            "if ! command -v gpu-screen-recorder >/dev/null 2>&1; then " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording error' 'gpu-screen-recorder is not installed'; exit 0; " +
+            "fi; " +
+            "mkdir -p \"$dir\"; out=\"$dir/rec_$(date +%Y-%m-%d_%H-%M-%S).mp4\"; " +
+            "if [ -n \"$aud\" ]; then " +
+            "  setsid -f gpu-screen-recorder -w \"$mon\" -f \"$fps\" -a \"$aud\" -c mp4 -o \"$out\" </dev/null >/tmp/arzon-replay-gsr.log 2>&1; " +
+            "else " +
+            "  setsid -f gpu-screen-recorder -w \"$mon\" -f \"$fps\" -c mp4 -o \"$out\" </dev/null >/tmp/arzon-replay-gsr.log 2>&1; " +
+            "fi; " +
+            "sleep 0.35; " +
+            "pid=$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true); " +
+            "if [ -n \"$pid\" ]; then " +
+            "  printf '%s\\n' \"$pid\" > /tmp/arzon-replay-gsr.pid; " +
+            "  date +%s > /tmp/arzon-replay-gsr.start; " +
+            "  printf '%s\\n' \"$out\" > /tmp/arzon-replay-gsr.out; " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Recording 'Recording started' \"${mon} @ ${fps}fps · saving to $dir\"; " +
+            "else " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording error' 'Failed to start gpu-screen-recorder'; " +
+            "fi",
+            "arzon-qs-rec", mon, String(fps), dir, audioSpec
+        ]);
         recCheckSoonTimer.restart();
         postActionTimer.restart();
     }
 
     function stopRecording() {
-        Quickshell.execDetached([root.replayCtl, "stop"]);
+        Quickshell.execDetached([
+            "sh", "-c",
+            "pid=''; [ -r /tmp/arzon-replay-gsr.pid ] && read -r pid < /tmp/arzon-replay-gsr.pid; " +
+            "[ -z \"$pid\" ] && pid=$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true); " +
+            "out=''; [ -r /tmp/arzon-replay-gsr.out ] && read -r out < /tmp/arzon-replay-gsr.out; " +
+            "if [ -n \"$pid\" ]; then " +
+            "  kill -INT \"$pid\" 2>/dev/null || true; " +
+            "  i=0; while [ \"$i\" -lt 30 ] && kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; " +
+            "  kill -0 \"$pid\" 2>/dev/null && kill -TERM \"$pid\" 2>/dev/null || true; " +
+            "fi; " +
+            "rm -f /tmp/arzon-replay-gsr.pid /tmp/arzon-replay-gsr.start /tmp/arzon-replay-gsr.out; " +
+            "if [ -n \"$out\" ] && [ -s \"$out\" ]; then " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording saved' \"Saved $(basename \"$out\")\"; " +
+            "fi"
+        ]);
         recCheckSoonTimer.restart();
         postActionTimer.restart();
     }
@@ -518,7 +565,28 @@ Singleton {
     }
 
     function toggleGameMode() {
-        Quickshell.execDetached([root.controlCtl, "gamemode-toggle"]);
+        const enable = !root.gameMode;
+        root.gameMode = enable;
+        if (enable) {
+            Quickshell.execDetached(["sh", "-c", "touch /tmp/arzon-gamemode-active"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", "0"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "decoration:shadow:enabled", "0"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "decoration:blur:enabled", "0"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", "0"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", "0"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", "0"]);
+            Quickshell.execDetached(["sh", "-c", "command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused true >/dev/null 2>&1 || true"]);
+        } else {
+            Quickshell.execDetached(["sh", "-c", "rm -f /tmp/arzon-gamemode-active"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "animations:enabled", Prefs.animSpeed === "off" ? "0" : "1"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "decoration:shadow:enabled", "1"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "decoration:blur:enabled", "1"]);
+            Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_in", String(Prefs.hyprGapsIn)]);
+            Quickshell.execDetached(["hyprctl", "keyword", "general:gaps_out", String(Prefs.hyprGapsOut)]);
+            Quickshell.execDetached(["hyprctl", "keyword", "decoration:rounding", String(Prefs.cornerRadius)]);
+            const pauseDunst = (Prefs.notifMode === "panel" || Prefs.notifMode === "dnd") ? "true" : "false";
+            Quickshell.execDetached(["sh", "-c", "command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused \"$1\" >/dev/null 2>&1 || true", "arzon-gm", pauseDunst]);
+        }
         postActionTimer.restart();
     }
 

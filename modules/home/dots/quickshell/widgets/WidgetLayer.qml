@@ -39,7 +39,7 @@ PanelWindow {
     }
 
     // Keep hardware telemetry active while desktop System Monitor widget is visible (paused in fullscreen / Game Mode)
-    readonly property bool sysVisible: root.visible && Prefs.widgetSystem && !HyprService.activeFullscreen && !HardwareService.gameMode
+    readonly property bool sysVisible: root.visible && Prefs.widgetSystem && !(Prefs.autoPauseFullscreen && HyprService.activeFullscreen) && !HardwareService.gameMode
     onSysVisibleChanged: HardwareService.sysWidgetActive = root.sysVisible
     Component.onCompleted: HardwareService.sysWidgetActive = root.sysVisible
     Component.onDestruction: HardwareService.sysWidgetActive = false
@@ -301,7 +301,7 @@ PanelWindow {
                     spacing: 2
 
                     Text {
-                        text: WeatherService.loaded ? (WeatherService.tempC + "°C") : "--°C"
+                        text: WeatherService.loaded ? WeatherService.formatTemp(WeatherService.tempC) : (Prefs.weatherUnit === "f" ? "--°F" : "--°C")
                         font.family: Theme.fontFamily
                         font.pixelSize: weatherCard.tempPx
                         font.weight: Font.Bold
@@ -322,7 +322,7 @@ PanelWindow {
             Text {
                 visible: WeatherService.loaded
                 width: parent.width
-                text: "↑" + WeatherService.todayHigh + "°  ↓" + WeatherService.todayLow + "°  ·  󰖎 " + WeatherService.humidity + "%"
+                text: "↑" + WeatherService.tempNum(WeatherService.todayHigh) + "°  ↓" + WeatherService.tempNum(WeatherService.todayLow) + "°  ·  󰖎 " + WeatherService.humidity + "%"
                 font.family: Theme.fontFamily
                 font.pixelSize: weatherCard.subPx
                 color: Theme.subtext
