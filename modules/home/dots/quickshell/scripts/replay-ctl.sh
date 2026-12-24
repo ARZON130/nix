@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # AMD VA-API Screen Recorder manager (gpu-screen-recorder on DP-2 @ 60fps + PipeWire default audio).
 # Saves continuous MP4 recordings to ~/Videos/Recordings/rec_YYYY-MM-DD_HH-MM-SS.mp4.
-# Commands: start | stop | toggle | rec-start | rec-stop | rec-toggle | status | elapsed | waybar | waybar-click
+# Commands: start | stop | toggle | rec-start | rec-stop | rec-toggle | status | elapsed
 set -u
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EWW_CFG="${ARZON_EWW_WL_CFG:-$HOME/.config/eww-wayland}"
-[ -d "$EWW_CFG" ] || EWW_CFG="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 REC_DIR="$HOME/Videos/Recordings"
 PID_FILE="/tmp/arzon-replay-gsr.pid"
@@ -58,16 +54,6 @@ elapsed_mmss() {
   printf '%02d:%02d' "$mins" "$secs"
 }
 
-refresh_ui() {
-  rm -f "$CONTROL_CACHE_FILE"
-  if command -v eww >/dev/null 2>&1; then
-    setsid -f bash -c '
-      out="$("'"$EWW_CFG"'/scripts/control-info.sh" 2>/dev/null || true)"
-      [ -n "$out" ] && timeout 2 eww -c "'"$EWW_CFG"'" update "control_data=${out}" >/dev/null 2>&1 || true
-    ' </dev/null >/dev/null 2>&1 || true
-  fi
-}
-
 stop_record() {
   local pid="" out_file=""
   if pid="$(get_pid)"; then
@@ -89,18 +75,18 @@ stop_record() {
       notify low "Recording stopped" "Screen recording stopped"
     fi
   fi
-  refresh_ui
+  rm -f "$CONTROL_CACHE_FILE"
 }
 
 start_record() {
   if get_pid >/dev/null; then
     notify low "Recording" "Already recording (${REC_OUT} @ ${REC_FPS}fps)"
-    refresh_ui
+    rm -f "$CONTROL_CACHE_FILE"
     return 0
   fi
   if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
     notify normal "Recording error" "gpu-screen-recorder is not installed — run nh os switch."
-    refresh_ui
+    rm -f "$CONTROL_CACHE_FILE"
     return 1
   fi
   mkdir -p "$REC_DIR"
@@ -121,10 +107,10 @@ start_record() {
   else
     rm -f "$PID_FILE" "$START_FILE" "$REC_OUT_FILE"
     notify normal "Recording error" "Failed to start gpu-screen-recorder (see /tmp/arzon-replay-gsr.log)"
-    refresh_ui
+    rm -f "$CONTROL_CACHE_FILE"
     return 1
   fi
-  refresh_ui
+  rm -f "$CONTROL_CACHE_FILE"
 }
 
 case "${1:-status}" in
@@ -134,7 +120,7 @@ case "${1:-status}" in
   stop|rec-stop)
     stop_record
     ;;
-  toggle|rec-toggle|waybar-click)
+  toggle|rec-toggle)
     if get_pid >/dev/null; then
       stop_record
     else
@@ -154,13 +140,6 @@ case "${1:-status}" in
       printf 'on\n'
     else
       printf 'off\n'
-    fi
-    ;;
-  waybar)
-    if get_pid >/dev/null; then
-      printf '{"text":"<span font=\x27JetBrainsMono Nerd Font Propo 11\x27 foreground=\x27#e2342a\x27>●</span> REC","class":"active recording"}\n'
-    else
-      printf '{"text":"","class":"inactive"}\n'
     fi
     ;;
 esac

@@ -6,24 +6,19 @@ import Quickshell.Io
 import ".."
 
 // Hardware gauges (CPU, RAM, Disk, GPU/Temp), Control Center state (Brightness, Night Light,
-// Huion Drawing Mode, Recording, Bluetooth) and Dunst Notifications/DND bridge.
+// Huion Drawing Mode, Recording) and native NotificationService bridge.
 Singleton {
     id: root
 
     readonly property string homeDir: Quickshell.env("HOME")
-    readonly property string ewwScripts: homeDir + "/.config/eww-wayland/scripts"
-    readonly property string controlCtl: ewwScripts + "/control-ctl.sh"
-    readonly property string huionCtl: Quickshell.shellPath("scripts/huion-ctl.sh")
-    readonly property string controlInfo: ewwScripts + "/control-info.sh"
-    readonly property string btInfoScript: ewwScripts + "/bt-info.sh"
-    readonly property string btCtlScript: ewwScripts + "/bt-ctl.sh"
-    readonly property string notifCtlScript: ewwScripts + "/notif-ctl.sh"
-    readonly property string replayCtl: ewwScripts + "/replay-ctl.sh"
-    readonly property string clipboardScript: ewwScripts + "/clipboard-picker.sh"
+    readonly property string qsScripts: Quickshell.shellPath("scripts")
+    readonly property string controlCtl: qsScripts + "/control-ctl.sh"
+    readonly property string huionCtl: qsScripts + "/huion-ctl.sh"
+    readonly property string controlInfo: qsScripts + "/control-info.sh"
+    readonly property string clipboardScript: qsScripts + "/clipboard-picker.sh"
 
     // Demand flags (only poll heavy telemetry while panels or desktop system widget are open!)
     property bool ccOpen: false
-    property bool btOpen: false
     property bool notifOpen: false
     property bool sysWidgetActive: false
     property bool draggingBrightness: false
@@ -71,15 +66,7 @@ Singleton {
         return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
     }
 
-    // Bluetooth subpage
-    property bool btAvailable: true
-    property bool btPowered: false
-    property bool btScanning: false
-    property int btConnectedCount: 0
-    property string btActiveName: "Off"
-    property var btDevices: []
-
-    // Notifications & DND (backed directly by native NotificationService; zero dunstctl polling)
+    // Notifications & DND (backed directly by native NotificationService)
     readonly property bool dndPaused: NotificationService.isDnd
     readonly property int notifCount: NotificationService.count
     readonly property var notifications: NotificationService.history
@@ -100,11 +87,6 @@ Singleton {
         }
     }
 
-    onBtOpenChanged: {
-        if (root.btOpen)
-            root.refreshBluetooth();
-    }
-
     readonly property bool gamingQuiet: (Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || root.gameMode
 
     Timer {
@@ -117,15 +99,6 @@ Singleton {
             if (root.ccOpen)
                 root.refreshControl();
         }
-    }
-
-    // Legacy Bluetooth polling disabled (handled strictly on-demand by BluetoothService)
-    Timer {
-        id: btTimer
-        interval: 2500
-        repeat: true
-        running: false
-        onTriggered: root.refreshBluetooth()
     }
 
     // Lightweight recording state monitor (throttled when idle/gaming; paused on LockScreen)
@@ -168,13 +141,11 @@ Singleton {
         onTriggered: {
             root.refreshControl();
             root.refreshRecording();
-            if (root.btOpen)
-                root.refreshBluetooth();
         }
     }
 
     // Hardware gauges: direct live read of /proc/stat, /proc/meminfo (MemTotal - MemAvailable),
-    // df /, hwmon CPU temp, and AMD sysfs / nvidia-smi GPU telemetry (never reads stale Eww cache).
+    // df /, hwmon CPU temp, and AMD sysfs / nvidia-smi GPU telemetry.
     Process {
         id: hwProc
         command: [
@@ -338,40 +309,12 @@ Singleton {
         }
     }
 
-    // Bluetooth info
-    Process {
-        id: btProc
-        command: [root.btInfoScript]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const raw = text.trim();
-                if (!raw)
-                    return;
-                try {
-                    const o = JSON.parse(raw);
-                    root.btAvailable = (o.available !== false);
-                    root.btPowered = !!o.powered;
-                    root.btScanning = !!o.scanning;
-                    root.btConnectedCount = o.connected_count || 0;
-                    root.btActiveName = o.active_name || (root.btPowered ? "On" : "Off");
-                    if (Array.isArray(o.devices))
-                        root.btDevices = o.devices;
-                } catch (e) {
-                }
-            }
-        }
-    }
-
     function refreshHardware() {
         if (!hwProc.running) hwProc.running = true;
     }
 
     function refreshControl() {
         if (!ctrlProc.running) ctrlProc.running = true;
-    }
-
-    function refreshBluetooth() {
-        if (!btProc.running) btProc.running = true;
     }
 
     function refreshRecording() {
@@ -562,21 +505,6 @@ Singleton {
 
     function removeNotif(uid) {
         NotificationService.removeHistory(uid);
-    }
-
-    function btTogglePower() {
-        Quickshell.execDetached([root.btCtlScript, "power-toggle"]);
-        postActionTimer.restart();
-    }
-
-    function btToggleScan() {
-        Quickshell.execDetached([root.btCtlScript, "scan-toggle"]);
-        postActionTimer.restart();
-    }
-
-    function btToggleDevice(mac) {
-        Quickshell.execDetached([root.btCtlScript, "toggle-device", String(mac)]);
-        postActionTimer.restart();
     }
 
     function powerAction(act) {

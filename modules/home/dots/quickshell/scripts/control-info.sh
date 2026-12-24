@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# Fast Wayland/Hyprland telemetry poller for Control Center, Hub, and Power popups.
-# - Returns cached JSON in < 3 ms when no dependent popup is open.
-# - Consolidates 4 Hyprland queries into 1 single `hyprctl --batch` + 1 `jq -s` pass.
-# - Uses pure /proc/uptime, 1-call nmcli wifi detection, and TTL-cached KDE Connect lookup.
+# Fast Wayland/Hyprland telemetry poller for Quickshell Control Center & HardwareService.
+# Consolidates Hyprland queries into 1 single `hyprctl --batch` + 1 `jq -rs` pass,
+# reads pure /proc/uptime, 1-call nmcli wifi detection, and TTL-cached KDE Connect lookup.
 set -u
 export LC_TIME=en_US.UTF-8
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
-OPEN_WIN_FILE="/tmp/arzon-open-win"
-CONTROL_PAGE_FILE="/tmp/arzon-control-page"
 CACHE_FILE="/tmp/arzon-wl-cache-control.json"
 PHONE_CACHE_FILE="/tmp/arzon-wl-cache-phone"
 GAMEMODE_FILE="/tmp/arzon-gamemode-active"
@@ -18,21 +15,6 @@ DRAWING_MODE_FILE="/tmp/arzon-drawing-mode"
 KEEPAWAKE_FILE="/tmp/arzon-keep-awake"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
 NIGHTLIGHT_FILE="$STATE_DIR/nightlight"
-
-open_win=""
-[ -r "$OPEN_WIN_FILE" ] && IFS= read -r open_win < "$OPEN_WIN_FILE"
-case "$open_win" in
-  arzon-control|arzon-settings|arzon-power) ;;
-  *)
-    if [ -s "$CACHE_FILE" ]; then
-      cat "$CACHE_FILE"
-      exit 0
-    fi
-    ;;
-esac
-
-control_page="home"
-[ -r "$CONTROL_PAGE_FILE" ] && IFS= read -r control_page < "$CONTROL_PAGE_FILE"
 
 # === Single-Call Batched Hyprland Query (6 queries -> 1 IPC + 1 jq) ===
 hdmi_state="missing"
@@ -89,7 +71,7 @@ if [ -f "$GAMEMODE_FILE" ] || [ "$anim_enabled" = "0" ]; then
 fi
 [ "$game_mode" = true ] && game_mode_sub="Active (No FX + DND)" || game_mode_sub="Off (Normal)"
 
-# === Keep Awake (Caffeine / hypridle) & Screen Recording ===
+# === Keep Awake & Screen Recording ===
 keep_awake=false
 [ -f "$KEEPAWAKE_FILE" ] && keep_awake=true
 
@@ -180,14 +162,14 @@ fi
 drawing_mode=false
 [ -f "$DRAWING_MODE_FILE" ] && [ "$huion_on" = true ] && drawing_mode=true
 
-# === KDE Connect Phone Status (20s TTL cache; bypassed on Share subpage) ===
+# === KDE Connect Phone Status (20s TTL cache) ===
 phone_connected=false
 phone_name="Phone"
 phone_status="No phone connected"
 kc_name=""
 now_sec="$(printf '%(%s)T' -1)"
 phone_cache_fresh=false
-if [ "$control_page" != "share" ] && [ -r "$PHONE_CACHE_FILE" ]; then
+if [ -r "$PHONE_CACHE_FILE" ]; then
   IFS='|' read -r p_ts p_val < "$PHONE_CACHE_FILE" || true
   case "$p_ts" in
     ''|*[!0-9]*) ;;
@@ -209,12 +191,6 @@ if [ -n "$kc_name" ]; then
   phone_connected=true
   phone_name="$kc_name"
   phone_status="Connected · ${kc_name}"
-fi
-
-# === Notifications (Dunst DND) ===
-dnd=false
-if command -v dunstctl >/dev/null 2>&1; then
-  [ "$(timeout 1 dunstctl is-paused 2>/dev/null || echo false)" = "true" ] && dnd=true
 fi
 
 # === Wi-Fi (1-call nmcli fast path) ===
@@ -288,7 +264,6 @@ out="$(jq -cn \
   --argjson phone_connected "$phone_connected" \
   --arg phone_name "${phone_name:0:22}" \
   --arg phone_status "${phone_status:0:28}" \
-  --argjson dnd "$dnd" \
   --argjson wifi_on "$wifi_on" \
   --arg wifi_label "${wifi_label:0:18}" \
   --argjson net_online "$net_online" \
@@ -318,7 +293,6 @@ out="$(jq -cn \
     phone_connected:$phone_connected,
     phone_name:$phone_name,
     phone_status:$phone_status,
-    dnd:$dnd,
     wifi_on:$wifi_on,
     wifi_label:$wifi_label,
     net_online:$net_online,

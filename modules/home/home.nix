@@ -4,7 +4,6 @@
   # === Imports & User Identity ===
   imports = [
     ./packages.nix
-    ./x11-legacy.nix
     ./quickshell.nix
   ];
 
@@ -107,7 +106,7 @@
     };
   };
 
-  # === Media Player (mpv + MPRIS for Waybar & arzon-media) ===
+  # === Media Player (mpv + MPRIS for Quickshell MediaService) ===
   programs.mpv = {
     enable = true;
     scripts = [ pkgs.mpvScripts.mpris ];
@@ -134,14 +133,9 @@
 
   # === Dotfiles (Out-of-Store Symlinks) ===
   # Link directly to the repository so dotfile edits apply live without rebuilding.
-  # Note: .config/eww stays always active because eww-wayland imports ../eww/eww.scss
-  # and calls shared scripts in ~/.config/eww/scripts/.
   home.file = {
     ".config/alacritty".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/alacritty";
-
-    ".config/dunst".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/dunst";
 
     ".config/fastfetch".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/fastfetch";
@@ -149,20 +143,11 @@
     ".config/hypr".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/hypr";
 
-    ".config/eww".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/eww";
-
-    ".config/eww-wayland".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/eww-wayland";
-
     ".config/rofi".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/rofi";
 
     ".config/wal".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/wal";
-
-    ".config/waybar".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/waybar";
 
     ".local/share/nautilus/scripts/Send to Phone (KDE Connect)".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/nautilus/Send to Phone (KDE Connect)";

@@ -33,29 +33,15 @@ let
   };
 in
 {
-  options.arzon.shell = lib.mkOption {
-    type = lib.types.enum [ "eww" "quickshell" ];
-    default = "eww";
-    description = "Active Wayland desktop shell managed for user session.";
-  };
+  xdg.configFile."arzon/shell-mode".text = "quickshell\n";
 
-  config = lib.mkMerge [
-    # Always expose the active shell mode file and out-of-store symlink so
-    # QML development & live testing work cleanly without colliding with ~/.config/hypr.
-    {
-      xdg.configFile."arzon/shell-mode".text = "${config.arzon.shell}\n";
+  home.file.".config/quickshell".source =
+    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/quickshell";
 
-      home.file.".config/quickshell".source =
-        config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/quickshell";
-    }
-
-    (lib.mkIf (config.arzon.shell == "quickshell") {
-      home.packages = [
-        quickshellWrapped
-        pkgs.matugen
-        pkgs.cava
-        pkgs.fd
-      ];
-    })
+  home.packages = [
+    quickshellWrapped
+    pkgs.matugen
+    pkgs.cava
+    pkgs.fd
   ];
 }

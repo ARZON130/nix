@@ -154,7 +154,6 @@ case "${1:-}" in
     invalidate_caches
     if command -v notify-send >/dev/null 2>&1; then
       spawn_detached timeout 2 notify-send -u low -t 2000 -a "Huion Stylus" \
-        -h "string:x-dunst-stack-tag:arzon-stylus" \
         -h "boolean:transient:true" \
         "Stylus Mapped" "Active output: ${next_out}"
     fi
@@ -186,12 +185,9 @@ case "${1:-}" in
         invalidate_caches
         exit 0
       fi
-      prev_dnd="false"
-      command -v dunstctl >/dev/null 2>&1 && [ "$(timeout 1.5 dunstctl is-paused 2>/dev/null || echo false)" = "true" ] && prev_dnd="true"
       prev_tablet="$(timeout 1.5 hyprctl -j getoption input:tablet:output 2>/dev/null | jq -r '.str // ""' 2>/dev/null || true)"
       {
         printf 'prev_hdmi=%s\n' "$hdmi_state"
-        printf 'prev_dnd=%s\n' "$prev_dnd"
         printf 'prev_tablet=%s\n' "$prev_tablet"
       } > "$DRAWING_MODE_FILE"
 
@@ -206,25 +202,17 @@ case "${1:-}" in
         printf 'HDMI-A-1\n' > "$HUION_TABLET_OUT_FILE"
       fi
       invalidate_caches
-      notify_low "Drawing Mode" "Drawing Mode Active" "HDMI-A-1 enabled · Stylus locked · DND on"
-      sleep 0.12
-      command -v dunstctl >/dev/null 2>&1 && timeout 1.5 dunstctl set-paused true </dev/null >/dev/null 2>&1 || true
+      notify_low "Drawing Mode" "Drawing Mode Active" "HDMI-A-1 enabled · Stylus locked"
     else
       prev_hdmi="active"
-      prev_dnd="false"
       prev_tablet=""
       while IFS='=' read -r k v; do
         case "$k" in
           prev_hdmi)   prev_hdmi="$v" ;;
-          prev_dnd)    prev_dnd="$v" ;;
           prev_tablet) prev_tablet="$v" ;;
         esac
       done < "$DRAWING_MODE_FILE"
       rm -f "$DRAWING_MODE_FILE"
-
-      if [ "$prev_dnd" != "true" ] && command -v dunstctl >/dev/null 2>&1; then
-        timeout 1.5 dunstctl set-paused false </dev/null >/dev/null 2>&1 || true
-      fi
 
       if [ "$prev_hdmi" = "disabled" ]; then
         timeout 2 hyprctl keyword monitor "HDMI-A-1,disable" </dev/null >/dev/null 2>&1 || true
@@ -239,7 +227,7 @@ case "${1:-}" in
       printf '%s\n' "$restore_tab" > "$HUION_TABLET_OUT_FILE"
       [ "$restore_tab" = "HDMI-A-1" ] && printf 'true\n' > "$HUION_MAPPED_FILE" || printf 'false\n' > "$HUION_MAPPED_FILE"
       invalidate_caches
-      notify_low "Drawing Mode" "Drawing Mode Off" "Previous display, stylus (${restore_tab}) & DND restored"
+      notify_low "Drawing Mode" "Drawing Mode Off" "Previous display & stylus (${restore_tab}) restored"
     fi
     ;;
 

@@ -6,8 +6,8 @@ import Quickshell.Services.Notifications
 import ".."
 
 // Native org.freedesktop.Notifications daemon built on Quickshell.Services.Notifications.
-// Replaces dunst & dunstctl polling, protects 180Hz direct_scanout by letting NotifToasts
-// unmap whenever empty, silences ordinary alerts in fullscreen/Game Mode, and auto-detects
+// Protects 180Hz direct_scanout by letting NotifToasts unmap whenever empty,
+// silences ordinary alerts in fullscreen/Game Mode, and auto-detects
 // 2FA/OTP verification codes with one-click copy.
 Singleton {
     id: root

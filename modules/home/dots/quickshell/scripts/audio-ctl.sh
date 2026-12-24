@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Wayland PipeWire/PulseAudio mixer controller for Eww Audio Mixer, Control Center, and Waybar.
-# Supports toggleable Boost (100% default / 150% boosted), normalized 0..99 slider mapping
-# (avoiding Eww 0.6.0's set_value-before-set_upper clamp), grouped multi-stream apps,
-# race-free coalescing, and immediate post-drag listener sync.
+# Wayland PipeWire/PulseAudio mixer helper for Quickshell AudioService.
+# Supports toggleable Boost (100% default / 150% boosted), grouped multi-stream apps,
+# and race-free volume coalescing.
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"

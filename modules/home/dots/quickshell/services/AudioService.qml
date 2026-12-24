@@ -12,7 +12,7 @@ Singleton {
     id: root
 
     readonly property string homeDir: Quickshell.env("HOME")
-    readonly property string audioCtl: homeDir + "/.config/eww-wayland/scripts/audio-ctl.sh"
+    readonly property string audioCtl: Quickshell.shellPath("scripts/audio-ctl.sh")
 
     // Live default sink/source via Quickshell PipeWire (instant bar updates)
     readonly property var defaultSink: Pipewire.defaultAudioSink

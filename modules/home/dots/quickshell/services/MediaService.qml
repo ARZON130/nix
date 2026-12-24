@@ -6,13 +6,13 @@ import Quickshell.Io
 import ".."
 
 // Media player & My Music (mpv + yt-dlp library) singleton.
-// Reuses ~/.config/eww-wayland/scripts/media-ctl.sh and exposes full 150+ track library for native QML ListView.
+// Uses scripts/media-ctl.sh and exposes full 150+ track library for native QML ListView.
 Singleton {
     id: root
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string stateDir: homeDir + "/.local/state/arzon"
-    readonly property string mediaCtl: homeDir + "/.config/eww-wayland/scripts/media-ctl.sh"
+    readonly property string mediaCtl: Quickshell.shellPath("scripts/media-ctl.sh")
     readonly property string mediaProbe: Quickshell.shellPath("scripts/media-probe.sh")
     readonly property string playerFile: stateDir + "/media-player"
 

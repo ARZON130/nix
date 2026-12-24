@@ -32,8 +32,6 @@
     megasync
 
     # === Desktop Shell & GTK Runtime ===
-    eww
-    dunst
     rofi
     gtk3
     gobject-introspection
@@ -57,7 +55,6 @@
     grim
     slurp
     satty
-    waybar
     awww # Renamed from swww in nixpkgs-26.05 (provides awww & awww-daemon)
     hyprpicker
     hyprlock

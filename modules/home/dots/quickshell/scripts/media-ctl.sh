@@ -10,8 +10,6 @@ export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EWW_CFG="${ARZON_EWW_WL_CFG:-$HOME/.config/eww-wayland}"
-[ -d "$EWW_CFG" ] || EWW_CFG="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 THUMB_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon/music-thumbs"
@@ -253,9 +251,7 @@ current_status_msg() {
 }
 
 push_music_status() {
-  local msg
-  msg="$(current_status_msg)"
-  timeout 2 eww -c "$EWW_CFG" update "music_status=${msg}" >/dev/null 2>&1 || true
+  return 0
 }
 
 emit_music_json() {
@@ -408,10 +404,7 @@ emit_music_json() {
 }
 
 push_music_ui() {
-  local mode="${1:-auto}" payload status_msg
-  payload="$(emit_music_json "$mode")"
-  status_msg="$(printf '%s' "$payload" | jq -r '.status_msg // ""' 2>/dev/null || current_status_msg)"
-  timeout 2 eww -c "$EWW_CFG" update "music_data=${payload}" "music_status=${status_msg}" >/dev/null 2>&1 || true
+  return 0
 }
 
 ensure_library_thumb_paths() {
@@ -1084,9 +1077,7 @@ case "$cmd" in
   set-tab)
     tab="${2:-now}"
     case "$tab" in now|music) ;; *) tab="now" ;; esac
-    timeout 2 eww -c "$EWW_CFG" update "media_tab=${tab}" >/dev/null 2>&1 || true
     if [ "$tab" = "music" ]; then
-      push_music_ui auto
       spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
     fi
     ;;
@@ -1228,14 +1219,11 @@ case "$cmd" in
 
   filter)
     printf '%s\n' "${2:-}" > "$FILTER_FILE"
-    timeout 2 eww -c "$EWW_CFG" update "music_filter=${2:-}" >/dev/null 2>&1 || true
-    push_music_ui false
     ;;
 
   search)
     query="${2:-}"
-    timeout 2 eww -c "$EWW_CFG" update "music_query=${query}" >/dev/null 2>&1 || true
-    [ -z "$query" ] && { printf '[]\n' > "$SEARCH_FILE"; push_music_ui false; exit 0; }
+    [ -z "$query" ] && { printf '[]\n' > "$SEARCH_FILE"; exit 0; }
     if ! command -v yt-dlp >/dev/null 2>&1; then
       printf 'yt-dlp not installed yet — run nh os switch\n' > "$STATUS_FILE"
       push_music_status

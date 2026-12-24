@@ -4,7 +4,7 @@ import "../ui"
 import "../services"
 
 // Notification history & delivery mode popup ("Popups" | "Panel Only" | "DND")
-// backed directly by native NotificationService (zero dunstctl polling).
+// backed directly by native NotificationService.
 PopupSurface {
     id: root
 

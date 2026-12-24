@@ -1,26 +1,20 @@
 #!/usr/bin/env bash
-# Wayland/Hyprland screenshot engine (grim + slurp + satty + wl-copy + hyprctl + dunst).
+# Wayland/Hyprland screenshot engine (grim + slurp + satty + wl-copy + hyprctl).
 # Modes: smart (default), active-window (window), pick-window, annotate (satty),
 #        screen, delay, all, share-last
-# Optional flags: --from-popup, --output <path>
+# Optional flags: --output <path>
 set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
-# === Configuration & Argument Parsing ===
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EWW_CFG="${ARZON_EWW_WL_CFG:-$HOME/.config/eww-wayland}"
-[ -d "$EWW_CFG" ] || EWW_CFG="$(cd "$SCRIPT_DIR/.." && pwd)"
-X11_SCRIPTS="$HOME/.config/eww/scripts"
 
 MODE="${1:-smart}"
 shift 2>/dev/null || true
 
-FROM_POPUP=false
 CUSTOM_OUT="${ARZON_SHOT_FILE:-}"
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --from-popup) FROM_POPUP=true ;;
     --output)
       shift
       CUSTOM_OUT="${1:-}"
@@ -33,7 +27,6 @@ SHOT_DIR="$HOME/Pictures/Screenshots"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 BAR_COLORS_ENV="$STATE_DIR/bar-colors.env"
 LOCK_FILE="/tmp/arzon-wl-screenshot.lock"
-OPEN_WIN_FILE="/tmp/arzon-open-win"
 LAST_SHOT_FILE="/tmp/arzon-last-screenshot"
 COUNTDOWN_NOTIFY_ID=9421
 
@@ -54,7 +47,6 @@ notify() {
 
 # === Share Last Screenshot via KDE Connect ===
 if [ "$MODE" = "share-last" ]; then
-  "$EWW_CFG/scripts/popup-toggle.sh" close >/dev/null 2>&1 || true
   last_file=""
   if [ -r "$LAST_SHOT_FILE" ]; then
     IFS= read -r last_file < "$LAST_SHOT_FILE"
@@ -68,9 +60,9 @@ if [ "$MODE" = "share-last" ]; then
     exit 0
   fi
   if command -v setsid >/dev/null 2>&1; then
-    setsid -f "$X11_SCRIPTS/kdeconnect-share.sh" "$last_file" </dev/null >/dev/null 2>&1 8>&- 9>&-
+    setsid -f "$SCRIPT_DIR/kdeconnect-share.sh" "$last_file" </dev/null >/dev/null 2>&1 8>&- 9>&-
   else
-    nohup "$X11_SCRIPTS/kdeconnect-share.sh" "$last_file" </dev/null >/dev/null 2>&1 8>&- 9>&- &
+    nohup "$SCRIPT_DIR/kdeconnect-share.sh" "$last_file" </dev/null >/dev/null 2>&1 8>&- 9>&- &
   fi
   exit 0
 fi
@@ -78,22 +70,6 @@ fi
 if ! command -v grim >/dev/null 2>&1; then
   notify critical "Screenshot" "grim is not installed."
   exit 1
-fi
-
-# Close open Eww popup when launched from the screenshot menu or for interactive area/pick/annotate captures.
-# In `delay` mode triggered by keybind, intentionally keep popups/Hub/Rofi open so they can be captured.
-open_win=""
-[ -r "$OPEN_WIN_FILE" ] && IFS= read -r open_win < "$OPEN_WIN_FILE"
-if [ "$FROM_POPUP" = true ]; then
-  "$EWW_CFG/scripts/popup-toggle.sh" close >/dev/null 2>&1 || true
-  sleep 0.25
-elif [ -n "$open_win" ]; then
-  case "$MODE" in
-    smart|area|pick-window|annotate|satty)
-      "$EWW_CFG/scripts/popup-toggle.sh" close >/dev/null 2>&1 || true
-      sleep 0.18
-      ;;
-  esac
 fi
 
 if [ -n "$CUSTOM_OUT" ]; then
@@ -151,7 +127,6 @@ case "$MODE" in
     ;;
 
   active-window|window)
-    # Read exact geometry of focused window (works for tiled, floating, DP-2, and HDMI-A-1)
     win_info="$(timeout 1.5 hyprctl activewindow -j 2>/dev/null || true)"
     win_geom="$(printf '%s' "$win_info" | jq -r '
       select(type == "object" and (.address // "") != "" and (.at | type) == "array" and (.size | type) == "array" and (.size[0] > 0) and (.size[1] > 0)) |
@@ -175,7 +150,6 @@ case "$MODE" in
       notify critical "Screenshot" "slurp is not installed."
       exit 1
     fi
-    # Feed exact rectangles of all visible windows on active workspaces across all monitors into slurp -r
     rects="$(timeout 1.5 hyprctl --batch "j/monitors;j/clients" 2>/dev/null | jq -rs '
       (.[0] // []) as $mons |
       (.[1] // []) as $clients |
@@ -220,7 +194,6 @@ case "$MODE" in
         exit 1
       fi
     else
-      # Release screenshot lock before launching interactive Satty editor
       exec 9>&- 2>/dev/null || true
       tmp_raw="$(mktemp /tmp/arzon-satty-XXXXXX.png)"
       if ! grim -g "$geom" "$tmp_raw" 2>/dev/null; then

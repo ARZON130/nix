@@ -11,4 +11,4 @@ elif [ "$#" -gt 0 ]; then
   files=("$@")
 fi
 
-exec "$HOME/.config/eww/scripts/kdeconnect-share.sh" "${files[@]}"
+exec "$HOME/.config/quickshell/scripts/kdeconnect-share.sh" "${files[@]}"

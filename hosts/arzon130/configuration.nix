@@ -5,16 +5,8 @@
   imports = [
     ./hardware-configuration.nix
     ../../modules/nixos/gtk-overlay.nix
-    ../../modules/nixos/x11-legacy.nix
-    ../../modules/nixos/shell.nix
     ../../modules/nixos/performance.nix
   ];
-
-  # Legacy X11 + bspwm session (set to true to re-enable xserver, bspwm, polybar, picom, sxhkd, i3lock & X11 tools)
-  arzon.x11Legacy.enable = false;
-
-  # Active Wayland desktop shell ("eww" = Waybar + Eww + Rofi; "quickshell" = Arzon Quickshell)
-  arzon.shell = "quickshell";
 
   # === Bootloader & Initrd ===
   boot.loader.systemd-boot.enable = true;

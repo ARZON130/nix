@@ -358,11 +358,11 @@ PanelWindow {
             if (low.indexOf("pick-window") !== -1) return { cat: "Screenshots & Recording", desc: "Pick Window to Capture" };
             if (low.indexOf("annotate") !== -1) return { cat: "Screenshots & Recording", desc: "Area Capture into Annotator" };
             if (low.indexOf("delay") !== -1) return { cat: "Screenshots & Recording", desc: "3s Delayed Fullscreen Capture" };
-            if (low.indexOf("ewwshot all") !== -1) return { cat: "Screenshots & Recording", desc: "Capture All Monitors Combined" };
+            if (low.indexOf("qsshot all") !== -1 || low.indexOf("screenshot.sh all") !== -1) return { cat: "Screenshots & Recording", desc: "Capture All Monitors Combined" };
             if (low.indexOf("replay") !== -1) return { cat: "Screenshots & Recording", desc: "Toggle Screen Recording" };
             if (low.indexOf("alacritty") !== -1) return { cat: "Applications", desc: "Open Terminal (Alacritty)" };
             if (low.indexOf("scratch") !== -1) return { cat: "Applications", desc: "Toggle Terminal Scratchpad" };
-            if (low.indexOf("ewwclip") !== -1) return { cat: "Applications", desc: "Open Clipboard History" };
+            if (low.indexOf("qsclip") !== -1 || low.indexOf("clipboard-picker") !== -1) return { cat: "Applications", desc: "Open Clipboard History" };
             if (low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch Firefox Browser" };
             if (low.indexOf("nautilus") !== -1) return { cat: "Applications", desc: "Launch Files (Nautilus)" };
             if (low.indexOf("whatsapp") !== -1) return { cat: "Applications", desc: "Open WhatsApp Web" };
