@@ -93,14 +93,14 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰕮",
             label: "Top Bar",
-            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif clock seconds"
+            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join"
         },
         {
             id: "widgets",
             group: "WORKFLOW",
             icon: "󰐰",
             label: "Widgets & Clock",
-            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather sao luis open meteo celsius fahrenheit analog rings shape dot diamond square media calendar system notes resize"
+            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather sao luis open meteo celsius fahrenheit analog rings shape dot diamond square media calendar system notes resize pomodoro timer stopwatch world chrono dnd lyrics vinyl mini layout"
         },
         {
             id: "capture",
@@ -354,6 +354,9 @@ PanelWindow {
             if (low.indexOf("screenshot-smart") !== -1) return { cat: "Screenshots & Recording", desc: "Frozen Area Screenshot & Annotate" };
             if (low.indexOf("screenshot-instant") !== -1) return { cat: "Screenshots & Recording", desc: "Instant Fullscreen Screenshot" };
             if (low.indexOf("screenshot-menu") !== -1) return { cat: "Screenshots & Recording", desc: "Open Screenshot Overlay" };
+            if (low.indexOf("pin-tracing") !== -1) return { cat: "Screenshots & Recording", desc: "Toggle Pin Tracing (Click-Through)" };
+            if (low.indexOf("pin-hide") !== -1) return { cat: "Screenshots & Recording", desc: "Hide / Show All Reference Pins" };
+            if (low.indexOf("pin-close") !== -1) return { cat: "Screenshots & Recording", desc: "Close All Reference Pins" };
             if (low.indexOf("active-window") !== -1) return { cat: "Screenshots & Recording", desc: "Capture Active Window" };
             if (low.indexOf("pick-window") !== -1) return { cat: "Screenshots & Recording", desc: "Pick Window to Capture" };
             if (low.indexOf("annotate") !== -1) return { cat: "Screenshots & Recording", desc: "Area Capture into Annotator" };
@@ -2320,7 +2323,7 @@ PanelWindow {
                                             Rectangle {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                width: 66 + (Prefs.showBarMedia ? 24 : 0) + (Prefs.showBarNotif ? 18 : 0)
+                                                width: 66 + (Prefs.showBarMedia ? 24 : 0) + (Prefs.showPrivacy ? 14 : 0) + (Prefs.showTray ? 18 : 0) + (Prefs.showBarNotif ? 18 : 0)
                                                 height: 22
                                                 radius: Prefs.barFull ? 0 : (Prefs.barCapsule ? 8 : 11)
                                                 color: Prefs.barFull ? "transparent" : Theme.pillBg
@@ -2329,8 +2332,10 @@ PanelWindow {
 
                                                 Row {
                                                     anchors.centerIn: parent
-                                                    spacing: 7
+                                                    spacing: 6
                                                     Rectangle { visible: Prefs.showBarMedia; width: 14; height: 10; radius: 5; color: Theme.tertiary }
+                                                    Rectangle { visible: Prefs.showPrivacy; width: 8; height: 8; radius: 4; color: Theme.warning; anchors.verticalCenter: parent.verticalCenter }
+                                                    Rectangle { visible: Prefs.showTray; width: 12; height: 10; radius: 5; color: Theme.alpha(Theme.text, 0.55) }
                                                     Rectangle { visible: Prefs.showBarNotif; width: 10; height: 10; radius: 5; color: Theme.secondary }
                                                     Rectangle { width: 10; height: 10; radius: 5; color: Theme.accent }
                                                     Rectangle { width: 10; height: 10; radius: 5; color: Theme.error }
@@ -2389,6 +2394,14 @@ PanelWindow {
                                             ]
                                             onSelected: (m) => Prefs.set("barAutoHideMode", m)
                                         }
+                                    }
+
+                                    ToggleRow {
+                                        title: "Popup Concave Join"
+                                        desc: "Fuse open bar popups cleanly to the active pill or bar edge with curved BarFlare wings"
+                                        prefKey: "barPopupJoin"
+                                        checked: Prefs.barPopupJoin
+                                        onToggled: Prefs.set("barPopupJoin", !Prefs.barPopupJoin)
                                     }
                                 }
                             }
@@ -2474,6 +2487,31 @@ PanelWindow {
                                         prefKey: "showBarNotif"
                                         checked: Prefs.showBarNotif
                                         onToggled: Prefs.set("showBarNotif", !Prefs.showBarNotif)
+                                    }
+
+                                    ToggleRow {
+                                        title: "System Tray"
+                                        desc: "Show running background app icons with inline Material 3 right-click menus"
+                                        prefKey: "showTray"
+                                        checked: Prefs.showTray
+                                        onToggled: Prefs.set("showTray", !Prefs.showTray)
+                                    }
+
+                                    ToggleRow {
+                                        visible: Prefs.showTray
+                                        title: "Compact Tray Pile"
+                                        desc: "Stack 3+ tray icons into an expandable overlapped pile to keep the bar clean"
+                                        prefKey: "trayCompactPile"
+                                        checked: Prefs.trayCompactPile
+                                        onToggled: Prefs.set("trayCompactPile", !Prefs.trayCompactPile)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Privacy Indicator"
+                                        desc: "Show a live pill whenever an app accesses your microphone, camera or screen"
+                                        prefKey: "showPrivacy"
+                                        checked: Prefs.showPrivacy
+                                        onToggled: Prefs.set("showPrivacy", !Prefs.showPrivacy)
                                     }
 
                                     ToggleRow {
@@ -3152,6 +3190,124 @@ PanelWindow {
                                                 lonInput.text = String(Prefs.weatherLon);
                                                 WeatherService.refreshWeather();
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Card: Time Suite (Pomodoro / Timers) & Media Player Layout
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 14
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 11
+
+                                    SectionTitle { icon: "󱎬"; title: "TIME SUITE & MEDIA PLAYER" }
+
+                                    ToggleRow {
+                                        title: "Show Active Timer Chip on Bar"
+                                        desc: "Appears beside the clock only while Pomodoro, Timer or Stopwatch is running"
+                                        prefKey: "showBarChrono"
+                                        checked: Prefs.showBarChrono
+                                        onToggled: Prefs.set("showBarChrono", !Prefs.showBarChrono)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Pomodoro Auto Do Not Disturb"
+                                        desc: "Automatically silences notifications during Focus and restores your previous mode"
+                                        prefKey: "pomoAutoDnd"
+                                        checked: Prefs.pomoAutoDnd
+                                        onToggled: Prefs.set("pomoAutoDnd", !Prefs.pomoAutoDnd)
+                                    }
+
+                                    Row {
+                                        width: parent.width
+                                        spacing: 12
+
+                                        Column {
+                                            width: Math.floor((parent.width - 12) / 2)
+                                            spacing: 6
+
+                                            Text {
+                                                text: "Pomodoro Focus (min)"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
+                                            }
+
+                                            Row {
+                                                spacing: 6
+                                                Chip { icon: "󰍴"; chipHeight: 26; padX: 8; onClicked: Prefs.set("pomoFocusMin", Math.max(5, Prefs.pomoFocusMin - 5)) }
+                                                Text {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: 52
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    text: Prefs.pomoFocusMin + " min"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Bold
+                                                    color: Theme.accent
+                                                }
+                                                Chip { icon: "󰐕"; chipHeight: 26; padX: 8; onClicked: Prefs.set("pomoFocusMin", Math.min(90, Prefs.pomoFocusMin + 5)) }
+                                            }
+                                        }
+
+                                        Column {
+                                            width: Math.floor((parent.width - 12) / 2)
+                                            spacing: 6
+
+                                            Text {
+                                                text: "Short Break (min)"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
+                                            }
+
+                                            Row {
+                                                spacing: 6
+                                                Chip { icon: "󰍴"; chipHeight: 26; padX: 8; onClicked: Prefs.set("pomoBreakMin", Math.max(1, Prefs.pomoBreakMin - 1)) }
+                                                Text {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: 52
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    text: Prefs.pomoBreakMin + " min"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Bold
+                                                    color: Theme.text
+                                                }
+                                                Chip { icon: "󰐕"; chipHeight: 26; padX: 8; onClicked: Prefs.set("pomoBreakMin", Math.min(30, Prefs.pomoBreakMin + 1)) }
+                                            }
+                                        }
+                                    }
+
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Media Player Popup Layout"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                            color: Theme.text
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: Prefs.mediaLayout
+                                            tabs: [
+                                                { id: "card",  label: "Card",  icon: "󰐰" },
+                                                { id: "vinyl", label: "Vinyl", icon: "󰀥" },
+                                                { id: "mini",  label: "Mini",  icon: "󰘖" }
+                                            ]
+                                            onSelected: (m) => Prefs.set("mediaLayout", m)
                                         }
                                     }
                                 }

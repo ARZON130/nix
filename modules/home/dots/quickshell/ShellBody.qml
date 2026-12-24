@@ -130,6 +130,8 @@ Scope {
                      : panelName === "media"   ? mediaPlayer
                      : panelName === "clock"   ? clockPanel
                      : panelName === "notif"   ? notifPanel
+                     : panelName === "tray"    ? trayMenuPopup
+                     : panelName === "privacy" ? privacyPopup
                      : panelName === "power"   ? powerPanel
                      : null;
         if (!target)
@@ -284,6 +286,7 @@ Scope {
         void Prefs.loaded;
         void Theme.paletteLoaded;
         void ClockService.dayKey;
+        void ChronoService.ticking;
         void HyprService.activeWorkspaceId;
         void ThemeBridge.busy;
         void AudioService.masterVolumePct;
@@ -292,6 +295,7 @@ Scope {
         void SoundService.soundsDir;
         void NotificationService.serverActive;
         void OsdService.open;
+        void PrivacyService.anyActive;
         void IdleService.active;
         void HardwareService.dndPaused;
         void WeatherService.loaded;
@@ -318,11 +322,27 @@ Scope {
             targetScreen: modelData
             barVisible: root.barEnabled
             activePanel: root.activePanel
+            pinCount: pinManager.count
+            pinTracing: pinManager.anyTracing
+            pinsHidden: pinManager.hidden
 
             onLauncherRequested: root.triggerLauncher()
             onOverviewRequested: root.togglePanel("overview")
             onClockRequested: (anchor) => root.togglePanel("clock", anchor)
+            onChronoTabRequested: (tabId, anchor) => {
+                clockPanel.activeTab = tabId;
+                root.openPanel("clock", anchor);
+            }
             onMediaRequested: (anchor) => root.togglePanel("media", anchor)
+            onPrivacyRequested: (anchor) => root.togglePanel("privacy", anchor)
+            onTrayMenuRequested: (trayItem, itemName, itemIcon, anchor) => {
+                if (root.activePanel === "tray" && trayMenuPopup.trayItem === trayItem) {
+                    root.activePanel = "";
+                    return;
+                }
+                trayMenuPopup.openFor(trayItem, itemName, itemIcon);
+                root.openPanel("tray", anchor);
+            }
             onNotifRequested: (anchor) => root.togglePanel("notif", anchor)
             onAudioRequested: (anchor) => root.togglePanel("audio", anchor)
             onControlRequested: (anchor) => root.togglePanel("control", anchor)
@@ -331,6 +351,9 @@ Scope {
                 root.hubOpen = !root.hubOpen;
             }
             onPowerRequested: (anchor) => root.togglePanel("power", anchor)
+            onPinToggleTracingRequested: pinManager.toggleTracing()
+            onPinToggleHideRequested: pinManager.toggleHide()
+            onPinCloseAllRequested: pinManager.closeAll()
         }
     }
 
@@ -385,6 +408,18 @@ Scope {
         onCloseRequested: root.closePanel("notif")
     }
 
+    TrayMenuPopup {
+        id: trayMenuPopup
+        open: root.activePanel === "tray"
+        onCloseRequested: root.closePanel("tray")
+    }
+
+    PrivacyPopup {
+        id: privacyPopup
+        open: root.activePanel === "privacy"
+        onCloseRequested: root.closePanel("privacy")
+    }
+
     PowerPanel {
         id: powerPanel
         open: root.activePanel === "power"
@@ -430,6 +465,11 @@ Scope {
 
     PolkitDialog {
         id: polkitDialog
+    }
+
+    // === Floating Reference Pins Manager (unmapped when count === 0 or under fullscreen/Game Mode) ===
+    PinManager {
+        id: pinManager
     }
 
     // === Heavy Overlays (LazyLoader + 45s Grace Teardown) ===
@@ -501,6 +541,9 @@ Scope {
 
         ShotOverlay {
             onCloseRequested: shotHold.restart()
+            onPinRequested: (filePath, screenName, px, py, pw, ph) => {
+                pinManager.addPin(filePath, screenName, px, py, pw, ph);
+            }
         }
     }
 
@@ -628,7 +671,7 @@ Scope {
 
         function toggle(): void { root.togglePanel("clock"); }
         function openTab(tab: string): void {
-            if (tab === "today" || tab === "calendar")
+            if (tab === "today" || tab === "calendar" || tab === "pomodoro" || tab === "timers" || tab === "stopwatch" || tab === "world")
                 clockPanel.activeTab = tab;
             root.openPanel("clock");
         }
@@ -718,6 +761,23 @@ Scope {
         function close(): void {
             if (shotLoader.item)
                 shotLoader.item.closeOverlay();
+        }
+    }
+
+    IpcHandler {
+        target: "pin"
+
+        function toggleTracing(): void { pinManager.toggleTracing(); }
+        function disableTracing(): void { pinManager.disableTracing(); }
+        function toggleHide(): void { pinManager.toggleHide(); }
+        function closeAll(): void { pinManager.closeAll(); }
+        function status(): string {
+            return JSON.stringify({
+                count: pinManager.count,
+                hidden: pinManager.hidden,
+                anyTracing: pinManager.anyTracing,
+                tracingCount: pinManager.tracingCount
+            });
         }
     }
 

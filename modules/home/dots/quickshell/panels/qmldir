@@ -9,3 +9,5 @@ OsdOverlay 1.0 OsdOverlay.qml
 PhoneDropZone 1.0 PhoneDropZone.qml
 PolkitDialog 1.0 PolkitDialog.qml
 PowerPanel 1.0 PowerPanel.qml
+PrivacyPopup 1.0 PrivacyPopup.qml
+TrayMenuPopup 1.0 TrayMenuPopup.qml

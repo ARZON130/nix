@@ -5,20 +5,41 @@ import "../services"
 
 // Music Player & My Music (mpv + yt-dlp library) popup.
 // Features:
+// - 3 persisted Now Playing layouts (Prefs.mediaLayout): "card" | "vinyl" | "mini"
+// - On-demand Synchronized Lyrics (LRCLIB + ~/.cache/arzon/lyrics/ disk cache) active strictly when open & toggled
 // - 2 separate clear bars: Progress (MM:SS / MM:SS) with smooth seek + Volume (XX%) respecting 150% Boost
 // - Native QML ListView rendering the full 150+ track library WITHOUT resetting scroll on click
-// - Inline YouTube search, local instant filter, Play All / Shuffle / Sync Liked, queue & favorites
 PopupSurface {
     id: root
 
     property string activeTab: "music"   // "player" | "music"
+    property bool showLyrics: false
+
+    readonly property string layoutMode: Prefs.mediaLayout
+    readonly property bool isVinyl: root.layoutMode === "vinyl"
+    readonly property bool isMini: root.layoutMode === "mini"
+    readonly property bool vinylSpinning: root.open
+        && MediaService.playing
+        && root.isVinyl
+        && !HardwareService.gameMode
+        && !HyprService.screenLocked
 
     align: "right"
-    panelWidth: 420
-    panelHeight: root.activeTab === "player"
-        ? Math.max(220, Math.round(headerRow.height + tabsRow.height + nowCard.implicitHeight + 48))
-        : 620
+    panelWidth: root.isMini && root.activeTab === "player" && !root.showLyrics ? 380 : 420
+    panelHeight: {
+        if (root.showLyrics)
+            return 600;
+        if (root.activeTab === "player")
+            return Math.max(190, Math.round(headerRow.height + tabsRow.height + nowCard.implicitHeight + 52));
+        return 620;
+    }
     layerNamespace: "arzon-qs-media"
+
+    Binding {
+        target: LyricsService
+        property: "active"
+        value: root.open && root.showLyrics
+    }
 
     onOpenChanged: {
         MediaService.panelOpen = root.open;
@@ -42,27 +63,86 @@ PopupSurface {
         width: parent.width
         spacing: 10
 
-        // Header
-        Row {
+        // Header + Layout switcher (Card / Vinyl / Mini) + Lyrics toggle + Player switcher
+        Item {
             id: headerRow
             width: parent.width
             height: 28
-            spacing: 8
 
-            Icon {
+            Row {
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "󰎈"
-                size: 16
-                color: Theme.accent
+                spacing: 7
+
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "󰎈"
+                    size: 16
+                    color: Theme.accent
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: MediaService.hasPlayer ? MediaService.playerLabel : "My Music"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 14
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
+
+                Chip {
+                    visible: MediaService.playerCount > 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon: "󰓡"
+                    chipHeight: 22
+                    padX: 6
+                    iconSize: 12
+                    onClicked: MediaService.nextPlayer()
+                }
             }
 
-            Text {
+            Row {
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                text: "My Music"
-                font.family: Theme.fontFamily
-                font.pixelSize: 15
-                font.weight: Font.Bold
-                color: Theme.text
+                spacing: 4
+
+                Chip {
+                    icon: "󰐰"
+                    active: root.layoutMode === "card"
+                    chipHeight: 24
+                    padX: 6
+                    iconSize: 12
+                    onClicked: Prefs.set("mediaLayout", "card")
+                }
+
+                Chip {
+                    icon: "󰀥"
+                    active: root.layoutMode === "vinyl"
+                    chipHeight: 24
+                    padX: 6
+                    iconSize: 12
+                    onClicked: Prefs.set("mediaLayout", "vinyl")
+                }
+
+                Chip {
+                    icon: "󰘖"
+                    active: root.layoutMode === "mini"
+                    chipHeight: 24
+                    padX: 6
+                    iconSize: 12
+                    onClicked: Prefs.set("mediaLayout", "mini")
+                }
+
+                Chip {
+                    icon: "󰲸"
+                    label: "Lyrics"
+                    active: root.showLyrics
+                    chipHeight: 24
+                    padX: 8
+                    iconSize: 12
+                    fontSize: 10
+                    onClicked: root.showLyrics = !root.showLyrics
+                }
             }
         }
 
@@ -75,42 +155,47 @@ PopupSurface {
                 { id: "player", label: "Player",   icon: "󰐊" },
                 { id: "music",  label: "My Music", icon: "󰲸" }
             ]
-            onSelected: (tid) => root.activeTab = tid
+            onSelected: (tid) => {
+                root.activeTab = tid;
+                if (tid === "music" && root.showLyrics)
+                    root.showLyrics = false;
+            }
         }
 
-        // === NOW PLAYING CARD + 2 SEPARATE BARS (Progress + Volume) ===
+        // === NOW PLAYING CARD (Adapts cleanly across Card / Vinyl / Mini) ===
         Card {
             id: nowCard
             width: parent.width
-            padX: 12
-            padY: 11
+            padX: root.isMini ? 10 : 12
+            padY: root.isMini ? 9 : 11
 
             Column {
                 width: parent.width
-                spacing: 10
+                spacing: root.isMini ? 7 : 10
 
-                // Cover + metadata + transport controls
+                // --- LAYOUT A: CARD (Rich Classic Layout) ---
                 Row {
+                    visible: root.layoutMode === "card"
                     width: parent.width
                     spacing: 11
 
                     RoundedArt {
-                        width: root.activeTab === "player" ? 72 : 52
-                        height: root.activeTab === "player" ? 72 : 52
+                        width: (root.activeTab === "player" && !root.showLyrics) ? 72 : 52
+                        height: (root.activeTab === "player" && !root.showLyrics) ? 72 : 52
                         source: MediaService.art
-                        iconSize: root.activeTab === "player" ? 26 : 18
+                        iconSize: (root.activeTab === "player" && !root.showLyrics) ? 26 : 18
                     }
 
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - (root.activeTab === "player" ? 84 : 172)
+                        width: parent.width - ((root.activeTab === "player" && !root.showLyrics) ? 84 : 172)
                         spacing: 3
 
                         Text {
                             width: parent.width
                             text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
                             font.family: Theme.fontFamily
-                            font.pixelSize: root.activeTab === "player" ? 14 : 13
+                            font.pixelSize: (root.activeTab === "player" && !root.showLyrics) ? 14 : 13
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
@@ -125,63 +210,216 @@ PopupSurface {
                             elide: Text.ElideRight
                         }
 
-                        // Transport controls inside column on Player tab
                         Row {
-                            visible: root.activeTab === "player"
+                            visible: root.activeTab === "player" && !root.showLyrics
                             topPadding: 4
                             spacing: 6
 
-                            Chip {
-                                icon: "󰒮"
-                                chipHeight: 30
-                                padX: 10
-                                onClicked: MediaService.prev()
+                            Chip { icon: "󰒮"; chipHeight: 30; padX: 10; onClicked: MediaService.prev() }
+                            Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 30; padX: 14; onClicked: MediaService.playPause() }
+                            Chip { icon: "󰒭"; chipHeight: 30; padX: 10; onClicked: MediaService.next() }
+                        }
+                    }
+
+                    Row {
+                        visible: root.activeTab === "music" || root.showLyrics
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+
+                        Chip { icon: "󰒮"; chipHeight: 28; padX: 7; onClicked: MediaService.prev() }
+                        Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 28; padX: 8; onClicked: MediaService.playPause() }
+                        Chip { icon: "󰒭"; chipHeight: 28; padX: 7; onClicked: MediaService.next() }
+                    }
+                }
+
+                // --- LAYOUT B: VINYL (Spinning Circular Record + Grooves + Center Label) ---
+                Row {
+                    visible: root.isVinyl
+                    width: parent.width
+                    spacing: 14
+
+                    // Spinning vinyl disc
+                    Item {
+                        id: vinylWrap
+                        readonly property int discSize: (root.activeTab === "player" && !root.showLyrics) ? 116 : 74
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: discSize
+                        height: discSize
+
+                        Item {
+                            id: vinylDisc
+                            anchors.fill: parent
+                            property real baseAngle: 0
+
+                            NumberAnimation on rotation {
+                                id: vinylSpinAnim
+                                running: root.vinylSpinning
+                                from: vinylDisc.baseAngle
+                                to: vinylDisc.baseAngle + 360
+                                duration: 14000
+                                loops: Animation.Infinite
+                                onRunningChanged: {
+                                    if (!running)
+                                        vinylDisc.baseAngle = ((vinylDisc.rotation % 360) + 360) % 360;
+                                }
                             }
 
-                            Chip {
-                                icon: MediaService.playing ? "󰏤" : "󰐊"
-                                active: MediaService.playing
-                                chipHeight: 30
-                                padX: 14
-                                onClicked: MediaService.playPause()
+                            // Outer black vinyl platter
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Math.round(width / 2)
+                                color: "#121216"
+                                border.width: 2
+                                border.color: Theme.alpha(Theme.accent, MediaService.playing ? 0.55 : 0.24)
                             }
 
-                            Chip {
-                                icon: "󰒭"
-                                chipHeight: 30
-                                padX: 10
-                                onClicked: MediaService.next()
+                            // Subtle concentric vinyl grooves
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: Math.round(parent.width * 0.88)
+                                height: width
+                                radius: Math.round(width / 2)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Theme.alpha("#ffffff", 0.08)
+                            }
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: Math.round(parent.width * 0.76)
+                                height: width
+                                radius: Math.round(width / 2)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Theme.alpha("#ffffff", 0.06)
+                            }
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: Math.round(parent.width * 0.64)
+                                height: width
+                                radius: Math.round(width / 2)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Theme.alpha("#ffffff", 0.08)
+                            }
+
+                            // Circular album art center label
+                            RoundedArt {
+                                anchors.centerIn: parent
+                                width: Math.round(parent.width * 0.54)
+                                height: width
+                                radius: Math.round(width / 2)
+                                borderWidth: 1
+                                borderColor: Theme.alpha("#ffffff", 0.22)
+                                source: MediaService.art
+                                iconSize: vinylWrap.discSize >= 100 ? 20 : 14
+                            }
+
+                            // Center spindle hole
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: vinylWrap.discSize >= 100 ? 12 : 8
+                                height: width
+                                radius: Math.round(width / 2)
+                                color: Theme.surfaceContainer
+                                border.width: 1
+                                border.color: Theme.alpha("#ffffff", 0.26)
                             }
                         }
                     }
 
-                    // Compact transport buttons on My Music tab
+                    // Metadata + transport controls beside vinyl
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - vinylWrap.width - 14
+                        spacing: 4
+
+                        Text {
+                            text: MediaService.playing ? "SPINNING NOW" : "PAUSED"
+                            font.family: Theme.fontSans
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: MediaService.playing ? Theme.accent : Theme.subtext
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 14
+                            font.weight: Font.Bold
+                            color: Theme.text
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: MediaService.artist !== "" ? MediaService.artist : (MediaService.hasPlayer ? MediaService.playerLabel : "Pick a track below")
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            color: Theme.subtext
+                            elide: Text.ElideRight
+                        }
+
+                        Row {
+                            topPadding: 4
+                            spacing: 6
+
+                            Chip { icon: "󰒮"; chipHeight: 30; padX: 10; onClicked: MediaService.prev() }
+                            Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 30; padX: 14; onClicked: MediaService.playPause() }
+                            Chip { icon: "󰒭"; chipHeight: 30; padX: 10; onClicked: MediaService.next() }
+                        }
+                    }
+                }
+
+                // --- LAYOUT C: MINI (Compact Horizontal Quick-Glance Strip) ---
+                Row {
+                    visible: root.isMini
+                    width: parent.width
+                    spacing: 9
+
+                    RoundedArt {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 38
+                        height: 38
+                        radius: 8
+                        source: MediaService.art
+                        iconSize: 15
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 154
+                        spacing: 1
+
+                        Text {
+                            width: parent.width
+                            text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
+                            color: Theme.text
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: MediaService.artist !== "" ? MediaService.artist : MediaService.playerLabel
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            color: Theme.subtext
+                            elide: Text.ElideRight
+                        }
+                    }
+
                     Row {
-                        visible: root.activeTab === "music"
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
 
-                        Chip {
-                            icon: "󰒮"
-                            chipHeight: 28
-                            padX: 7
-                            onClicked: MediaService.prev()
-                        }
-
-                        Chip {
-                            icon: MediaService.playing ? "󰏤" : "󰐊"
-                            active: MediaService.playing
-                            chipHeight: 28
-                            padX: 8
-                            onClicked: MediaService.playPause()
-                        }
-
-                        Chip {
-                            icon: "󰒭"
-                            chipHeight: 28
-                            padX: 7
-                            onClicked: MediaService.next()
-                        }
+                        Chip { icon: "󰒮"; chipHeight: 26; padX: 6; iconSize: 12; onClicked: MediaService.prev() }
+                        Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 26; padX: 8; iconSize: 12; onClicked: MediaService.playPause() }
+                        Chip { icon: "󰒭"; chipHeight: 26; padX: 6; iconSize: 12; onClicked: MediaService.next() }
                     }
                 }
 
@@ -223,8 +461,9 @@ PopupSurface {
                     }
                 }
 
-                // BAR 2: Dedicated Player Audio Volume (XX%, Boost-aware 100%/150%)
+                // BAR 2: Dedicated Player Audio Volume (XX%, Boost-aware 100%/150%) — hidden in Mini layout unless lyrics/music closed? Keep accessible in Card & Vinyl
                 Row {
+                    visible: !root.isMini
                     width: parent.width
                     spacing: 8
 
@@ -277,9 +516,189 @@ PopupSurface {
             }
         }
 
+        // === ON-DEMAND SYNCHRONIZED LYRICS PANEL (LRCLIB + disk cache) ===
+        Card {
+            id: lyricsCard
+            visible: root.showLyrics
+            width: parent.width
+            height: Math.max(180, Math.round(root.panelHeight - 28 - headerRow.height - tabsRow.height - nowCard.implicitHeight - 30))
+            padX: 12
+            padY: 10
+
+            Column {
+                anchors.fill: parent
+                spacing: 8
+
+                // Lyrics status header
+                Item {
+                    width: parent.width
+                    height: 24
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "󰲸"
+                            size: 13
+                            color: Theme.accent
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: LyricsService.status === "found"
+                                ? (LyricsService.synced ? "SYNCED LYRICS" : "PLAIN LYRICS")
+                                : "LYRICS"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: Theme.accent
+                        }
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+
+                        Chip {
+                            icon: "󰑐"
+                            label: "Refresh"
+                            chipHeight: 22
+                            padX: 7
+                            iconSize: 11
+                            fontSize: 10
+                            onClicked: LyricsService.retry()
+                        }
+
+                        Chip {
+                            icon: "󰅖"
+                            chipHeight: 22
+                            padX: 6
+                            iconSize: 11
+                            onClicked: root.showLyrics = false
+                        }
+                    }
+                }
+
+                // State placeholder (idle / loading / instrumental / none / offline)
+                Item {
+                    visible: LyricsService.status !== "found"
+                    width: parent.width
+                    height: Math.max(100, parent.height - 34)
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 8
+
+                        Icon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: LyricsService.status === "loading" ? "󰑐"
+                                : (LyricsService.status === "instrumental" ? "󰎇"
+                                : (LyricsService.status === "offline" ? "󰖪" : "󰲸"))
+                            size: 28
+                            color: Theme.inkMuted
+                        }
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: LyricsService.status === "loading" ? "Loading lyrics from LRCLIB..."
+                                : (LyricsService.status === "instrumental" ? "Instrumental track"
+                                : (LyricsService.status === "offline" ? "Offline — could not reach LRCLIB"
+                                : (LyricsService.status === "idle" ? "Play a track to load lyrics" : "No lyrics found")))
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            color: Theme.subtext
+                        }
+
+                        Chip {
+                            visible: LyricsService.status === "offline" || LyricsService.status === "none"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            icon: "󰑐"
+                            label: "Try Again"
+                            chipHeight: 26
+                            padX: 10
+                            fontSize: 11
+                            onClicked: LyricsService.retry()
+                        }
+                    }
+                }
+
+                // Scrollable synced / plain lyrics list
+                ListView {
+                    id: lyricsList
+                    visible: LyricsService.status === "found"
+                    width: parent.width
+                    height: Math.max(100, parent.height - 34)
+                    clip: true
+                    spacing: 6
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: LyricsService.lines
+                    preferredHighlightBegin: Math.round(height * 0.36)
+                    preferredHighlightEnd: Math.round(height * 0.56)
+                    highlightRangeMode: LyricsService.synced ? ListView.ApplyRange : ListView.NoHighlightRange
+                    highlightMoveDuration: Theme.animNormal
+                    currentIndex: LyricsService.synced ? Math.max(0, LyricsService.currentIndex) : -1
+
+                    delegate: Rectangle {
+                        id: lyricRow
+                        required property var modelData
+                        required property int index
+
+                        readonly property bool isCurrent: LyricsService.synced && index === LyricsService.currentIndex
+                        readonly property bool isPast: LyricsService.synced && LyricsService.currentIndex >= 0 && index < LyricsService.currentIndex
+
+                        width: ListView.view.width
+                        height: lyricTxt.implicitHeight + 10
+                        radius: Theme.radiusSm
+                        color: isCurrent ? Theme.accentTint
+                             : (lyricMa.containsMouse && LyricsService.synced ? Theme.bgHover : "transparent")
+
+                        Behavior on color {
+                            ColorAnimation { duration: 150 }
+                        }
+
+                        Text {
+                            id: lyricTxt
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            text: modelData.text || ""
+                            wrapMode: Text.WordWrap
+                            font.family: Theme.fontSans
+                            font.pixelSize: lyricRow.isCurrent ? 14 : 12
+                            font.weight: lyricRow.isCurrent ? Font.Bold : Font.Medium
+                            color: lyricRow.isCurrent ? Theme.accent
+                                 : (lyricRow.isPast ? Theme.inkFaint : Theme.text)
+
+                            Behavior on color {
+                                ColorAnimation { duration: 160 }
+                            }
+                        }
+
+                        MouseArea {
+                            id: lyricMa
+                            anchors.fill: parent
+                            hoverEnabled: LyricsService.synced && MediaService.canSeek
+                            cursorShape: (LyricsService.synced && MediaService.canSeek) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                if (LyricsService.synced && MediaService.canSeek)
+                                    LyricsService.seekToLine(lyricRow.index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // === MY MUSIC TAB (YouTube Search + Full Native ListView) ===
         Column {
-            visible: root.activeTab === "music"
+            visible: root.activeTab === "music" && !root.showLyrics
             width: parent.width
             height: Math.max(200, Math.round(root.panelHeight - 28 - headerRow.height - tabsRow.height - nowCard.implicitHeight - 30))
             spacing: 8

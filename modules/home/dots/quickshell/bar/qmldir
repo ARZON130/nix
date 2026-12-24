@@ -1,8 +1,12 @@
 ActiveWindowPill 1.0 ActiveWindowPill.qml
 BarWindow 1.0 BarWindow.qml
+ChronoPill 1.0 ChronoPill.qml
 ClockPill 1.0 ClockPill.qml
 MediaPill 1.0 MediaPill.qml
 NotifPill 1.0 NotifPill.qml
+PinPill 1.0 PinPill.qml
+PrivacyPill 1.0 PrivacyPill.qml
 RecPill 1.0 RecPill.qml
 SystemPill 1.0 SystemPill.qml
+TrayPill 1.0 TrayPill.qml
 WorkspacesPill 1.0 WorkspacesPill.qml

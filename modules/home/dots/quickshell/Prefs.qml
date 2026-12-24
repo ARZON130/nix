@@ -22,6 +22,7 @@ Singleton {
         barStyle: "islands",
         barPosition: "top",
         barAutoHideMode: "off",
+        barPopupJoin: true,
         barHeight: 36,
         barTopMargin: 8,
         barSideMargin: 14,
@@ -32,6 +33,11 @@ Singleton {
         showBarActiveWindow: true,
         showBarMedia: true,
         showBarNotif: true,
+        showBarChrono: true,
+        showTray: true,
+        trayCompactPile: false,
+        showPrivacy: true,
+        mediaLayout: "card",
         blurAmount: 0.22,
         cornerRadius: 14,
         hyprGapsIn: 7,
@@ -46,6 +52,9 @@ Singleton {
         clock24h: true,
         clockSeconds: true,
         clockDateFormat: "ddd_dm",
+        pomoAutoDnd: true,
+        pomoFocusMin: 25,
+        pomoBreakMin: 5,
         weatherUnit: "c",
         weatherCity: "São Luís, MA",
         weatherLat: -2.5307,
@@ -104,6 +113,7 @@ Singleton {
     property string barStyle: "islands"       // "islands" | "capsule" | "full"
     property string barPosition: "top"        // "top" | "bottom"
     property string barAutoHideMode: "off"    // "off" | "smart" | "always"
+    property bool barPopupJoin: true          // Concave BarFlare join between bar/pill and open popups
     property int barHeight: 36
     property int barTopMargin: 8
     property int barSideMargin: 14
@@ -114,6 +124,11 @@ Singleton {
     property bool showBarActiveWindow: true
     property bool showBarMedia: true
     property bool showBarNotif: true
+    property bool showBarChrono: true
+    property bool showTray: true
+    property bool trayCompactPile: false
+    property bool showPrivacy: true
+    property string mediaLayout: "card"       // "card" | "vinyl" | "mini"
 
     // Glass, typography, Hyprland window geometry & lock screen
     property real blurAmount: 0.22            // 0.0 (opaque) .. 1.0 (heavy glass)
@@ -128,10 +143,13 @@ Singleton {
     property bool lockShowMedia: true
     property string fontFamily: "Iosevka Nerd Font"
 
-    // Clock & Weather (Clock popup: Today + Calendar)
+    // Clock & Weather (Clock popup: Today, Calendar, Pomodoro, Timers, Stopwatch, World)
     property bool clock24h: true
     property bool clockSeconds: true
     property string clockDateFormat: "ddd_dm" // "ddd_dm" | "d_mmm" | "dmy"
+    property bool pomoAutoDnd: true
+    property int pomoFocusMin: 25
+    property int pomoBreakMin: 5
     property string weatherUnit: "c"          // "c" | "f"
     property string weatherCity: "São Luís, MA"
     property real weatherLat: -2.5307
@@ -373,6 +391,7 @@ Singleton {
             barStyle: root.barStyle,
             barPosition: root.barPosition,
             barAutoHideMode: root.barAutoHideMode,
+            barPopupJoin: root.barPopupJoin,
             barHeight: root.barHeight,
             barTopMargin: root.barTopMargin,
             barSideMargin: root.barSideMargin,
@@ -383,6 +402,11 @@ Singleton {
             showBarActiveWindow: root.showBarActiveWindow,
             showBarMedia: root.showBarMedia,
             showBarNotif: root.showBarNotif,
+            showBarChrono: root.showBarChrono,
+            showTray: root.showTray,
+            trayCompactPile: root.trayCompactPile,
+            showPrivacy: root.showPrivacy,
+            mediaLayout: root.mediaLayout,
             blurAmount: root.blurAmount,
             cornerRadius: root.cornerRadius,
             hyprGapsIn: root.hyprGapsIn,
@@ -397,6 +421,9 @@ Singleton {
             clock24h: root.clock24h,
             clockSeconds: root.clockSeconds,
             clockDateFormat: root.clockDateFormat,
+            pomoAutoDnd: root.pomoAutoDnd,
+            pomoFocusMin: root.pomoFocusMin,
+            pomoBreakMin: root.pomoBreakMin,
             weatherUnit: root.weatherUnit,
             weatherCity: root.weatherCity,
             weatherLat: root.weatherLat,
@@ -453,6 +480,8 @@ Singleton {
             root.barPosition = obj.barPosition;
         if (obj.barAutoHideMode === "off" || obj.barAutoHideMode === "smart" || obj.barAutoHideMode === "always")
             root.barAutoHideMode = obj.barAutoHideMode;
+        if (typeof obj.barPopupJoin === "boolean")
+            root.barPopupJoin = obj.barPopupJoin;
         if (typeof obj.barHeight === "number")
             root.barHeight = Math.max(28, Math.min(48, Math.round(obj.barHeight)));
         if (typeof obj.barTopMargin === "number")
@@ -473,6 +502,16 @@ Singleton {
             root.showBarMedia = obj.showBarMedia;
         if (typeof obj.showBarNotif === "boolean")
             root.showBarNotif = obj.showBarNotif;
+        if (typeof obj.showBarChrono === "boolean")
+            root.showBarChrono = obj.showBarChrono;
+        if (typeof obj.showTray === "boolean")
+            root.showTray = obj.showTray;
+        if (typeof obj.trayCompactPile === "boolean")
+            root.trayCompactPile = obj.trayCompactPile;
+        if (typeof obj.showPrivacy === "boolean")
+            root.showPrivacy = obj.showPrivacy;
+        if (obj.mediaLayout === "card" || obj.mediaLayout === "vinyl" || obj.mediaLayout === "mini")
+            root.mediaLayout = obj.mediaLayout;
         if (typeof obj.blurAmount === "number")
             root.blurAmount = Math.max(0, Math.min(1, obj.blurAmount));
         if (typeof obj.cornerRadius === "number")
@@ -501,6 +540,12 @@ Singleton {
             root.clockSeconds = obj.clockSeconds;
         if (obj.clockDateFormat === "ddd_dm" || obj.clockDateFormat === "d_mmm" || obj.clockDateFormat === "dmy")
             root.clockDateFormat = obj.clockDateFormat;
+        if (typeof obj.pomoAutoDnd === "boolean")
+            root.pomoAutoDnd = obj.pomoAutoDnd;
+        if (typeof obj.pomoFocusMin === "number")
+            root.pomoFocusMin = Math.max(5, Math.min(90, Math.round(obj.pomoFocusMin)));
+        if (typeof obj.pomoBreakMin === "number")
+            root.pomoBreakMin = Math.max(1, Math.min(30, Math.round(obj.pomoBreakMin)));
         if (obj.weatherUnit === "c" || obj.weatherUnit === "f")
             root.weatherUnit = obj.weatherUnit;
         if (typeof obj.weatherCity === "string" && obj.weatherCity.trim() !== "")

@@ -55,6 +55,8 @@
     grim
     slurp
     satty
+    (tesseract.override { enableLanguages = [ "eng" "por" ]; })
+    zbar
     awww # Renamed from swww in nixpkgs-26.05 (provides awww & awww-daemon)
     hyprpicker
     hyprlock

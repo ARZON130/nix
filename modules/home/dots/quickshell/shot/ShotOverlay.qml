@@ -9,16 +9,21 @@ import "../services"
 // Multi-monitor frozen-screen interactive screenshot overlay (Variants per Quickshell.screen).
 // Uses WlrLayer.Overlay + ExclusionMode.Ignore + 0 margins so 100% of every monitor (including the bar)
 // freezes cleanly with zero vertical shift, verified on disk before opening.
+// Supports: Region Select + Corner Handles, Annotations (Arrow/Rect/Circle/Pen/Text/Redact Pixelize),
+// Color Picker + Pixel Loupe (#HEX & RGB), OCR (eng+por), Secure QR Reader (--sensitive),
+// Floating Reference Pin, Satty Editor, KDE Connect Phone Share, Copy, and Save.
 Item {
     id: root
 
     property bool open: false
     property int freezeSeq: 0
+    property int pinFileSeq: 0
     property var freezePaths: ({})         // { "<screenName>": "/tmp/arzon-qs-freeze-<seq>-<screenName>.png" }
     property var _pendingPaths: ({})
     property string activeScreenName: ""
 
     signal closeRequested()
+    signal pinRequested(string filePath, string screenName, int px, int py, int pw, int ph)
 
     readonly property var swatches: ["#f38ba8", "#f9e2af", "#a6e3a1", "#89dceb", Theme.accent.toString(), "#f5f5f5"]
 
@@ -67,8 +72,8 @@ Item {
         root.freezePaths = ({});
         root._pendingPaths = pending;
 
-        // Build parallel grim capture script and verify every output PNG is non-empty before exit 0
-        let script = "rm -f /tmp/arzon-qs-freeze-*.png; pids=''; ";
+        // Pre-create /tmp/arzon-pins so Pin saveToFile always succeeds, then capture all screens in parallel
+        let script = "mkdir -p /tmp/arzon-pins; rm -f /tmp/arzon-qs-freeze-*.png; pids=''; ";
         for (let i = 0; i < names.length; i++) {
             const nm = names[i];
             const out = pending[nm];
@@ -115,7 +120,7 @@ Item {
             "(if [ -n \"$mon\" ]; then grim -o \"$mon\" \"$tmp\"; else grim \"$tmp\"; fi) && " +
             "dst=''; " +
             "if [ \"$sv_f\" = '1' ]; then mkdir -p \"$dir\" && dst=\"$dir/$(date '+%Y-%m-%d_%H-%M-%S').png\" && cp -f \"$tmp\" \"$dst\"; fi; " +
-            "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy < \"$tmp\" || true; fi; " +
+            "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -t image/png < \"$tmp\" || true; fi; " +
             "msg=''; [ \"$cp_f\" = '1' ] && msg='Copied to clipboard'; " +
             "[ -n \"$dst\" ] && msg=\"${msg:+${msg} · }$dst\"; " +
             "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'Screenshot saved' \"$msg\" || true; " +
@@ -173,17 +178,27 @@ Item {
             property real selH: 0
             property bool hasSelection: selW >= 8 && selH >= 8
             property bool draggingSelection: false
+            property bool adjustingCorner: false
             property real anchorX: 0
             property real anchorY: 0
+
+            property real cursorX: 0
+            property real cursorY: 0
+            property bool pointerInside: false
 
             property string tool: "select"
             property color activeColor: "#f38ba8"
             property int strokeWidth: 3
             property var marks: []
             property var draftMark: null
+            property int redactRev: 0
             property bool textPromptOpen: false
             property real textPromptX: 0
             property real textPromptY: 0
+            property color swatchExportColor: "#000000"
+
+            readonly property bool colorPickerActive: win.tool === "color"
+            readonly property bool loupeVisible: win.visible && win.pointerInside && win.colorPickerActive
 
             screen: win.modelData
             visible: root.open && win.freezeFile !== ""
@@ -208,20 +223,36 @@ Item {
                 right: 0
             }
 
+            function redactMarks() {
+                void win.redactRev;
+                const out = [];
+                for (let i = 0; i < win.marks.length; i++) {
+                    if (win.marks[i] && win.marks[i].kind === "redact")
+                        out.push(win.marks[i]);
+                }
+                if (win.draftMark && win.draftMark.kind === "redact")
+                    out.push(win.draftMark);
+                return out;
+            }
+
             function resetLocal() {
                 win.selX = 0;
                 win.selY = 0;
                 win.selW = 0;
                 win.selH = 0;
+                win.draggingSelection = false;
+                win.adjustingCorner = false;
                 win.tool = "select";
                 win.marks = [];
                 win.draftMark = null;
+                win.redactRev += 1;
                 win.textPromptOpen = false;
                 marksCanvas.requestPaint();
             }
 
             function selectFullScreen() {
                 root.activeScreenName = win.screenName;
+                win.tool = "select";
                 win.selX = 0;
                 win.selY = 0;
                 win.selW = win.width;
@@ -232,12 +263,14 @@ Item {
                 if (win.marks.length === 0)
                     return;
                 win.marks = win.marks.slice(0, win.marks.length - 1);
+                win.redactRev += 1;
                 marksCanvas.requestPaint();
             }
 
             function clearMarks() {
                 win.marks = [];
                 win.draftMark = null;
+                win.redactRev += 1;
                 marksCanvas.requestPaint();
             }
 
@@ -279,7 +312,7 @@ Item {
                         "sh", "-c",
                         "tmp=\"$1\"; dir=\"$2\"; dst=\"$3\"; cp_f=\"$4\"; sv_f=\"$5\"; " +
                         "if [ \"$sv_f\" = '1' ]; then mkdir -p \"$dir\" && cp -f \"$tmp\" \"$dst\"; fi; " +
-                        "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy < \"$tmp\"; fi; " +
+                        "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -t image/png < \"$tmp\"; fi; " +
                         "msg=''; [ \"$cp_f\" = '1' ] && msg='Copied to clipboard'; " +
                         "[ \"$sv_f\" = '1' ] && msg=\"${msg:+${msg} · }$dst\"; " +
                         "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'Screenshot ready' \"$msg\" || true; " +
@@ -287,6 +320,196 @@ Item {
                         "arzon-shot-export", tmpOut, finalDir, finalOut, copyFlag, saveFlag
                     ]);
                     root.closeOverlay();
+                });
+            }
+
+            function editInSatty() {
+                if (!win.hasSelection)
+                    win.selectFullScreen();
+                win.textPromptOpen = false;
+                const ts = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss");
+                const tmpOut = "/tmp/arzon-qs-satty-" + ts + ".png";
+                const finalDir = Prefs.screenshotDir;
+                const finalOut = finalDir + "/" + ts + ".png";
+
+                exportStage.grabToImage(function(result) {
+                    if (!result || !result.saveToFile(tmpOut)) {
+                        root.closeOverlay();
+                        return;
+                    }
+                    Quickshell.execDetached([
+                        "sh", "-c",
+                        "tmp=\"$1\"; dir=\"$2\"; dst=\"$3\"; " +
+                        "mkdir -p \"$dir\"; " +
+                        "if ! command -v satty >/dev/null 2>&1; then " +
+                        "  cp -f \"$tmp\" \"$dst\"; rm -f \"$tmp\"; " +
+                        "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'Satty unavailable' \"Saved raw image to $dst\" || true; " +
+                        "  exit 0; " +
+                        "fi; " +
+                        "satty --filename \"$tmp\" --output-filename \"$dst\" --copy-command 'wl-copy -t image/png' --early-exit --save-after-copy >/dev/null 2>&1 || true; " +
+                        "rm -f \"$tmp\"; " +
+                        "if [ -s \"$dst\" ]; then " +
+                        "  command -v wl-copy >/dev/null 2>&1 && wl-copy -t image/png < \"$dst\" || true; " +
+                        "  command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot -i \"$dst\" 'Annotated screenshot saved' \"$dst\" || true; " +
+                        "fi",
+                        "arzon-shot-satty", tmpOut, finalDir, finalOut
+                    ]);
+                    root.closeOverlay();
+                });
+            }
+
+            function sendToPhone() {
+                if (!win.hasSelection)
+                    win.selectFullScreen();
+                win.textPromptOpen = false;
+                const ts = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss");
+                const tmpOut = "/tmp/arzon-qs-phone-" + ts + ".png";
+
+                exportStage.grabToImage(function(result) {
+                    if (!result || !result.saveToFile(tmpOut)) {
+                        root.closeOverlay();
+                        return;
+                    }
+                    Quickshell.execDetached([
+                        "sh", "-c",
+                        "f=\"$1\"; " +
+                        "s=\"$HOME/.config/quickshell/scripts/kdeconnect-share.sh\"; " +
+                        "[ -x \"$s\" ] || s=\"$HOME/arzon130/modules/home/dots/quickshell/scripts/kdeconnect-share.sh\"; " +
+                        "if [ -x \"$s\" ]; then \"$s\" \"$f\" || true; " +
+                        "else command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'Send to Phone' 'kdeconnect-share.sh not found' || true; fi; " +
+                        "rm -f \"$f\"",
+                        "arzon-shot-phone", tmpOut
+                    ]);
+                    root.closeOverlay();
+                });
+            }
+
+            function pinSelection() {
+                if (!win.hasSelection)
+                    win.selectFullScreen();
+                win.textPromptOpen = false;
+                root.pinFileSeq += 1;
+                const ts = Qt.formatDateTime(new Date(), "yyyyMMdd_HHmmss");
+                const pinPath = "/tmp/arzon-pins/pin-" + ts + "-" + root.pinFileSeq + ".png";
+                const px = Math.round(win.selX);
+                const py = Math.round(win.selY);
+                const pw = Math.round(win.selW);
+                const ph = Math.round(win.selH);
+                const scr = win.screenName;
+
+                exportStage.grabToImage(function(result) {
+                    if (result && result.saveToFile(pinPath))
+                        root.pinRequested(pinPath, scr, px, py, pw, ph);
+                    root.closeOverlay();
+                });
+            }
+
+            function extractTextOcr() {
+                if (!win.hasSelection)
+                    win.selectFullScreen();
+                win.textPromptOpen = false;
+                const ts = Qt.formatDateTime(new Date(), "yyyyMMdd_HHmmss_zzz");
+                const tmpOut = "/tmp/arzon-qs-ocr-" + ts + ".png";
+
+                exportStage.grabToImage(function(result) {
+                    if (!result || !result.saveToFile(tmpOut)) {
+                        root.closeOverlay();
+                        return;
+                    }
+                    Quickshell.execDetached([
+                        "sh", "-c",
+                        "tmp=\"$1\"; " +
+                        "if ! command -v tesseract >/dev/null 2>&1; then " +
+                        "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'OCR unavailable' 'tesseract is not installed yet (rebuild NixOS to enable)' || true; " +
+                        "  rm -f \"$tmp\"; exit 0; " +
+                        "fi; " +
+                        "if ! txt=\"$(tesseract \"$tmp\" stdout --oem 1 --psm 6 -l eng+por --dpi 300 -c preserve_interword_spaces=1 2>/dev/null)\"; then " +
+                        "  txt=\"$(tesseract \"$tmp\" stdout --oem 1 --psm 6 -l eng --dpi 300 -c preserve_interword_spaces=1 2>/dev/null || true)\"; " +
+                        "fi; " +
+                        "rm -f \"$tmp\"; " +
+                        "clean=\"$(printf '%s' \"$txt\" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')\"; " +
+                        "if [ -z \"$clean\" ]; then " +
+                        "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'OCR' 'No text detected in selection' || true; " +
+                        "  exit 0; " +
+                        "fi; " +
+                        "if command -v wl-copy >/dev/null 2>&1; then printf '%s' \"$clean\" | wl-copy || true; fi; " +
+                        "preview=\"$(printf '%s' \"$clean\" | tr '\\n' ' ' | sed 's/  */ /g' | cut -c1-140)\"; " +
+                        "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'OCR Text Copied' \"$preview\" || true",
+                        "arzon-shot-ocr", tmpOut
+                    ]);
+                    root.closeOverlay();
+                });
+            }
+
+            function scanQrCode() {
+                if (!win.hasSelection)
+                    win.selectFullScreen();
+                win.textPromptOpen = false;
+                const ts = Qt.formatDateTime(new Date(), "yyyyMMdd_HHmmss_zzz");
+                const tmpOut = "/tmp/arzon-qs-qr-" + ts + ".png";
+
+                exportStage.grabToImage(function(result) {
+                    if (!result || !result.saveToFile(tmpOut)) {
+                        root.closeOverlay();
+                        return;
+                    }
+                    Quickshell.execDetached([
+                        "sh", "-c",
+                        "tmp=\"$1\"; " +
+                        "if ! command -v zbarimg >/dev/null 2>&1; then " +
+                        "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'QR Scanner unavailable' 'zbar is not installed yet (rebuild NixOS to enable)' || true; " +
+                        "  rm -f \"$tmp\"; exit 0; " +
+                        "fi; " +
+                        "val=\"$(zbarimg --raw -q -Sdisable -Sqrcode.enable \"$tmp\" 2>/dev/null | tr -d '\\r' || true)\"; " +
+                        "rm -f \"$tmp\"; " +
+                        "val=\"$(printf '%s' \"$val\" | sed 's/[[:space:]]*$//')\"; " +
+                        "if [ -z \"$val\" ]; then " +
+                        "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Screenshot 'QR Scanner' 'No QR code detected in selection' || true; " +
+                        "  exit 0; " +
+                        "fi; " +
+                        "if command -v wl-copy >/dev/null 2>&1; then printf '%s' \"$val\" | wl-copy --sensitive || true; fi; " +
+                        "if printf '%s' \"$val\" | grep -qiE '^(otpauth://|WIFI:)|(secret|token|password|passwd|apikey|api_key|bearer|private[ _-]?key|totp|hotp)'; then " +
+                        "  msg='Sensitive secret/OTP copied (excluded from clipboard history)'; " +
+                        "elif [ \"${#val}\" -ge 32 ] && ! printf '%s' \"$val\" | grep -q '[[:space:]]' && ! printf '%s' \"$val\" | grep -qiE '^https?://'; then " +
+                        "  msg='Token copied safely (excluded from clipboard history)'; " +
+                        "else " +
+                        "  preview=\"$(printf '%s' \"$val\" | tr '\\n' ' ' | cut -c1-80)\"; " +
+                        "  msg=\"Copied securely (excluded from history): ${preview}\"; " +
+                        "fi; " +
+                        "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'QR Code Copied' \"$msg\" || true",
+                        "arzon-shot-qr", tmpOut
+                    ]);
+                    root.closeOverlay();
+                });
+            }
+
+            function pickColorAt(px, py, copyRgb) {
+                loupe.sampleAt(px, py, function(sample) {
+                    const hexVal = sample && sample.hex ? sample.hex : "#000000";
+                    const rgbVal = sample && sample.rgb ? sample.rgb : "rgb(0, 0, 0)";
+                    const copied = copyRgb ? rgbVal : hexVal;
+                    const body = copyRgb ? (rgbVal + "  ·  " + hexVal) : (hexVal + "  ·  " + rgbVal);
+                    win.swatchExportColor = hexVal;
+                    const swatchPath = "/tmp/arzon-qs-swatch-" + Qt.formatDateTime(new Date(), "HHmmsszzz") + ".png";
+
+                    swatchExporter.grabToImage(function(res) {
+                        const hasIcon = !!(res && res.saveToFile(swatchPath));
+                        Quickshell.execDetached([
+                            "sh", "-c",
+                            "val=\"$1\"; body=\"$2\"; icon=\"$3\"; has_icon=\"$4\"; " +
+                            "if command -v wl-copy >/dev/null 2>&1; then printf '%s' \"$val\" | wl-copy || true; fi; " +
+                            "if command -v notify-send >/dev/null 2>&1; then " +
+                            "  if [ \"$has_icon\" = '1' ] && [ -s \"$icon\" ]; then " +
+                            "    notify-send -a Screenshot -i \"$icon\" 'Color Copied' \"$body\" || true; " +
+                            "  else " +
+                            "    notify-send -a Screenshot 'Color Copied' \"$body\" || true; " +
+                            "  fi; " +
+                            "fi; " +
+                            "sleep 2; rm -f \"$icon\"",
+                            "arzon-shot-color", copied, body, swatchPath, hasIcon ? "1" : "0"
+                        ]);
+                        root.closeOverlay();
+                    }, Qt.size(48, 48));
                 });
             }
 
@@ -304,6 +527,8 @@ Item {
                 onActivated: {
                     if (win.textPromptOpen)
                         win.textPromptOpen = false;
+                    else if (win.colorPickerActive)
+                        win.tool = "select";
                     else
                         root.closeOverlay();
                 }
@@ -311,18 +536,44 @@ Item {
 
             Shortcut {
                 sequence: "Ctrl+Z"
-                enabled: win.visible && win.isActiveScreen
+                enabled: win.visible && win.isActiveScreen && !win.textPromptOpen
                 onActivated: win.undoMark()
             }
 
             Shortcut {
-                sequence: "Return"
+                sequence: "C"
+                enabled: win.visible && win.isActiveScreen && !win.textPromptOpen
+                onActivated: win.tool = (win.tool === "color" ? "select" : "color")
+            }
+
+            Shortcut {
+                sequence: "B"
                 enabled: win.visible && win.isActiveScreen && win.hasSelection && !win.textPromptOpen
+                onActivated: win.tool = "redact"
+            }
+
+            Shortcut {
+                sequence: "Return"
+                enabled: win.visible && win.isActiveScreen && win.hasSelection && !win.textPromptOpen && !win.colorPickerActive
                 onActivated: win.exportCapture(Prefs.screenshotCopy, Prefs.screenshotSave)
+            }
+
+            // Offscreen 48x48 rounded color swatch renderer for Color Picker notifications
+            Rectangle {
+                id: swatchExporter
+                x: -100
+                y: -100
+                width: 48
+                height: 48
+                radius: 12
+                color: win.swatchExportColor
+                border.width: 2
+                border.color: "#ffffff"
             }
 
             // Frozen full-monitor frame covering 100% of display (0 offset, PreserveAspectCrop)
             Image {
+                id: freezeBgImg
                 anchors.fill: parent
                 source: win.visible ? ("file://" + win.freezeFile) : ""
                 fillMode: Image.PreserveAspectCrop
@@ -330,10 +581,10 @@ Item {
                 smooth: false
             }
 
-            // Dimmed mask outside selection rectangle
+            // Dimmed mask outside selection rectangle (hidden in Color Picker mode for true colors)
             Item {
                 anchors.fill: parent
-                visible: win.hasSelection
+                visible: win.hasSelection && !win.colorPickerActive
 
                 Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, win.selY); color: Theme.alpha(Theme.scrim, 0.52) }
                 Rectangle { x: 0; y: win.selY + win.selH; width: parent.width; height: Math.max(0, parent.height - (win.selY + win.selH)); color: Theme.alpha(Theme.scrim, 0.52) }
@@ -341,17 +592,17 @@ Item {
                 Rectangle { x: win.selX + win.selW; y: win.selY; width: Math.max(0, parent.width - (win.selX + win.selW)); height: win.selH; color: Theme.alpha(Theme.scrim, 0.52) }
             }
 
-            // Subtle full dim before selection starts
+            // Subtle full dim before selection starts (hidden in Color Picker mode)
             Rectangle {
                 anchors.fill: parent
-                visible: !win.hasSelection
+                visible: !win.hasSelection && !win.colorPickerActive
                 color: Theme.alpha(Theme.scrim, 0.28)
             }
 
-            // Clipped export stage (exact crop + vector annotations at 1:1 resolution)
+            // Clipped export stage (exact crop + mosaic redactions + vector annotations at 1:1 resolution)
             Item {
                 id: exportStage
-                visible: win.hasSelection
+                visible: win.hasSelection && !win.colorPickerActive
                 x: Math.round(win.selX)
                 y: Math.round(win.selY)
                 width: Math.max(1, Math.round(win.selW))
@@ -359,6 +610,7 @@ Item {
                 clip: true
 
                 Image {
+                    id: exportFreezeImg
                     x: -exportStage.x
                     y: -exportStage.y
                     width: win.width
@@ -367,6 +619,47 @@ Item {
                     fillMode: Image.PreserveAspectCrop
                     cache: false
                     smooth: false
+                }
+
+                // Real-pixel GPU mosaic pixelization layer (baked into exportStage.grabToImage for Copy/Save/Pin/Satty/Phone)
+                Item {
+                    id: redactLayer
+                    x: -exportStage.x
+                    y: -exportStage.y
+                    width: win.width
+                    height: win.height
+
+                    Repeater {
+                        model: win.redactMarks()
+
+                        Item {
+                            required property var modelData
+                            readonly property int rx: Math.round(Math.min(modelData.x1, modelData.x2))
+                            readonly property int ry: Math.round(Math.min(modelData.y1, modelData.y2))
+                            readonly property int rw: Math.max(2, Math.round(Math.abs(modelData.x2 - modelData.x1)))
+                            readonly property int rh: Math.max(2, Math.round(Math.abs(modelData.y2 - modelData.y1)))
+                            readonly property int blk: Math.max(8, Math.round(modelData.block || 14))
+
+                            x: rx
+                            y: ry
+                            width: rw
+                            height: rh
+                            clip: true
+
+                            ShaderEffectSource {
+                                anchors.fill: parent
+                                sourceItem: exportFreezeImg
+                                sourceRect: Qt.rect(parent.rx, parent.ry, parent.rw, parent.rh)
+                                textureSize: Qt.size(
+                                    Math.max(1, Math.round(parent.rw / parent.blk)),
+                                    Math.max(1, Math.round(parent.rh / parent.blk))
+                                )
+                                smooth: false
+                                mipmap: false
+                                live: win.visible
+                            }
+                        }
+                    }
                 }
 
                 Canvas {
@@ -378,7 +671,7 @@ Item {
                     antialiasing: true
 
                     function drawMark(ctx, m) {
-                        if (!m) return;
+                        if (!m || m.kind === "redact") return;
                         ctx.strokeStyle = m.color;
                         ctx.fillStyle = m.color;
                         ctx.lineWidth = m.width || 3;
@@ -440,7 +733,7 @@ Item {
 
             // Selection border + size badge
             Rectangle {
-                visible: win.hasSelection
+                visible: win.hasSelection && !win.colorPickerActive
                 x: Math.round(win.selX) - 1
                 y: Math.round(win.selY) - 1
                 width: Math.round(win.selW) + 2
@@ -472,13 +765,38 @@ Item {
                 }
             }
 
-            // Interactive MouseArea for selecting or annotating on this monitor
+            // Interactive MouseArea for selecting, color picking, or annotating on this monitor
             MouseArea {
+                id: stageMa
                 anchors.fill: parent
-                cursorShape: win.tool === "select" ? Qt.CrossCursor : (win.tool === "text" ? Qt.IBeamCursor : Qt.CrossCursor)
+                hoverEnabled: true
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: win.colorPickerActive ? Qt.CrossCursor
+                    : (win.tool === "text" ? Qt.IBeamCursor : Qt.CrossCursor)
+
+                onEntered: {
+                    win.pointerInside = true;
+                    root.activeScreenName = win.screenName;
+                }
+
+                onExited: {
+                    win.pointerInside = false;
+                }
 
                 onPressed: (mouse) => {
                     root.activeScreenName = win.screenName;
+                    win.cursorX = mouse.x;
+                    win.cursorY = mouse.y;
+                    win.pointerInside = true;
+
+                    if (win.colorPickerActive) {
+                        win.pickColorAt(mouse.x, mouse.y, mouse.button === Qt.RightButton);
+                        return;
+                    }
+
+                    if (mouse.button !== Qt.LeftButton)
+                        return;
+
                     if (win.textPromptOpen)
                         win.commitText(annotTextInput.text);
 
@@ -504,6 +822,16 @@ Item {
                             points: [{ x: mouse.x, y: mouse.y }]
                         };
                         marksCanvas.requestPaint();
+                    } else if (win.tool === "redact") {
+                        win.draftMark = {
+                            kind: "redact",
+                            block: 10 + win.strokeWidth * 2,
+                            x1: mouse.x,
+                            y1: mouse.y,
+                            x2: mouse.x,
+                            y2: mouse.y
+                        };
+                        win.redactRev += 1;
                     } else {
                         win.draftMark = {
                             kind: win.tool,
@@ -519,7 +847,12 @@ Item {
                 }
 
                 onPositionChanged: (mouse) => {
-                    if (!pressed) return;
+                    win.cursorX = mouse.x;
+                    win.cursorY = mouse.y;
+                    win.pointerInside = true;
+                    if (!pressed || win.colorPickerActive)
+                        return;
+
                     if (win.draggingSelection) {
                         win.selX = Math.min(win.anchorX, mouse.x);
                         win.selY = Math.min(win.anchorY, mouse.y);
@@ -528,11 +861,16 @@ Item {
                     } else if (win.draftMark) {
                         if (win.draftMark.kind === "pen") {
                             win.draftMark.points.push({ x: mouse.x, y: mouse.y });
+                            marksCanvas.requestPaint();
+                        } else if (win.draftMark.kind === "redact") {
+                            win.draftMark.x2 = mouse.x;
+                            win.draftMark.y2 = mouse.y;
+                            win.redactRev += 1;
                         } else {
                             win.draftMark.x2 = mouse.x;
                             win.draftMark.y2 = mouse.y;
+                            marksCanvas.requestPaint();
                         }
-                        marksCanvas.requestPaint();
                     }
                 }
 
@@ -540,13 +878,103 @@ Item {
                     if (win.draggingSelection) {
                         win.draggingSelection = false;
                     } else if (win.draftMark) {
+                        const finished = win.draftMark;
                         const next = win.marks.slice();
-                        next.push(win.draftMark);
+                        next.push(finished);
                         win.marks = next;
                         win.draftMark = null;
-                        marksCanvas.requestPaint();
+                        if (finished.kind === "redact")
+                            win.redactRev += 1;
+                        else
+                            marksCanvas.requestPaint();
                     }
                 }
+            }
+
+            // Corner adjustment handles for precision selection tweaking (visible in Select mode)
+            Repeater {
+                model: [
+                    { corner: "nw", cx: 0, cy: 0, cursor: Qt.SizeFDiagCursor },
+                    { corner: "ne", cx: 1, cy: 0, cursor: Qt.SizeBDiagCursor },
+                    { corner: "sw", cx: 0, cy: 1, cursor: Qt.SizeBDiagCursor },
+                    { corner: "se", cx: 1, cy: 1, cursor: Qt.SizeFDiagCursor }
+                ]
+
+                Rectangle {
+                    required property var modelData
+                    visible: win.hasSelection && win.tool === "select" && !win.draggingSelection && !win.colorPickerActive
+                    x: Math.round(win.selX + modelData.cx * win.selW) - 6
+                    y: Math.round(win.selY + modelData.cy * win.selH) - 6
+                    width: 12
+                    height: 12
+                    radius: 6
+                    color: Theme.bg
+                    border.width: 2
+                    border.color: Theme.accent
+                    z: 6
+
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -5
+                        cursorShape: parent.modelData.cursor
+                        preventStealing: true
+
+                        property real oppX: 0
+                        property real oppY: 0
+
+                        onPressed: (mouse) => {
+                            win.adjustingCorner = true;
+                            win.pointerInside = true;
+                            oppX = parent.modelData.cx === 0 ? (win.selX + win.selW) : win.selX;
+                            oppY = parent.modelData.cy === 0 ? (win.selY + win.selH) : win.selY;
+                            const pt = mapToItem(win.contentItem, mouse.x, mouse.y);
+                            win.cursorX = pt.x;
+                            win.cursorY = pt.y;
+                        }
+
+                        onPositionChanged: (mouse) => {
+                            if (!pressed)
+                                return;
+                            const pt = mapToItem(win.contentItem, mouse.x, mouse.y);
+                            const gx = Math.max(0, Math.min(win.width, pt.x));
+                            const gy = Math.max(0, Math.min(win.height, pt.y));
+                            win.cursorX = gx;
+                            win.cursorY = gy;
+                            win.selX = Math.min(oppX, gx);
+                            win.selY = Math.min(oppY, gy);
+                            win.selW = Math.max(8, Math.abs(gx - oppX));
+                            win.selH = Math.max(8, Math.abs(gy - oppY));
+                        }
+
+                        onReleased: win.adjustingCorner = false
+                        onCanceled: win.adjustingCorner = false
+                    }
+                }
+            }
+
+            // Magnifying pixel loupe + live color eyedropper (strictly gated to explicit Color mode)
+            ShotLoupe {
+                id: loupe
+                z: 12
+                sourceItem: freezeBgImg
+                sourceWidth: Math.max(1, Math.round(win.width))
+                sourceHeight: Math.max(1, Math.round(win.height))
+                cx: win.cursorX
+                cy: win.cursorY
+                active: win.loupeVisible
+                colorMode: win.colorPickerActive
+                visible: win.loupeVisible
+
+                // Smart corner-flipping offset so the loupe never clips off monitor edges
+                readonly property real prefX: (win.cursorX + 26 + width <= win.width - 12)
+                    ? (win.cursorX + 26)
+                    : (win.cursorX - 26 - width)
+                readonly property real prefY: (win.cursorY + 26 + height <= win.height - 12)
+                    ? (win.cursorY + 26)
+                    : (win.cursorY - 26 - height)
+
+                x: Math.round(Math.max(12, Math.min(win.width - width - 12, prefX)))
+                y: Math.round(Math.max(12, Math.min(win.height - height - 12, prefY)))
             }
 
             // Inline text annotation input
@@ -560,6 +988,7 @@ Item {
                 color: Theme.bg
                 border.width: 2
                 border.color: win.activeColor
+                z: 11
 
                 TextInput {
                     id: annotTextInput
@@ -575,9 +1004,9 @@ Item {
                 }
             }
 
-            // Floating top hint (shown on the active screen before selection starts)
+            // Floating top hint (shown on the active screen before selection starts, or in Color Picker mode)
             Rectangle {
-                visible: win.isActiveScreen && !win.hasSelection
+                visible: win.isActiveScreen && (!win.hasSelection || win.colorPickerActive)
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 22
                 width: hintRow.implicitWidth + 24
@@ -586,6 +1015,7 @@ Item {
                 color: Theme.bg
                 border.width: 1
                 border.color: Theme.accentBorder
+                z: 10
 
                 Row {
                     id: hintRow
@@ -594,14 +1024,16 @@ Item {
 
                     Icon {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "󰹑"
+                        text: win.colorPickerActive ? "󰈊" : "󰹑"
                         size: 14
                         color: Theme.accent
                     }
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Drag to select region · Esc to cancel"
+                        text: win.colorPickerActive
+                            ? "Color Picker · LMB copy HEX · RMB copy RGB · Esc to return"
+                            : "Drag to select region · C for Color Picker · Esc to cancel"
                         font.family: Theme.fontFamily
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
@@ -609,6 +1041,7 @@ Item {
                     }
 
                     Chip {
+                        visible: !win.colorPickerActive
                         icon: "󰊓"
                         label: "Full Screen"
                         active: true
@@ -617,75 +1050,119 @@ Item {
                         fontSize: 11
                         onClicked: win.selectFullScreen()
                     }
+
+                    Chip {
+                        icon: "󰈊"
+                        label: win.colorPickerActive ? "Exit Color" : "Color"
+                        active: win.colorPickerActive
+                        chipHeight: 24
+                        padX: 9
+                        fontSize: 11
+                        onClicked: win.tool = (win.colorPickerActive ? "select" : "color")
+                    }
                 }
             }
 
-            // Floating bottom annotation toolbar (shown on the screen with an active selection)
-            Rectangle {
-                visible: win.hasSelection
+            // Floating bottom two-tier toolbar (Tools row + Actions row, hidden in Color Picker mode)
+            Column {
+                visible: win.hasSelection && !win.colorPickerActive
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 22
-                width: tbRow.implicitWidth + 24
-                height: 48
-                radius: Theme.radiusPill
-                color: Theme.bg
-                border.width: 1
-                border.color: Theme.accentBorder
+                anchors.bottomMargin: 20
+                spacing: 8
                 z: 10
 
-                Row {
-                    id: tbRow
-                    anchors.centerIn: parent
-                    spacing: 6
+                // Row 1: Annotation & Redaction Tools
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: toolRow.implicitWidth + 22
+                    height: 42
+                    radius: Theme.radiusPill
+                    color: Theme.bg
+                    border.width: 1
+                    border.color: Theme.borderSoft
 
-                    Chip { icon: "󰆞"; active: win.tool === "select"; chipHeight: 30; padX: 8; onClicked: win.tool = "select" }
-                    Chip { icon: "󰁔"; active: win.tool === "arrow";  chipHeight: 30; padX: 8; onClicked: win.tool = "arrow" }
-                    Chip { icon: "󰄱"; active: win.tool === "rect";   chipHeight: 30; padX: 8; onClicked: win.tool = "rect" }
-                    Chip { icon: "󰝦"; active: win.tool === "circle"; chipHeight: 30; padX: 8; onClicked: win.tool = "circle" }
-                    Chip { icon: "󰏫"; active: win.tool === "pen";    chipHeight: 30; padX: 8; onClicked: win.tool = "pen" }
-                    Chip { icon: "󰊄"; active: win.tool === "text";   chipHeight: 30; padX: 8; onClicked: win.tool = "text" }
+                    Row {
+                        id: toolRow
+                        anchors.centerIn: parent
+                        spacing: 6
 
-                    Rectangle { width: 1; height: 22; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderSoft }
+                        Chip { icon: "󰆞"; active: win.tool === "select"; chipHeight: 28; padX: 8; onClicked: win.tool = "select" }
+                        Chip { icon: "󰁔"; active: win.tool === "arrow";  chipHeight: 28; padX: 8; onClicked: win.tool = "arrow" }
+                        Chip { icon: "󰄱"; active: win.tool === "rect";   chipHeight: 28; padX: 8; onClicked: win.tool = "rect" }
+                        Chip { icon: "󰝦"; active: win.tool === "circle"; chipHeight: 28; padX: 8; onClicked: win.tool = "circle" }
+                        Chip { icon: "󰏫"; active: win.tool === "pen";    chipHeight: 28; padX: 8; onClicked: win.tool = "pen" }
+                        Chip { icon: "󰊄"; active: win.tool === "text";   chipHeight: 28; padX: 8; onClicked: win.tool = "text" }
+                        Chip { icon: "󰘓"; label: "Redact"; active: win.tool === "redact"; chipHeight: 28; padX: 9; fontSize: 11; onClicked: win.tool = "redact" }
 
-                    Repeater {
-                        model: root.swatches
-                        Rectangle {
-                            required property string modelData
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 18
-                            height: 18
-                            radius: 9
-                            color: modelData
-                            border.width: win.activeColor.toString().toLowerCase() === modelData.toLowerCase() ? 2 : 1
-                            border.color: win.activeColor.toString().toLowerCase() === modelData.toLowerCase() ? Theme.text : Theme.borderSoft
-                            scale: win.activeColor.toString().toLowerCase() === modelData.toLowerCase() ? 1.15 : 1.0
+                        Rectangle { width: 1; height: 20; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderSoft }
 
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.activeColor = modelData
+                        Repeater {
+                            model: root.swatches
+                            Rectangle {
+                                required property string modelData
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 18
+                                height: 18
+                                radius: 9
+                                color: modelData
+                                border.width: win.activeColor.toString().toLowerCase() === modelData.toLowerCase() ? 2 : 1
+                                border.color: win.activeColor.toString().toLowerCase() === modelData.toLowerCase() ? Theme.text : Theme.borderSoft
+                                scale: win.activeColor.toString().toLowerCase() === modelData.toLowerCase() ? 1.15 : 1.0
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.activeColor = modelData
+                                }
                             }
                         }
+
+                        Chip {
+                            label: win.tool === "redact" ? ((10 + win.strokeWidth * 2) + "px") : (win.strokeWidth + "px")
+                            fontSize: 10
+                            chipHeight: 26
+                            padX: 7
+                            onClicked: win.strokeWidth = (win.strokeWidth === 2 ? 4 : (win.strokeWidth === 4 ? 6 : 2))
+                        }
+
+                        Chip { icon: "󰕌"; chipHeight: 28; padX: 8; onClicked: win.undoMark() }
+                        Chip { icon: "󰎟"; chipHeight: 28; padX: 8; onClicked: win.clearMarks() }
                     }
+                }
 
-                    Chip {
-                        label: win.strokeWidth + "px"
-                        fontSize: 10
-                        chipHeight: 26
-                        padX: 7
-                        onClicked: win.strokeWidth = (win.strokeWidth === 2 ? 4 : (win.strokeWidth === 4 ? 6 : 2))
+                // Row 2: Smart Actions (Pin, OCR, QR, Color) + Export Actions (Edit, Phone, Copy, Save, Copy & Save, Close)
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: actRow.implicitWidth + 24
+                    height: 46
+                    radius: Theme.radiusPill
+                    color: Theme.bg
+                    border.width: 1
+                    border.color: Theme.accentBorder
+
+                    Row {
+                        id: actRow
+                        anchors.centerIn: parent
+                        spacing: 6
+
+                        Chip { icon: "󰐃"; label: "Pin"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.pinSelection() }
+                        Chip { icon: "󰴑"; label: "Extract Text"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.extractTextOcr() }
+                        Chip { icon: "󰐲"; label: "Scan QR"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.scanQrCode() }
+                        Chip { icon: "󰈊"; label: "Color"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.tool = "color" }
+
+                        Rectangle { width: 1; height: 22; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderSoft }
+
+                        Chip { icon: "󰏬"; label: "Edit"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.editInSatty() }
+                        Chip { icon: "󰄜"; label: "Phone"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.sendToPhone() }
+
+                        Rectangle { width: 1; height: 22; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderSoft }
+
+                        Chip { icon: "󰆏"; label: "Copy"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.exportCapture(true, false) }
+                        Chip { icon: "󰆓"; label: "Save"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.exportCapture(false, true) }
+                        Chip { icon: "󰄬"; label: "Copy & Save"; active: true; chipHeight: 30; padX: 11; fontSize: 11; onClicked: win.exportCapture(true, true) }
+                        Chip { icon: "󰅖"; danger: true; chipHeight: 30; padX: 8; onClicked: root.closeOverlay() }
                     }
-
-                    Chip { icon: "󰕌"; chipHeight: 30; padX: 8; onClicked: win.undoMark() }
-                    Chip { icon: "󰎟"; chipHeight: 30; padX: 8; onClicked: win.clearMarks() }
-
-                    Rectangle { width: 1; height: 22; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderSoft }
-
-                    Chip { icon: "󰆏"; label: "Copy"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.exportCapture(true, false) }
-                    Chip { icon: "󰆓"; label: "Save"; chipHeight: 30; padX: 9; fontSize: 11; onClicked: win.exportCapture(false, true) }
-                    Chip { icon: "󰄬"; label: "Copy & Save"; active: true; chipHeight: 30; padX: 11; fontSize: 11; onClicked: win.exportCapture(true, true) }
-                    Chip { icon: "󰅖"; danger: true; chipHeight: 30; padX: 8; onClicked: root.closeOverlay() }
                 }
             }
         }

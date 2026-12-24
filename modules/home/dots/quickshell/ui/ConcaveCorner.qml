@@ -24,6 +24,8 @@ Item {
     property real strokeWidth: 1.0
     // Aligns rim centerline with a card's 1px inner border at x = w + 0.5 (zero horizontal step)
     property bool flushStroke: true
+    // Aligns horizontal rim end with an abutting card's 1px inner border at y = h + 0.5 (zero vertical step)
+    property bool flushEndY: false
 
     readonly property real w: Math.max(0, root.width)
     readonly property real h: Math.max(0, root.height)
@@ -87,7 +89,7 @@ Item {
 
             readonly property real inset: root.strokeWidth * 0.5
             readonly property real startEdgeX: root.flushStroke ? (root.w + inset) : Math.max(0, root.w - inset)
-            readonly property real endEdgeY: Math.max(0, root.h - inset)
+            readonly property real endEdgeY: root.flushEndY ? (root.h + inset) : Math.max(0, root.h - inset)
 
             startX: root.px(rimPath.startEdgeX)
             startY: root.py(0)

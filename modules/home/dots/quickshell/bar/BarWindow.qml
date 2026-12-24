@@ -13,6 +13,9 @@ PanelWindow {
     property var targetScreen: null
     property bool barVisible: true
     property string activePanel: ""
+    property int pinCount: 0
+    property bool pinTracing: false
+    property bool pinsHidden: false
 
     // Auto-hide state ("off" | "smart" | "always"). In default "off" mode, exclusiveZone
     // and bar geometry remain 100% identical to the classic always-visible bar.
@@ -42,12 +45,18 @@ PanelWindow {
     signal launcherRequested()
     signal overviewRequested()
     signal clockRequested(var anchor)
+    signal chronoTabRequested(string tabId, var anchor)
     signal mediaRequested(var anchor)
+    signal privacyRequested(var anchor)
+    signal trayMenuRequested(var trayItem, string itemName, string itemIcon, var anchor)
     signal notifRequested(var anchor)
     signal audioRequested(var anchor)
     signal controlRequested(var anchor)
     signal settingsRequested()
     signal powerRequested(var anchor)
+    signal pinToggleTracingRequested()
+    signal pinToggleHideRequested()
+    signal pinCloseAllRequested()
 
     // Compute exact screen-space geometry of a bar pill for aligned popup opening below the bar
     function makeAnchor(pillItem, groupItem) {
@@ -77,6 +86,10 @@ PanelWindow {
             return bar.makeAnchor(centerPill, null);
         if (panelName === "media")
             return bar.makeAnchor(mediaPill, rightGroup);
+        if (panelName === "privacy")
+            return bar.makeAnchor(privacyPill, rightGroup);
+        if (panelName === "tray")
+            return bar.makeAnchor(trayPill, rightGroup);
         if (panelName === "notif")
             return bar.makeAnchor(notifPill, rightGroup);
         if (panelName === "audio" || panelName === "control" || panelName === "power")
@@ -271,7 +284,19 @@ PanelWindow {
         }
     }
 
-    // Right Zone: Media + Notifications + Audio/Control/Power
+    ChronoPill {
+        id: chronoPill
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: centerPill.right
+        anchors.leftMargin: chronoPill.active ? (Prefs.barCapsule ? 16 : 8) : 0
+        onOpenChronoTab: (tabId) => bar.chronoTabRequested(tabId, bar.makeAnchor(centerPill, null))
+
+        Behavior on anchors.leftMargin {
+            Anim { type: Anim.FastSpatial }
+        }
+    }
+
+    // Right Zone: Media + Privacy + System Tray + Notifications + Audio/Control/Power
     Row {
         id: rightGroup
         anchors.right: parent.right
@@ -284,6 +309,29 @@ PanelWindow {
             visible: Prefs.showBarMedia
             active: bar.activePanel === "media"
             onOpenMedia: bar.mediaRequested(bar.makeAnchor(mediaPill, rightGroup))
+        }
+
+        PinPill {
+            id: pinPill
+            pinCount: bar.pinCount
+            anyTracing: bar.pinTracing
+            pinsHidden: bar.pinsHidden
+            onToggleTracingRequested: bar.pinToggleTracingRequested()
+            onToggleHideRequested: bar.pinToggleHideRequested()
+            onCloseAllRequested: bar.pinCloseAllRequested()
+        }
+
+        PrivacyPill {
+            id: privacyPill
+            targetScreen: bar.targetScreen
+            active: bar.activePanel === "privacy"
+            onOpenPrivacy: bar.privacyRequested(bar.makeAnchor(privacyPill, rightGroup))
+        }
+
+        TrayPill {
+            id: trayPill
+            active: bar.activePanel === "tray"
+            onMenuRequested: (trayItem, itemName, itemIcon) => bar.trayMenuRequested(trayItem, itemName, itemIcon, bar.makeAnchor(trayPill, rightGroup))
         }
 
         NotifPill {

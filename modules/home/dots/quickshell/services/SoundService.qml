@@ -37,6 +37,14 @@ Singleton {
         root._playFile("notify", "notify.wav", 400);
     }
 
+    function playTimerDone() {
+        if (!Prefs.soundNotif)
+            return;
+        if (HardwareService.gameMode || (Prefs.autoPauseFullscreen && HyprService.activeFullscreen))
+            return;
+        root._playFile("timer-done", "notify.wav", 400);
+    }
+
     function playRecStart() {
         if (!Prefs.soundRec)
             return;

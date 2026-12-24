@@ -167,6 +167,18 @@ case "$cmd" in
     exec "$QS_SCRIPTS/screenshot.sh" screen
     ;;
 
+  pin-tracing)
+    qs_call pin toggleTracing || true
+    ;;
+
+  pin-hide)
+    qs_call pin toggleHide || true
+    ;;
+
+  pin-close)
+    qs_call pin closeAll || true
+    ;;
+
   edit|edit-widgets)
     qs_call edit toggle || true
     ;;
