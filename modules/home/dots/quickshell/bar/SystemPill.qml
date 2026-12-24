@@ -33,11 +33,11 @@ Pill {
             color: (root.activePanel === "audio" || volMa.pressed) ? Theme.accentTint : (volMa.containsMouse ? Theme.bgHover : "transparent")
             border.width: root.activePanel === "audio" ? 1 : 0
             border.color: Theme.accentBorder
-            scale: volMa.pressed ? 0.93 : (volMa.containsMouse ? 1.04 : 1.0)
+            scale: volMa.pressed ? 0.94 : (volMa.containsMouse ? 1.05 : (root.activePanel === "audio" ? 1.02 : 1.0))
 
-            Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+            Behavior on width { Anim { type: Anim.FastSpatial } }
             Behavior on color { ColorAnimation { duration: 140 } }
-            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+            Behavior on scale { Anim { type: Anim.Jiggle } }
 
             Row {
                 id: volRow
@@ -89,10 +89,10 @@ Pill {
             color: (root.activePanel === "control" || ccMa.pressed) ? Theme.accentTint : (ccMa.containsMouse ? Theme.bgHover : "transparent")
             border.width: root.activePanel === "control" ? 1 : 0
             border.color: Theme.accentBorder
-            scale: ccMa.pressed ? 0.90 : (ccMa.containsMouse ? 1.08 : 1.0)
+            scale: ccMa.pressed ? 0.92 : (ccMa.containsMouse ? 1.08 : (root.activePanel === "control" ? 1.04 : 1.0))
 
             Behavior on color { ColorAnimation { duration: 140 } }
-            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+            Behavior on scale { Anim { type: Anim.Jiggle } }
 
             Icon {
                 anchors.centerIn: parent
@@ -124,10 +124,10 @@ Pill {
             color: (root.activePanel === "power" || pwrMa.pressed) ? Theme.alpha(Theme.error, 0.34) : (pwrMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent")
             border.width: root.activePanel === "power" ? 1 : 0
             border.color: Theme.error
-            scale: pwrMa.pressed ? 0.90 : (pwrMa.containsMouse ? 1.08 : 1.0)
+            scale: pwrMa.pressed ? 0.92 : (pwrMa.containsMouse ? 1.08 : (root.activePanel === "power" ? 1.04 : 1.0))
 
             Behavior on color { ColorAnimation { duration: 140 } }
-            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+            Behavior on scale { Anim { type: Anim.Jiggle } }
 
             Icon {
                 anchors.centerIn: parent

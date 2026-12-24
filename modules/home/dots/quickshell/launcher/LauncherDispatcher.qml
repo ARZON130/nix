@@ -13,6 +13,7 @@ Item {
     property bool active: false
     property string query: ""
     property string filterTab: "all"       // "all" | "apps" | "windows" | "actions"
+    property bool showRestDashboard: true
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string frecencyPath: homeDir + "/.config/arzon/launcher-frecency.json"
@@ -48,7 +49,7 @@ Item {
         ? root.trimmedQuery.slice(1).trim()
         : root.trimmedQuery
 
-    readonly property bool isRestState: root.trimmedQuery === "" && root.filterTab === "all"
+    readonly property bool isRestState: root.showRestDashboard && root.trimmedQuery === "" && root.filterTab === "all"
     readonly property bool busy: root.fileBusy
 
     // === FRECENCY STORE ===
@@ -281,6 +282,200 @@ Item {
     onQueryChanged: root.syncAsyncProviders()
     onFilterTabChanged: root.syncAsyncProviders()
 
+    // === SAFE INLINE MATH EVALUATOR ===
+    function evalMathExpression(raw) {
+        const expr = String(raw || "").trim();
+        if (expr.length < 2 || expr.length > 96)
+            return null;
+        if (!/[0-9]/.test(expr))
+            return null;
+        if (!(/[+\-*/%^]/.test(expr) || /\(/.test(expr)))
+            return null;
+
+        // Tokenize numbers, identifiers, operators, parentheses
+        const tokens = [];
+        let i = 0;
+        while (i < expr.length) {
+            const ch = expr.charAt(i);
+            if (ch === " " || ch === "\t") {
+                i++;
+                continue;
+            }
+            if ((ch >= "0" && ch <= "9") || ch === ".") {
+                let start = i;
+                let hasDot = (ch === ".");
+                i++;
+                while (i < expr.length) {
+                    const c = expr.charAt(i);
+                    if (c >= "0" && c <= "9") {
+                        i++;
+                    } else if (c === "." && !hasDot) {
+                        hasDot = true;
+                        i++;
+                    } else {
+                        break;
+                    }
+                }
+                const num = parseFloat(expr.slice(start, i));
+                if (isNaN(num))
+                    return null;
+                tokens.push({ type: "num", val: num });
+                continue;
+            }
+            if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
+                let start = i;
+                i++;
+                while (i < expr.length) {
+                    const c = expr.charAt(i);
+                    if ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"))
+                        i++;
+                    else
+                        break;
+                }
+                tokens.push({ type: "id", val: expr.slice(start, i).toLowerCase() });
+                continue;
+            }
+            if ("+-*/%^()".indexOf(ch) !== -1) {
+                tokens.push({ type: "op", val: ch });
+                i++;
+                continue;
+            }
+            return null;
+        }
+        if (tokens.length === 0)
+            return null;
+
+        let pos = 0;
+        let usedOpOrFunc = false;
+
+        function peek() { return pos < tokens.length ? tokens[pos] : null; }
+        function next() { return tokens[pos++]; }
+
+        function parseExpr() {
+            let left = parseTerm();
+            if (left === null) return null;
+            while (peek() && peek().type === "op" && (peek().val === "+" || peek().val === "-")) {
+                const op = next().val;
+                usedOpOrFunc = true;
+                const right = parseTerm();
+                if (right === null) return null;
+                left = op === "+" ? (left + right) : (left - right);
+            }
+            return left;
+        }
+
+        function parseTerm() {
+            let left = parsePower();
+            if (left === null) return null;
+            while (peek() && peek().type === "op" && (peek().val === "*" || peek().val === "/" || peek().val === "%")) {
+                const op = next().val;
+                usedOpOrFunc = true;
+                const right = parsePower();
+                if (right === null) return null;
+                if (op === "*") left = left * right;
+                else if (op === "/") left = right === 0 ? NaN : (left / right);
+                else left = right === 0 ? NaN : (left % right);
+            }
+            return left;
+        }
+
+        function parsePower() {
+            let base = parseUnary();
+            if (base === null) return null;
+            if (peek() && peek().type === "op" && peek().val === "^") {
+                next();
+                usedOpOrFunc = true;
+                const exp = parsePower();
+                if (exp === null) return null;
+                return Math.pow(base, exp);
+            }
+            return base;
+        }
+
+        function parseUnary() {
+            if (peek() && peek().type === "op" && (peek().val === "+" || peek().val === "-")) {
+                const op = next().val;
+                const val = parseUnary();
+                if (val === null) return null;
+                return op === "-" ? -val : val;
+            }
+            return parsePrimary();
+        }
+
+        function parsePrimary() {
+            const tok = peek();
+            if (!tok) return null;
+            if (tok.type === "num") {
+                next();
+                return tok.val;
+            }
+            if (tok.type === "id") {
+                next();
+                if (tok.val === "pi") return Math.PI;
+                if (tok.val === "e") return Math.E;
+                if (peek() && peek().type === "op" && peek().val === "(") {
+                    next();
+                    const arg = parseExpr();
+                    if (arg === null) return null;
+                    if (!peek() || peek().type !== "op" || peek().val !== ")")
+                        return null;
+                    next();
+                    usedOpOrFunc = true;
+                    switch (tok.val) {
+                    case "sqrt": return Math.sqrt(arg);
+                    case "abs": return Math.abs(arg);
+                    case "sin": return Math.sin(arg);
+                    case "cos": return Math.cos(arg);
+                    case "tan": return Math.tan(arg);
+                    case "log": return Math.log10 ? Math.log10(arg) : (Math.log(arg) / Math.LN10);
+                    case "ln": return Math.log(arg);
+                    case "round": return Math.round(arg);
+                    case "floor": return Math.floor(arg);
+                    case "ceil": return Math.ceil(arg);
+                    case "exp": return Math.exp(arg);
+                    default: return null;
+                    }
+                }
+                return null;
+            }
+            if (tok.type === "op" && tok.val === "(") {
+                next();
+                const val = parseExpr();
+                if (val === null) return null;
+                if (!peek() || peek().type !== "op" || peek().val !== ")")
+                    return null;
+                next();
+                return val;
+            }
+            return null;
+        }
+
+        const result = parseExpr();
+        if (result === null || pos !== tokens.length || !usedOpOrFunc || !isFinite(result))
+            return null;
+        const cleanNum = Number(result.toPrecision(12));
+        return String(cleanNum);
+    }
+
+    function buildMathRows(term) {
+        const clean = String(term || "").trim();
+        const val = root.evalMathExpression(clean);
+        if (val === null)
+            return [];
+        return [{
+            id: "math:" + val,
+            kind: "math",
+            title: "= " + val,
+            subtitle: clean + "  ·  Enter to copy result",
+            badge: "Calc",
+            icon: "󰃬",
+            iconPath: "",
+            shortcut: "Copy",
+            needsConfirm: false,
+            payload: { value: val, expression: clean }
+        }];
+    }
+
     // === PROVIDERS ===
     function buildAppRows(term, maxCount) {
         const raw = DesktopEntries.applications ? DesktopEntries.applications.values : [];
@@ -340,18 +535,17 @@ Item {
     }
 
     function buildWindowRows(term, maxCount) {
-        const list = HyprService.toplevels || [];
+        const list = HyprService.clients || [];
         const q = String(term || "").toLowerCase();
         const out = [];
         for (let i = 0; i < list.length; i++) {
-            const t = list[i];
-            if (!t) continue;
-            const o = t.lastIpcObject;
-            const addr = String(t.address || (o && o.address) || "").trim();
+            const c = list[i];
+            if (!c) continue;
+            const addr = String(c.address || "").trim();
             if (!addr) continue;
-            const title = String(t.title || (o && o.title) || "").trim();
-            const cls = String((t.wayland && t.wayland.appId) || (o && o.class) || "Window").trim();
-            const wsId = t.workspace ? t.workspace.id : (o && o.workspace ? o.workspace.id : 0);
+            const title = String(c.title || c.initialTitle || "").trim();
+            const cls = String(c.class || c.initialClass || "Window").trim();
+            const wsId = (c.workspace && typeof c.workspace.id === "number") ? c.workspace.id : 0;
             const hay = (title + " " + cls + " ws" + wsId).toLowerCase();
             if (q !== "" && hay.indexOf(q) === -1)
                 continue;
@@ -464,7 +658,7 @@ Item {
         void root._rev;
         void root.frecencyMap;
         void root.cmdHistory;
-        void HyprService.toplevels;
+        void HyprService.clients;
         void HardwareService.recOn;
         void HardwareService.gameMode;
         void Prefs.notifMode;
@@ -486,8 +680,13 @@ Item {
         if (m === "windows")
             return root.buildWindowRows(t, 30);
 
-        // Unified "all" mode: matching apps + open windows
+        // Unified "all" mode: inline math + matching apps + open windows
         const merged = [];
+        if (t !== "") {
+            const mathRows = root.buildMathRows(t);
+            for (let mIdx = 0; mIdx < mathRows.length; mIdx++)
+                merged.push(mathRows[mIdx]);
+        }
         const apps = root.buildAppRows(t, 18);
         for (let i = 0; i < apps.length; i++)
             merged.push(apps[i]);
@@ -523,6 +722,10 @@ Item {
 
     function copyItem(item) {
         if (!item || !item.payload) return false;
+        if (item.kind === "math" && item.payload.value) {
+            root.copyTextToClipboard(item.payload.value, item.payload.value);
+            return true;
+        }
         if (item.kind === "file" && item.payload.path) {
             root.copyTextToClipboard(item.payload.path, item.title);
             return true;
@@ -536,6 +739,11 @@ Item {
 
     function executeItem(item, inTerminal) {
         if (!item) return false;
+        if (item.kind === "math") {
+            root.copyTextToClipboard(item.payload.value, item.payload.value);
+            root.requestClose();
+            return true;
+        }
         if (item.kind === "run") {
             const cmd = String(item.payload.cmd || "").trim();
             if (!cmd) return false;

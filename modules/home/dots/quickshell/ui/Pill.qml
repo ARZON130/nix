@@ -35,13 +35,15 @@ Rectangle {
     bottomLeftRadius: (Prefs.barCapsule && Prefs.barBottom) ? 0 : pill.pillRad
     bottomRightRadius: (Prefs.barCapsule && Prefs.barBottom) ? 0 : pill.pillRad
 
-    color: Prefs.barFull ? "transparent"
+    color: Prefs.barFull ? (pill.active ? Theme.accentTint : "transparent")
          : (pill.active ? Theme.accentTint : Theme.pillBg)
-    border.width: Prefs.barFull ? 0 : 1
+    border.width: Prefs.barFull ? (pill.active ? 1 : 0) : 1
     border.color: pill.active ? Theme.accentBorder
                 : (pill.interactive && ma.containsMouse ? Theme.accentBorder : Theme.pillBorder)
 
-    scale: pill.interactive ? (ma.pressed ? 0.96 : (ma.containsMouse ? 1.02 : 1.0)) : 1.0
+    scale: pill.interactive
+        ? (ma.pressed ? 0.96 : (ma.containsMouse ? 1.03 : (pill.active ? 1.02 : 1.0)))
+        : (pill.active ? 1.015 : 1.0)
     transformOrigin: Prefs.barCapsule ? (Prefs.barBottom ? Item.Bottom : Item.Top) : Item.Center
 
     Behavior on color {
@@ -51,7 +53,26 @@ Rectangle {
         ColorAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
     }
     Behavior on scale {
-        Anim { type: Anim.FastEffects }
+        Anim { type: Anim.Jiggle }
+    }
+
+    // Active pill-morph connector accent bar facing the anchored popup
+    Rectangle {
+        visible: opacity > 0.01
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: Prefs.barBottom ? undefined : parent.bottom
+        anchors.top: Prefs.barBottom ? parent.top : undefined
+        anchors.bottomMargin: Prefs.barBottom ? 0 : 1
+        anchors.topMargin: Prefs.barBottom ? 1 : 0
+        width: pill.active ? Math.max(18, Math.round(pill.width * 0.42)) : 0
+        height: 2
+        radius: 1
+        color: Theme.accent
+        opacity: pill.active ? 0.92 : 0.0
+        z: 4
+
+        Behavior on width { Anim { type: Anim.SpatialSpring } }
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
     // Concave edge-blend fillets on left & right when Capsule mode meets screen top/bottom edge

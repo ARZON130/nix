@@ -56,6 +56,7 @@ Singleton {
     readonly property color bgTrack: root.alpha(root.outline, 0.26)
     readonly property color accent: root.primary
     readonly property color fgAccent: root.fgPrimary
+    readonly property color accentText: root.fgPrimary
     readonly property color accentTint: root.alpha(root.primary, 0.20)
     readonly property color accentBorder: root.alpha(root.primary, 0.56)
     readonly property color border: root.alpha(root.mix(root.outlineVariant, root.primary, 0.36), 0.42)
@@ -71,22 +72,26 @@ Singleton {
     readonly property int radiusSm: Math.max(4, Prefs.cornerRadius - 4)
     readonly property int radiusPill: 999
 
-    // Centralized Material 3 / Expressive motion timing & easing curves (scaled by Prefs.animSpeed)
+    // Centralized Material 3 / Expressive 180Hz motion timing & easing curves (scaled by Prefs.animSpeed)
+    // Per-frame render-thread curves (no 16ms Qt SpringAnimation stepping judder at 180Hz)
     readonly property real animScale: Prefs.animSpeed === "off" ? 0.0 : (Prefs.animSpeed === "fast" ? 0.55 : 1.0)
     readonly property int animFast: Math.round(130 * root.animScale)
     readonly property int animNormal: Math.round(210 * root.animScale)
     readonly property int animEnter: Math.round(300 * root.animScale)
-    readonly property int animExit: Math.round(190 * root.animScale)
-    readonly property int animSlow: Math.round(340 * root.animScale)
+    readonly property int animExit: Math.round(180 * root.animScale)
+    readonly property int animSlow: Math.round(360 * root.animScale)
     readonly property int durFastSpatial: Math.round(240 * root.animScale)
     readonly property int durDefaultSpatial: Math.round(320 * root.animScale)
     readonly property int durEmphasized: Math.round(280 * root.animScale)
     readonly property int durFastEffects: Math.round(140 * root.animScale)
+    readonly property int durSpatialSpring: Math.round(330 * root.animScale)
+    readonly property int durJiggle: Math.round(230 * root.animScale)
+    readonly property int durPopIn: Math.round(290 * root.animScale)
     readonly property var curveEnter: [0.05, 0.7, 0.1, 1, 1, 1]
     readonly property var curveExit: [0.4, 0, 0.2, 1, 1, 1]
     readonly property var curveStandard: [0.2, 0, 0, 1, 1, 1]
-    readonly property var curveFastSpatial: [0.42, 1.24, 0.21, 0.96, 1, 1]
-    readonly property var curveDefaultSpatial: [0.38, 1.14, 0.22, 1, 1, 1]
+    readonly property var curveFastSpatial: [0.42, 1.30, 0.21, 0.96, 1, 1]
+    readonly property var curveDefaultSpatial: [0.38, 1.21, 0.22, 1.0, 1, 1]
     readonly property var curveEmphasized: [0.05, 0.7, 0.1, 1, 1, 1]
     readonly property var curveFastEffects: [0.31, 0.94, 0.34, 1, 1, 1]
 

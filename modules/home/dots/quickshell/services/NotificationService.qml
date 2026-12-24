@@ -131,6 +131,8 @@ Singleton {
             iconPath: iconSrc,
             actions: acts,
             ts: nowMs,
+            durationMs: dur,
+            remainingMs: dur,
             expiresAt: dur > 0 ? (nowMs + dur) : 0
         };
 
@@ -298,23 +300,26 @@ Singleton {
         onNotification: (notif) => root._handleIncoming(notif)
     }
 
-    // Single shared expiry ticker (stops completely when no toast banners are on screen)
+    // Single shared expiry ticker (stops completely when no toast banners are on screen;
+    // pauses remainingMs cleanly while hovered so toasts resume from exact remaining duration)
     Timer {
         id: expireTimer
-        interval: 500
+        interval: 250
         repeat: true
         running: root.toasts.length > 0 && !root.hovered
         onTriggered: {
-            const nowMs = Date.now();
             const keep = [];
             let dropped = false;
             for (let i = 0; i < root.toasts.length; i++) {
                 const t = root.toasts[i];
-                if (t.expiresAt > 0 && nowMs >= t.expiresAt) {
-                    dropped = true;
-                } else {
-                    keep.push(t);
+                if (t.durationMs > 0) {
+                    t.remainingMs = Math.max(0, (t.remainingMs !== undefined ? t.remainingMs : t.durationMs) - expireTimer.interval);
+                    if (t.remainingMs <= 0) {
+                        dropped = true;
+                        continue;
+                    }
                 }
+                keep.push(t);
             }
             if (dropped)
                 root.toasts = keep;

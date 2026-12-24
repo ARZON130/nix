@@ -116,9 +116,16 @@ PopupSurface {
                 return tile.danger ? Theme.error : Theme.accentBorder;
             return tileMa.containsMouse ? Theme.accentBorder : Theme.borderSoft;
         }
+        scale: tileMa.pressed ? 0.96 : (tileMa.containsMouse ? 1.02 : 1.0)
 
         Behavior on color {
             ColorAnimation { duration: Theme.animFast }
+        }
+        Behavior on border.color {
+            ColorAnimation { duration: Theme.animFast }
+        }
+        Behavior on scale {
+            Anim { type: Anim.Jiggle }
         }
 
         Row {
@@ -207,16 +214,24 @@ PopupSurface {
 
     // === MAIN PAGE ===
     Flickable {
-        opacity: root.page === "main" ? 1.0 : 0.0
+        readonly property bool pageActive: root.page === "main"
+        x: pageActive ? 0 : -24
+        y: 0
+        width: parent.width
+        height: parent.height
+        opacity: pageActive ? 1.0 : 0.0
+        scale: pageActive ? 1.0 : 0.97
+        transformOrigin: Item.Center
         visible: opacity > 0.01
-        enabled: root.page === "main"
-        anchors.fill: parent
+        enabled: pageActive
         contentWidth: width
         contentHeight: mainCol.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
+        Behavior on x { Anim { type: Anim.SpatialSpring } }
         Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on scale { Anim { type: Anim.PopIn } }
 
         Column {
             id: mainCol
@@ -814,13 +829,21 @@ PopupSurface {
 
     // === HUION DRAWING MODE SUBPAGE ===
     Column {
-        opacity: root.page === "huion" ? 1.0 : 0.0
+        readonly property bool pageActive: root.page === "huion"
+        x: pageActive ? 0 : 28
+        y: 0
+        width: parent.width
+        height: parent.height
+        opacity: pageActive ? 1.0 : 0.0
+        scale: pageActive ? 1.0 : 0.97
+        transformOrigin: Item.Center
         visible: opacity > 0.01
-        enabled: root.page === "huion"
-        anchors.fill: parent
+        enabled: pageActive
         spacing: 12
 
+        Behavior on x { Anim { type: Anim.SpatialSpring } }
         Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on scale { Anim { type: Anim.PopIn } }
 
         Row {
             width: parent.width
@@ -981,16 +1004,24 @@ PopupSurface {
 
     // === NETWORK & WI-FI SUBPAGE (Live Telemetry + DNS Provider + Networks/Profiles) ===
     Flickable {
-        opacity: root.page === "network" ? 1.0 : 0.0
+        readonly property bool pageActive: root.page === "network"
+        x: pageActive ? 0 : 28
+        y: 0
+        width: parent.width
+        height: parent.height
+        opacity: pageActive ? 1.0 : 0.0
+        scale: pageActive ? 1.0 : 0.97
+        transformOrigin: Item.Center
         visible: opacity > 0.01
-        enabled: root.page === "network"
-        anchors.fill: parent
+        enabled: pageActive
         contentWidth: width
         contentHeight: netCol.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
+        Behavior on x { Anim { type: Anim.SpatialSpring } }
         Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on scale { Anim { type: Anim.PopIn } }
 
         Column {
             id: netCol
@@ -1568,13 +1599,21 @@ PopupSurface {
 
     // === BLUETOOTH SUBPAGE (Native BluetoothService + Compact Dynamic Empty State) ===
     Column {
-        opacity: root.page === "bluetooth" ? 1.0 : 0.0
+        readonly property bool pageActive: root.page === "bluetooth"
+        x: pageActive ? 0 : 28
+        y: 0
+        width: parent.width
+        height: parent.height
+        opacity: pageActive ? 1.0 : 0.0
+        scale: pageActive ? 1.0 : 0.97
+        transformOrigin: Item.Center
         visible: opacity > 0.01
-        enabled: root.page === "bluetooth"
-        anchors.fill: parent
+        enabled: pageActive
         spacing: 10
 
+        Behavior on x { Anim { type: Anim.SpatialSpring } }
         Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on scale { Anim { type: Anim.PopIn } }
 
         Item {
             width: parent.width
@@ -1787,13 +1826,21 @@ PopupSurface {
 
     // === KDE CONNECT / SEND FILES SUBPAGE ===
     Column {
-        opacity: root.page === "kdeconnect" ? 1.0 : 0.0
+        readonly property bool pageActive: root.page === "kdeconnect"
+        x: pageActive ? 0 : 28
+        y: 0
+        width: parent.width
+        height: parent.height
+        opacity: pageActive ? 1.0 : 0.0
+        scale: pageActive ? 1.0 : 0.97
+        transformOrigin: Item.Center
         visible: opacity > 0.01
-        enabled: root.page === "kdeconnect"
-        anchors.fill: parent
+        enabled: pageActive
         spacing: 10
 
+        Behavior on x { Anim { type: Anim.SpatialSpring } }
         Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on scale { Anim { type: Anim.PopIn } }
 
         Item {
             width: parent.width

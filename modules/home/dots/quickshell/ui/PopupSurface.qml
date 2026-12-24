@@ -4,10 +4,12 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import ".."
 
-// Reusable Glass Material 3 popup window (Lucid popup-below-bar style):
-// Anchors cleanly below the bar height so NO bar pills are ever hidden or overlapped,
-// expanding smoothly from the triggering pill's horizontal position with concave edge-blend
-// wings in Full mode, soft elevation shadow, dynamic panelHeight, and HyprlandFocusGrab dismissal.
+// Reusable Material 3 Glass popup window with expressive 180Hz Pill-to-Panel Morph:
+// - Anchors visually right below the triggering bar pill (Clock, Media, Notif, Control/Audio/Power)
+//   without hiding or covering any bar pills.
+// - Expands from the pill's exact width/capsule shape into the full rounded panel using 180Hz
+//   SpatialSpring physics (Easing.OutBack), with GPU ConcaveCorner wings in Full bar mode,
+//   static Wayland surface headroom (zero resize jitter/binding loops), and HyprlandFocusGrab dismissal.
 PanelWindow {
     id: root
 
@@ -18,7 +20,7 @@ PanelWindow {
     property int edgeMargin: 12
     property string layerNamespace: "arzon-qs-popup"
 
-    // Pill anchor geometry passed from BarWindow -> shell.qml
+    // Pill anchor geometry passed from BarWindow -> ShellBody
     property var targetScreen: null
     property int anchorX: -1
     property int anchorWidth: 0
@@ -31,27 +33,23 @@ PanelWindow {
 
     signal closeRequested()
 
-    // Internal 2-phase lifecycle: mount at collapsed state -> next frame expand -> on close collapse -> hide
+    // Internal 2-phase lifecycle: mount at collapsed pill state -> next frame expand -> collapse -> hide
     property bool _shown: false
     property bool morphOpen: false
     property bool _closing: false
-    // Live normalized progress (0..1) synchronizing frame, ConcaveFillet wings, shadow and body opacity
+    // Normalized progress (0..1) synchronizing body fade/scale without feeding back into geometry
     readonly property real openProgress: Math.max(0.0, Math.min(1.0, root.panelHeight > 0 ? (frame.height / root.panelHeight) : (root.morphOpen ? 1.0 : 0.0)))
 
-    // Centralized Lucid / Material 3 morph timing & curves from Theme.qml
-    readonly property int enterDuration: Theme.animEnter
-    readonly property int exitDuration: Theme.animExit
-    readonly property var enterCurve: Theme.curveEnter
-    readonly property var exitCurve: Theme.curveExit
-    readonly property int morphDuration: root.morphOpen ? root.enterDuration : root.exitDuration
-    readonly property var morphCurve: root.morphOpen ? root.enterCurve : root.exitCurve
+    readonly property int exitDuration: Theme.durFastEffects
 
-    // Flush dropdown with concave edge-blend wings in Full mode; clean 6px Lucid gap in Islands/Capsule
+    // Flush dropdown with GPU concave wings in Full mode; tight 5px pill-morph gap in Islands/Capsule
     readonly property bool flushToBar: Prefs.barFull
-    readonly property int barGap: root.flushToBar ? 0 : 6
-    readonly property int flareSize: root.flushToBar ? 14 : 0
-    readonly property int shadowPad: 10
-    readonly property int sideExtra: Math.max(root.flareSize, root.shadowPad)
+    readonly property int barGap: root.flushToBar ? 0 : 5
+    readonly property int flareSize: root.flushToBar ? 16 : 0
+    readonly property int shadowPad: 12
+    // Extra headroom so 180Hz OutBack spring overshoot never clips or resizes the Wayland surface
+    readonly property int overshootPad: 30
+    readonly property int sideExtra: Math.max(root.flareSize, root.shadowPad) + 18
 
     // Screen & pill geometry calculations
     readonly property int sw: (root.targetScreen && root.targetScreen.width > 0)
@@ -61,8 +59,11 @@ PanelWindow {
     readonly property bool hasAnchor: root.anchorX >= 0 && root.anchorWidth > 0
 
     readonly property int pillW: root.hasAnchor
-        ? Math.max(40, Math.min(root.panelWidth, root.anchorWidth))
-        : Math.min(root.panelWidth, root.align === "center" ? 160 : 140)
+        ? Math.max(44, Math.min(root.panelWidth, root.anchorWidth))
+        : Math.min(root.panelWidth, root.align === "center" ? 164 : 140)
+    readonly property int pillH: root.flushToBar
+        ? 0
+        : Math.max(24, Math.min(34, root.anchorHeight > 0 ? root.anchorHeight : Prefs.barHeight))
     readonly property int pillX: {
         if (root.hasAnchor)
             return Math.max(0, Math.min(root.sw - root.pillW, root.anchorX));
@@ -82,24 +83,29 @@ PanelWindow {
         return Math.max(root.sidePad, Math.min(root.sw - root.sidePad - root.panelWidth, raw));
     }
 
-    // Surface bounds expanded cleanly by sideExtra/shadowPad so concave fillets & shadows never clip
+    // Surface bounds padded statically for shadows, concave wings & spring overshoot
     readonly property int rawMinX: Math.min(root.pillX, root.targetX)
     readonly property int rawMaxX: Math.max(root.pillX + root.pillW, root.targetX + root.panelWidth)
     readonly property int winX: Math.max(0, root.rawMinX - root.sideExtra)
     readonly property int winRight: Math.min(root.sw, root.rawMaxX + root.sideExtra)
-    readonly property int winW: Math.max(root.panelWidth, root.winRight - root.winX)
-    readonly property int winH: Math.max(root.panelHeight, Math.ceil(frame.height)) + root.shadowPad
+    readonly property int winW: Math.max(root.panelWidth + root.shadowPad * 2, root.winRight - root.winX)
+    readonly property int winH: root.panelHeight + root.shadowPad + root.overshootPad
 
     readonly property int pillLocalX: root.pillX - root.winX
     readonly property int targetLocalX: root.targetX - root.winX
 
-    // Corner radii: rounded 4 corners in Islands & Capsule (floating cleanly under the bar);
-    // flat top + concave wings fused to bar seam in Full mode
-    readonly property int expandedRad: Theme.radius + 4
-    readonly property int collapsedRad: root.flushToBar ? Theme.radius : Math.min(Theme.radius, 12)
+    // Corner radii: starts as a true rounded capsule pill (pillH/2) and morphs into a soft card
+    readonly property int expandedRad: Theme.radius + 6
+    readonly property int collapsedRad: root.flushToBar ? Theme.radius : Math.round(root.pillH / 2)
     readonly property int activeRad: root.morphOpen ? root.expandedRad : root.collapsedRad
     readonly property bool flushTop: root.flushToBar && !Prefs.barBottom
     readonly property bool flushBottom: root.flushToBar && Prefs.barBottom
+
+    // Compute normalized transformOrigin horizontal pivot matching the triggering pill's center
+    readonly property real pillOriginX: {
+        const pillMid = root.pillLocalX + root.pillW / 2;
+        return Math.max(12, Math.min(frame.width - 12, pillMid - frame.x));
+    }
 
     onOpenChanged: {
         if (root.open) {
@@ -139,7 +145,7 @@ PanelWindow {
 
     Timer {
         id: openMorphTimer
-        interval: 16
+        interval: 12
         repeat: false
         onTriggered: {
             if (root.open)
@@ -149,7 +155,7 @@ PanelWindow {
 
     Timer {
         id: closeHideTimer
-        interval: root.exitDuration + 20
+        interval: Math.max(20, root.exitDuration + 30)
         repeat: false
         onTriggered: {
             if (!root.open) {
@@ -210,7 +216,7 @@ PanelWindow {
         onClicked: root.closeRequested()
     }
 
-    // Soft two-tier elevation shadow behind the glass frame
+    // Soft two-tier elevation shadow tracking the morphing pill/card
     Rectangle {
         visible: frame.height > 12 && frame.opacity > 0.05
         x: frame.x - 4
@@ -223,6 +229,8 @@ PanelWindow {
         bottomRightRadius: frame.bottomRightRadius > 0 ? frame.bottomRightRadius + 4 : 0
         color: Theme.alpha(Theme.scrim, 0.14)
         opacity: root.morphOpen ? 1.0 : 0.0
+        scale: frame.scale
+        transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
         Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
@@ -238,47 +246,51 @@ PanelWindow {
         bottomRightRadius: frame.bottomRightRadius > 0 ? frame.bottomRightRadius + 1 : 0
         color: Theme.alpha(Theme.scrim, 0.22)
         opacity: root.morphOpen ? 1.0 : 0.0
+        scale: frame.scale
+        transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
         Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
-    // Concave edge-blend wings along the bar seam in Full mode
-    ConcaveFillet {
+    // GPU ConcaveCorner edge-blend wings along the bar seam in Full mode
+    ConcaveCorner {
         visible: root.flushToBar && frame.height > 2 && frame.opacity > 0.02
+        corner: Prefs.barBottom ? "bottom-left" : "top-left"
         size: root.flareSize
         depth: Math.min(root.flareSize, Math.max(0, Math.round(frame.height)))
-        mirrored: false
-        flipped: Prefs.barBottom
-        x: frame.x - size
-        y: Prefs.barBottom ? (frame.y + frame.height - depth) : frame.y
+        x: Math.round(frame.x) - width
+        y: Prefs.barBottom ? Math.round(frame.y + frame.height - depth) : Math.round(frame.y)
         opacity: frame.opacity
         fillColor: frame.color
         strokeColor: frame.border.color
         z: 2
     }
 
-    ConcaveFillet {
+    ConcaveCorner {
         visible: root.flushToBar && frame.height > 2 && frame.opacity > 0.02
+        corner: Prefs.barBottom ? "bottom-right" : "top-right"
         size: root.flareSize
         depth: Math.min(root.flareSize, Math.max(0, Math.round(frame.height)))
-        mirrored: true
-        flipped: Prefs.barBottom
-        x: frame.x + frame.width
-        y: Prefs.barBottom ? (frame.y + frame.height - depth) : frame.y
+        x: Math.round(frame.x + frame.width)
+        y: Prefs.barBottom ? Math.round(frame.y + frame.height - depth) : Math.round(frame.y)
         opacity: frame.opacity
         fillColor: frame.color
         strokeColor: frame.border.color
         z: 2
     }
 
-    // Morphing Glass surface: expands smoothly below the triggering pill without hiding bar pills
+    // Morphing Pill-to-Panel Glass Surface
     Rectangle {
         id: frame
 
         x: root.morphOpen ? root.targetLocalX : root.pillLocalX
-        y: Prefs.barBottom ? (root.winH - root.shadowPad - height) : 0
+        y: Prefs.barBottom
+            ? (root.winH - root.shadowPad - root.overshootPad - height + (root.morphOpen ? 0 : 6))
+            : (root.morphOpen ? 0 : (root.flushToBar ? 0 : -6))
         width: root.morphOpen ? root.panelWidth : root.pillW
-        height: root.morphOpen ? root.panelHeight : (root.flushToBar ? 0 : 18)
+        height: root.morphOpen ? root.panelHeight : root.pillH
         opacity: root.morphOpen ? 1.0 : 0.0
+        scale: root.morphOpen ? 1.0 : 0.92
+        transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
 
         topLeftRadius: root.flushTop ? 0 : root.activeRad
         topRightRadius: root.flushTop ? 0 : root.activeRad
@@ -293,19 +305,24 @@ PanelWindow {
 
         Behavior on x {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.DefaultSpatial : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
-
+        Behavior on y {
+            enabled: root._shown
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+        }
         Behavior on width {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.DefaultSpatial : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
-
         Behavior on height {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.DefaultSpatial : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
-
+        Behavior on scale {
+            enabled: root._shown
+            Anim { type: root.morphOpen ? Anim.PopIn : Anim.FastEffects }
+        }
         Behavior on opacity {
             enabled: root._shown
             Anim { type: Anim.FastEffects }
@@ -313,19 +330,19 @@ PanelWindow {
 
         Behavior on topLeftRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
         Behavior on topRightRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
         Behavior on bottomLeftRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
         Behavior on bottomRightRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.Emphasized : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
         }
 
         // Seamless bar-seam bridge in Full mode (removes double 1px border touching the bar strip)
@@ -339,6 +356,18 @@ PanelWindow {
             z: 5
         }
 
+        // Subtle pill-aligned top accent shimmer in Islands/Capsule modes reinforcing the pill connection
+        Rectangle {
+            visible: !root.flushToBar && frame.height > 24
+            x: Math.max(14, Math.min(frame.width - width - 14, Math.round(root.pillOriginX - width / 2)))
+            y: Prefs.barBottom ? (frame.height - 2) : 1
+            width: Math.max(36, Math.min(frame.width - 28, Math.round(root.pillW * 0.52)))
+            height: 1
+            radius: 1
+            color: Theme.alpha(Theme.accent, 0.32)
+            z: 5
+        }
+
         // Subtle inner top specular rim in floating Islands/Capsule modes for layered glass depth
         Rectangle {
             visible: !root.flushToBar && frame.height > 24
@@ -348,12 +377,12 @@ PanelWindow {
             anchors.rightMargin: Math.max(12, root.activeRad)
             y: 1
             height: 1
-            color: Theme.alpha(Theme.text, 0.10)
-            z: 5
+            color: Theme.alpha(Theme.text, 0.08)
+            z: 4
         }
 
         // Panel content kept at crisp target size (zero reflow jitter during morph),
-        // opacity & scale driven directly by real frame openProgress so content never desyncs.
+        // opacity & subtle scale synchronized cleanly to live frame openProgress.
         Item {
             id: body
             width: Math.max(0, root.panelWidth - 28)
@@ -361,7 +390,7 @@ PanelWindow {
             x: Math.round((frame.width - width) / 2)
             y: Prefs.barBottom ? Math.round(frame.height - height - 14) : 14
 
-            opacity: root._shown ? Math.max(0.0, Math.min(1.0, (root.openProgress - 0.16) / 0.56)) : 0.0
+            opacity: root._shown ? Math.max(0.0, Math.min(1.0, (root.openProgress - 0.14) / 0.56)) : 0.0
             scale: 0.96 + 0.04 * root.openProgress
             transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
             visible: opacity > 0.01

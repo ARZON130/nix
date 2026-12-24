@@ -173,9 +173,11 @@ PopupSurface {
                             return actRow.effDanger ? Theme.error : Theme.accentBorder;
                         return Theme.borderSoft;
                     }
+                    scale: actMa.pressed ? 0.97 : (actMa.containsMouse ? 1.02 : 1.0)
 
                     Behavior on color { ColorAnimation { duration: Theme.animFast } }
                     Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+                    Behavior on scale { Anim { type: Anim.Jiggle } }
 
                     Row {
                         anchors.fill: parent

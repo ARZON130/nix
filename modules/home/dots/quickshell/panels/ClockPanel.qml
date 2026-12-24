@@ -146,15 +146,30 @@ PopupSurface {
             onSelected: (tid) => root.activeTab = tid
         }
 
-        // === TAB 1: TODAY (Hero Clock + Open-Meteo Weather + Reminders) ===
-        Flickable {
-            visible: root.activeTab === "today"
+        // Animated Tab Viewport: Today & Calendar cross-slide with spring
+        Item {
             width: parent.width
             height: parent.height - 84
+            clip: true
+
+        // === TAB 1: TODAY (Hero Clock + Open-Meteo Weather + Reminders) ===
+        Flickable {
+            readonly property bool tabActive: root.activeTab === "today"
+            x: tabActive ? 0 : -22
+            opacity: tabActive ? 1.0 : 0.0
+            scale: tabActive ? 1.0 : 0.97
+            visible: opacity > 0.01
+            enabled: tabActive
+            width: parent.width
+            height: parent.height
             contentWidth: width
             contentHeight: todayCol.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+
+            Behavior on x { Anim { type: Anim.SpatialSpring } }
+            Behavior on opacity { Anim { type: Anim.FastEffects } }
+            Behavior on scale { Anim { type: Anim.PopIn } }
 
             Column {
                 id: todayCol
@@ -510,11 +525,20 @@ PopupSurface {
 
         // === TAB 2: CALENDAR (Clean QML Month Grid) ===
         Card {
-            visible: root.activeTab === "calendar"
+            readonly property bool tabActive: root.activeTab === "calendar"
+            x: tabActive ? 0 : 22
+            opacity: tabActive ? 1.0 : 0.0
+            scale: tabActive ? 1.0 : 0.97
+            visible: opacity > 0.01
+            enabled: tabActive
             width: parent.width
-            height: parent.height - 84
+            height: parent.height
             padX: 12
             padY: 12
+
+            Behavior on x { Anim { type: Anim.SpatialSpring } }
+            Behavior on opacity { Anim { type: Anim.FastEffects } }
+            Behavior on scale { Anim { type: Anim.PopIn } }
 
             Column {
                 width: parent.width
@@ -630,6 +654,7 @@ PopupSurface {
                     }
                 }
             }
+        }
         }
     }
 }

@@ -170,8 +170,8 @@ Column {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.leftMargin: 16
-            anchors.topMargin: 14
-            spacing: 3
+            anchors.topMargin: 12
+            spacing: 4
 
             Text {
                 text: root.greeting.toUpperCase()
@@ -186,7 +186,7 @@ Column {
                 spacing: 10
 
                 Text {
-                    anchors.baseline: dateInline.baseline
+                    id: clockText
                     text: root.timeStr
                     font.family: Theme.fontMono
                     font.pixelSize: 28
@@ -196,6 +196,7 @@ Column {
 
                 Text {
                     id: dateInline
+                    anchors.baseline: clockText.baseline
                     text: root.dateStr
                     font.family: Theme.fontSans
                     font.pixelSize: 12

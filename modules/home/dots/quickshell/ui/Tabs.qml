@@ -1,7 +1,8 @@
 import QtQuick
 import ".."
 
-// Segmented Material 3 tab selector (used by Clock Today/Calendar and Media Player/My Music).
+// Segmented Material 3 tab selector with a single spring-gliding active indicator pill
+// (used by Clock Today/Calendar, Media Player/My Music, and Notifications modes).
 Rectangle {
     id: root
 
@@ -10,61 +11,111 @@ Rectangle {
 
     signal selected(string tabId)
 
+    readonly property int tabCount: Math.max(1, root.tabs ? root.tabs.length : 1)
+    readonly property int activeIndex: {
+        if (!root.tabs) return 0;
+        for (let i = 0; i < root.tabs.length; i++) {
+            if (root.tabs[i] && root.tabs[i].id === root.currentId)
+                return i;
+        }
+        return 0;
+    }
+    readonly property int tabSpacing: 3
+    readonly property int innerW: Math.max(40, root.width - 6)
+    readonly property int cellW: Math.max(40, Math.floor((root.innerW - Math.max(0, root.tabCount - 1) * root.tabSpacing) / root.tabCount))
+
     implicitHeight: 34
     radius: Theme.radiusPill
     color: Theme.alpha(Theme.surfaceLow, 0.85)
     border.width: 1
     border.color: Theme.borderSoft
 
-    Row {
+    Item {
+        id: track
         anchors.fill: parent
         anchors.margins: 3
-        spacing: 3
 
-        Repeater {
-            model: root.tabs
+        // Single sliding active pill with 180Hz spatial spring / jiggle
+        Rectangle {
+            id: activePill
+            x: root.activeIndex * (root.cellW + root.tabSpacing)
+            y: 0
+            width: root.cellW
+            height: track.height
+            radius: Theme.radiusPill
+            color: Theme.accent
+            z: 0
 
-            Rectangle {
-                required property var modelData
-                readonly property bool isActive: modelData.id === root.currentId
+            Behavior on x {
+                Anim { type: Anim.SpatialSpring }
+            }
+            Behavior on width {
+                Anim { type: Anim.FastSpatial }
+            }
+            Behavior on color {
+                ColorAnimation { duration: Theme.animFast }
+            }
+        }
 
-                width: Math.max(40, Math.floor((root.width - 6 - Math.max(0, root.tabs.length - 1) * 3) / Math.max(1, root.tabs.length)))
-                height: parent.height
-                radius: Theme.radiusPill
-                color: isActive ? Theme.accent : (tabMa.containsMouse ? Theme.bgHover : "transparent")
+        Row {
+            anchors.fill: parent
+            spacing: root.tabSpacing
+            z: 1
 
-                Behavior on color {
-                    ColorAnimation { duration: 140 }
-                }
+            Repeater {
+                model: root.tabs
 
-                Row {
-                    anchors.centerIn: parent
-                    spacing: (modelData.icon && modelData.icon !== "") ? 6 : 0
+                Rectangle {
+                    id: tabItem
+                    required property var modelData
+                    readonly property bool isActive: modelData.id === root.currentId
 
-                    Icon {
-                        visible: !!modelData.icon && modelData.icon !== ""
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.icon || ""
-                        size: 13
-                        color: isActive ? Theme.fgAccent : Theme.subtext
+                    width: root.cellW
+                    height: parent.height
+                    radius: Theme.radiusPill
+                    color: (!isActive && tabMa.containsMouse) ? Theme.bgHover : "transparent"
+                    scale: tabMa.pressed ? 0.96 : (tabMa.containsMouse && !isActive ? 1.02 : 1.0)
+
+                    Behavior on color {
+                        ColorAnimation { duration: Theme.animFast }
+                    }
+                    Behavior on scale {
+                        Anim { type: Anim.Jiggle }
                     }
 
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label || ""
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: isActive ? Font.Bold : Font.Medium
-                        color: isActive ? Theme.fgAccent : Theme.text
-                    }
-                }
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: (tabItem.modelData.icon && tabItem.modelData.icon !== "") ? 6 : 0
 
-                MouseArea {
-                    id: tabMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selected(modelData.id)
+                        Icon {
+                            visible: !!tabItem.modelData.icon && tabItem.modelData.icon !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: tabItem.modelData.icon || ""
+                            size: 13
+                            color: tabItem.isActive ? Theme.fgAccent : Theme.subtext
+
+                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: tabItem.modelData.label || ""
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: tabItem.isActive ? Font.Bold : Font.Medium
+                            color: tabItem.isActive ? Theme.fgAccent : Theme.text
+
+                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                        }
+                    }
+
+                    MouseArea {
+                        id: tabMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.selected(tabItem.modelData.id)
+                    }
                 }
             }
         }

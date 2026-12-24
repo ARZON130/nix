@@ -78,7 +78,7 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰏘",
             label: "Appearance & Theme",
-            keywords: "color palette wallpaper transition wipe grow fade center carousel grid list glass blur radius gaps inner outer border animation speed preview nautilus folders matugen launcher rofi drawer lock screen media pill"
+            keywords: "color palette wallpaper transition wipe grow fade center carousel grid list glass blur radius gaps inner outer border animation speed preview nautilus folders matugen launcher dock pill morph centered smart auto hide visible rofi drawer lock screen media pill"
         },
         {
             id: "bar",
@@ -956,20 +956,13 @@ PanelWindow {
         width: win.modalW
         height: win.modalH
         opacity: win._revealed ? 1.0 : 0.0
-        scale: win._revealed ? 1.0 : 0.96
+        scale: win._revealed ? 1.0 : 0.94
 
         Behavior on opacity {
-            NumberAnimation {
-                duration: win._revealed ? Theme.animNormal : Theme.animExit
-                easing.type: Easing.OutCubic
-            }
+            Anim { type: Anim.FastEffects }
         }
         Behavior on scale {
-            NumberAnimation {
-                duration: win._revealed ? Theme.animEnter : Theme.animExit
-                easing.type: Easing.Bezier
-                easing.bezierCurve: win._revealed ? Theme.curveEnter : Theme.curveExit
-            }
+            Anim { type: win._revealed ? Anim.PopIn : Anim.FastEffects }
         }
 
         // Two-tier soft drop shadow
@@ -1121,83 +1114,138 @@ PanelWindow {
                             }
                         }
 
-                        // Categorized 6-tab navigation list
+                        // Categorized 6-tab navigation list with spring-gliding active indicator
                         Flickable {
+                            id: navFlick
                             width: parent.width
                             height: parent.height - 128
                             contentWidth: width
-                            contentHeight: navCol.implicitHeight
+                            contentHeight: navStage.height
                             clip: true
 
-                            Column {
-                                id: navCol
-                                width: parent.width
-                                spacing: 4
+                            readonly property int activeNavIdx: {
+                                const list = win.filteredNav || [];
+                                for (let i = 0; i < list.length; i++) {
+                                    if (list[i] && list[i].id === win.page)
+                                        return i;
+                                }
+                                return -1;
+                            }
 
-                                Repeater {
-                                    model: win.filteredNav
+                            Item {
+                                id: navStage
+                                width: navFlick.width
+                                height: navCol.implicitHeight
 
-                                    Column {
-                                        required property var modelData
-                                        required property int index
-                                        width: navCol.width
-                                        spacing: 4
+                                // Single spring-gliding active tab highlight pill
+                                Rectangle {
+                                    id: activeNavPill
+                                    readonly property Item activeWrap: (navFlick.activeNavIdx >= 0 && navRepeater.count > navFlick.activeNavIdx)
+                                        ? navRepeater.itemAt(navFlick.activeNavIdx) : null
+                                    visible: activeWrap !== null
+                                    x: 0
+                                    y: activeWrap ? (activeWrap.y + activeWrap.btnOffsetY) : 0
+                                    width: parent.width
+                                    height: 36
+                                    radius: Theme.radiusSm
+                                    color: Theme.accentTint
+                                    border.width: 1
+                                    border.color: Theme.accentBorder
+                                    z: 0
 
-                                        readonly property bool showGroup: index === 0 || win.filteredNav[index - 1].group !== modelData.group
-                                        readonly property bool isActive: win.page === modelData.id
+                                    // Left accent bar inside gliding highlight
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 3
+                                        height: 18
+                                        radius: 2
+                                        color: Theme.accent
+                                    }
 
-                                        Text {
-                                            visible: showGroup
-                                            topPadding: index === 0 ? 4 : 12
-                                            leftPadding: 8
-                                            text: modelData.group
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 10
-                                            font.weight: Font.Bold
-                                            color: Theme.subtext
-                                        }
+                                    Behavior on y {
+                                        Anim { type: Anim.SpatialSpring }
+                                    }
+                                }
 
-                                        Rectangle {
-                                            width: parent.width
-                                            height: 36
-                                            radius: Theme.radiusSm
-                                            color: isActive ? Theme.accentTint : (navMa.containsMouse ? Theme.bgHover : "transparent")
-                                            border.width: isActive ? 1 : 0
-                                            border.color: Theme.accentBorder
+                                Column {
+                                    id: navCol
+                                    width: parent.width
+                                    spacing: 4
+                                    z: 1
 
-                                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                    Repeater {
+                                        id: navRepeater
+                                        model: win.filteredNav
 
-                                            Row {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 10
-                                                anchors.rightMargin: 10
-                                                spacing: 10
+                                        Column {
+                                            id: navWrap
+                                            required property var modelData
+                                            required property int index
+                                            width: navCol.width
+                                            spacing: 4
 
-                                                Icon {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: modelData.icon
-                                                    size: 14
-                                                    color: isActive ? Theme.accent : Theme.subtext
-                                                }
+                                            readonly property bool showGroup: index === 0 || win.filteredNav[index - 1].group !== modelData.group
+                                            readonly property bool isActive: win.page === modelData.id
+                                            readonly property real btnOffsetY: navBtn.y
 
-                                                Text {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    width: parent.width - 26
-                                                    text: modelData.label
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: 12
-                                                    font.weight: isActive ? Font.Bold : Font.Medium
-                                                    color: isActive ? Theme.accent : Theme.text
-                                                    elide: Text.ElideRight
-                                                }
+                                            Text {
+                                                visible: navWrap.showGroup
+                                                topPadding: navWrap.index === 0 ? 4 : 12
+                                                leftPadding: 8
+                                                text: navWrap.modelData.group
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.Bold
+                                                color: Theme.subtext
                                             }
 
-                                            MouseArea {
-                                                id: navMa
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: win.page = modelData.id
+                                            Rectangle {
+                                                id: navBtn
+                                                width: parent.width
+                                                height: 36
+                                                radius: Theme.radiusSm
+                                                color: (!navWrap.isActive && navMa.containsMouse) ? Theme.bgHover : "transparent"
+                                                scale: navMa.pressed ? 0.97 : (navMa.containsMouse && !navWrap.isActive ? 1.02 : 1.0)
+
+                                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                                Behavior on scale { Anim { type: Anim.Jiggle } }
+
+                                                Row {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 12
+                                                    anchors.rightMargin: 10
+                                                    spacing: 10
+
+                                                    Icon {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: navWrap.modelData.icon
+                                                        size: 14
+                                                        color: navWrap.isActive ? Theme.accent : Theme.subtext
+                                                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                                    }
+
+                                                    Text {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: parent.width - 26
+                                                        text: navWrap.modelData.label
+                                                        font.family: Theme.fontFamily
+                                                        font.pixelSize: 12
+                                                        font.weight: navWrap.isActive ? Font.Bold : Font.Medium
+                                                        color: navWrap.isActive ? Theme.accent : Theme.text
+                                                        elide: Text.ElideRight
+                                                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                                    }
+                                                }
+
+                                                MouseArea {
+                                                    id: navMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: win.page = navWrap.modelData.id
+                                                }
                                             }
                                         }
                                     }
@@ -1252,12 +1300,52 @@ PanelWindow {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
 
+                    Connections {
+                        target: win
+                        function onPageChanged() {
+                            contentFlick.contentY = 0;
+                            if (win.open && Prefs.animSpeed !== "off")
+                                hubTabAnim.restart();
+                        }
+                    }
+
+                    ParallelAnimation {
+                        id: hubTabAnim
+                        NumberAnimation {
+                            target: contentWrap
+                            property: "y"
+                            from: 34
+                            to: 18
+                            duration: Theme.durSpatialSpring
+                            easing.type: Easing.OutBack
+                            easing.overshoot: 1.14
+                        }
+                        NumberAnimation {
+                            target: contentWrap
+                            property: "opacity"
+                            from: 0.35
+                            to: 1.0
+                            duration: Theme.durFastEffects
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: contentWrap
+                            property: "scale"
+                            from: 0.985
+                            to: 1.0
+                            duration: Theme.durPopIn
+                            easing.type: Easing.OutBack
+                            easing.overshoot: 1.12
+                        }
+                    }
+
                     Column {
                         id: contentWrap
                         x: 22
                         y: 18
                         width: parent.width - 44
                         spacing: 14
+                        transformOrigin: Item.Top
 
                         // ==============================================================
                         // TAB 1: APPEARANCE & THEME (LOOK & FEEL)
@@ -1706,6 +1794,54 @@ PanelWindow {
                                                 { id: "rofi",            label: "Classic (Rofi)",           icon: "󰀜" }
                                             ]
                                             onSelected: (m) => Prefs.set("launcherMode", m)
+                                        }
+                                    }
+
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Launcher Style"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            color: Theme.text
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 32
+                                            currentId: Prefs.launcherStyle
+                                            tabs: [
+                                                { id: "morph",    label: "Bottom Morph",     icon: "󰘔" },
+                                                { id: "centered", label: "Centered Palette", icon: "󰍉" }
+                                            ]
+                                            onSelected: (s) => Prefs.set("launcherStyle", s)
+                                        }
+                                    }
+
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Dock Pill Mode"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            color: Theme.text
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 32
+                                            currentId: Prefs.dockMode
+                                            tabs: [
+                                                { id: "visible", label: "Always Visible",  icon: "󰈈" },
+                                                { id: "smart",   label: "Smart Auto-Hide", icon: "󰈉" }
+                                            ]
+                                            onSelected: (m) => Prefs.set("dockMode", m)
                                         }
                                     }
 

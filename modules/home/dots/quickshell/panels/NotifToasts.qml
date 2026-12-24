@@ -6,8 +6,11 @@ import "../ui"
 import "../services"
 
 // Native Material 3 Glass notification toast deck on the focused monitor.
-// Completely unmaps (visible: false) whenever there are no active toasts so Hyprland's
-// direct_scanout on 180Hz fullscreen games is never blocked by an idle overlay surface.
+// - Generous clearance below top bar and from right screen edge so toasts never crowd bar pills.
+// - Dynamic height strictly computed from content with WrapAtWordBoundaryOrAnywhere (long paths never clip).
+// - Rounded urgency pill accent, circular hover close button, smooth 180Hz timeout bar pausing on hover.
+// - Expressive slide + jiggle/spring entrance and exit; completely unmapped (visible: false) when empty
+//   to preserve 180Hz direct_scanout under fullscreen games.
 Variants {
     id: root
     model: Quickshell.screens
@@ -46,13 +49,14 @@ Variants {
         }
 
         margins {
-            top: Prefs.barBottom ? 0 : (Prefs.effectiveTopMargin + Prefs.barHeight + 10)
-            bottom: Prefs.barBottom ? (Prefs.effectiveTopMargin + Prefs.barHeight + 10) : 0
-            right: Math.max(12, Prefs.effectiveSideMargin)
+            top: Prefs.barBottom ? 0 : (Prefs.effectiveTopMargin + Prefs.barHeight + 16)
+            bottom: Prefs.barBottom ? (Prefs.effectiveTopMargin + Prefs.barHeight + 16) : 0
+            right: Math.max(16, Prefs.effectiveSideMargin)
         }
 
-        implicitWidth: 376
-        implicitHeight: Math.max(1, toastCol.implicitHeight + 12)
+        // Slight horizontal headroom so entrance slide/spring & drop shadow never clip
+        implicitWidth: 384
+        implicitHeight: Math.max(1, Math.ceil(toastCol.implicitHeight) + 18)
 
         mask: Region {
             item: toastCol
@@ -68,174 +72,325 @@ Variants {
             anchors.right: parent.right
             anchors.top: Prefs.barBottom ? undefined : parent.top
             anchors.bottom: Prefs.barBottom ? parent.bottom : undefined
-            spacing: 8
+            spacing: 10
 
             Repeater {
                 model: win.isTarget ? NotificationService.toasts : []
 
-                Rectangle {
-                    id: card
+                Item {
+                    id: toastSlot
                     required property var modelData
 
+                    readonly property int cardHeight: Math.ceil(cardBody.implicitHeight) + (hasTimeout ? 32 : 28)
+                    readonly property bool hasTimeout: (modelData.durationMs !== undefined ? modelData.durationMs : 0) > 0
+                    readonly property color accentCol: modelData.critical ? Theme.error
+                        : (modelData.otpCode !== "" ? Theme.success : Theme.accent)
+
+                    property bool entered: Prefs.animSpeed === "off"
+                    property bool dismissing: false
+
                     width: toastCol.width
-                    height: cardBody.implicitHeight + 22
-                    radius: Theme.radius + 2
-                    color: Theme.alpha(Theme.mix(Theme.surfaceContainer, Theme.primaryContainer, 0.08), 0.95)
-                    border.width: 1
-                    border.color: modelData.critical ? Theme.error : (modelData.otpCode !== "" ? Theme.accent : Theme.pillBorder)
-                    clip: true
+                    height: cardHeight
 
-                    // Left urgency/accent indicator strip
+                    function dismissSmooth() {
+                        if (toastSlot.dismissing)
+                            return;
+                        if (Prefs.animSpeed === "off") {
+                            NotificationService.dismissToast(toastSlot.modelData.uid);
+                            return;
+                        }
+                        toastSlot.dismissing = true;
+                        dismissTimer.restart();
+                    }
+
+                    Component.onCompleted: {
+                        if (Prefs.animSpeed !== "off")
+                            enterTimer.restart();
+                    }
+
+                    Timer {
+                        id: enterTimer
+                        interval: 12
+                        repeat: false
+                        onTriggered: toastSlot.entered = true
+                    }
+
+                    Timer {
+                        id: dismissTimer
+                        interval: Math.max(20, Theme.durFastEffects + 10)
+                        repeat: false
+                        onTriggered: NotificationService.dismissToast(toastSlot.modelData.uid)
+                    }
+
+                    // Soft elevation shadow behind the toast card
                     Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        width: 3
-                        color: card.modelData.critical ? Theme.error
-                             : (card.modelData.otpCode !== "" ? Theme.success : Theme.accent)
+                        x: card.x - 2
+                        y: card.y + 3
+                        width: card.width + 4
+                        height: card.height + 2
+                        radius: card.radius + 2
+                        color: Theme.alpha(Theme.scrim, 0.24)
+                        opacity: card.opacity * 0.9
+                        scale: card.scale
                     }
 
-                    // Right-click anywhere on toast dismisses immediately
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.RightButton
-                        onClicked: NotificationService.dismissToast(card.modelData.uid)
-                    }
+                    Rectangle {
+                        id: card
+                        width: toastSlot.width
+                        height: toastSlot.cardHeight
+                        x: toastSlot.dismissing ? 44 : (toastSlot.entered ? 0 : 48)
+                        y: 0
+                        opacity: toastSlot.dismissing ? 0.0 : (toastSlot.entered ? 1.0 : 0.0)
+                        scale: toastSlot.dismissing ? 0.94 : (toastSlot.entered ? (cardHover.hovered ? 1.008 : 1.0) : 0.94)
+                        transformOrigin: Item.Right
 
-                    Column {
-                        id: cardBody
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 12
-                        anchors.topMargin: 11
-                        spacing: 6
+                        radius: Theme.radius + 4
+                        color: Theme.alpha(Theme.mix(Theme.surfaceContainer, Theme.primaryContainer, 0.07), 0.96)
+                        border.width: 1
+                        border.color: toastSlot.modelData.critical ? Theme.error
+                            : (toastSlot.modelData.otpCode !== "" ? Theme.success
+                            : (cardHover.hovered ? Theme.accentBorder : Theme.pillBorder))
+                        clip: true
 
-                        // Header: App icon/name + Close button
-                        Item {
-                            width: parent.width
-                            height: 20
-
-                            Row {
-                                anchors.left: parent.left
-                                anchors.right: closeBtn.left
-                                anchors.rightMargin: 6
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 7
-
-                                Image {
-                                    id: appImg
-                                    visible: card.modelData.iconPath !== "" && status === Image.Ready
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 16
-                                    height: 16
-                                    source: card.modelData.iconPath
-                                    asynchronous: true
-                                    smooth: true
-                                }
-
-                                Icon {
-                                    visible: !appImg.visible
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: card.modelData.critical ? "󰀦" : (card.modelData.otpCode !== "" ? "󰌋" : "󰂚")
-                                    size: 13
-                                    color: card.modelData.critical ? Theme.error
-                                         : (card.modelData.otpCode !== "" ? Theme.success : Theme.accent)
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 24
-                                    text: card.modelData.app || "System"
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: 11
-                                    font.weight: Font.Bold
-                                    color: card.modelData.critical ? Theme.error : Theme.accent
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            Rectangle {
-                                id: closeBtn
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 20
-                                height: 20
-                                radius: 10
-                                color: closeMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
-
-                                Icon {
-                                    anchors.centerIn: parent
-                                    text: "󰅖"
-                                    size: 11
-                                    color: closeMa.containsMouse ? Theme.error : Theme.subtext
-                                }
-
-                                MouseArea {
-                                    id: closeMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: NotificationService.dismissToast(card.modelData.uid)
-                                }
-                            }
+                        Behavior on x {
+                            Anim { type: toastSlot.dismissing ? Anim.FastEffects : Anim.PopIn }
+                        }
+                        Behavior on opacity {
+                            Anim { type: Anim.FastEffects }
+                        }
+                        Behavior on scale {
+                            Anim { type: toastSlot.dismissing ? Anim.FastEffects : Anim.Jiggle }
+                        }
+                        Behavior on border.color {
+                            ColorAnimation { duration: Theme.animFast }
                         }
 
-                        // Summary
-                        Text {
-                            visible: !!card.modelData.summary && card.modelData.summary !== ""
-                            width: parent.width
-                            text: card.modelData.summary
-                            font.family: Theme.fontSans
-                            font.pixelSize: 13
-                            font.weight: Font.Bold
-                            color: Theme.text
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
+                        HoverHandler {
+                            id: cardHover
                         }
 
-                        // Body
-                        Text {
-                            visible: !!card.modelData.body && card.modelData.body !== ""
-                            width: parent.width
-                            text: card.modelData.body
-                            font.family: Theme.fontSans
-                            font.pixelSize: 11
-                            color: Theme.inkMuted
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 4
-                            elide: Text.ElideRight
+                        // Subtle inner top specular rim
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+                            y: 1
+                            height: 1
+                            color: Theme.alpha(Theme.text, 0.09)
                         }
 
-                        // Action chips (1-click 2FA/OTP Copy Code + app-provided actions)
-                        Flow {
-                            visible: (card.modelData.otpCode !== "") || (card.modelData.actions && card.modelData.actions.length > 0)
-                            width: parent.width
+                        // Rounded floating vertical urgency pill bar (inset cleanly inside left edge)
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 7
+                            anchors.top: parent.top
+                            anchors.topMargin: 13
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: toastSlot.hasTimeout ? 15 : 13
+                            width: 4
+                            radius: 2
+                            color: toastSlot.accentCol
+                        }
+
+                        // Right-click anywhere on toast dismisses smoothly
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: toastSlot.dismissSmooth()
+                        }
+
+                        Column {
+                            id: cardBody
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.leftMargin: 20
+                            anchors.rightMargin: 14
+                            anchors.topMargin: 14
                             spacing: 6
 
-                            Chip {
-                                visible: card.modelData.otpCode !== ""
-                                icon: "󰆏"
-                                label: "Copy " + card.modelData.otpCode
-                                active: true
-                                chipHeight: 26
-                                fontSize: 11
-                                padX: 10
-                                onClicked: NotificationService.copyOtp(card.modelData.uid, card.modelData.otpCode)
+                            // Header: discreet app badge + close circle button
+                            Item {
+                                width: parent.width
+                                height: 22
+
+                                Row {
+                                    anchors.left: parent.left
+                                    anchors.right: closeBtn.left
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 7
+
+                                    Image {
+                                        id: appImg
+                                        visible: toastSlot.modelData.iconPath !== "" && status === Image.Ready
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 16
+                                        height: 16
+                                        source: toastSlot.modelData.iconPath
+                                        sourceSize.width: 32
+                                        sourceSize.height: 32
+                                        asynchronous: true
+                                        smooth: true
+                                    }
+
+                                    Icon {
+                                        visible: !appImg.visible
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: toastSlot.modelData.critical ? "󰀦" : (toastSlot.modelData.otpCode !== "" ? "󰌋" : "󰂚")
+                                        size: 13
+                                        color: toastSlot.accentCol
+                                    }
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Math.max(40, parent.width - 24)
+                                        text: toastSlot.modelData.app || "System"
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                        color: toastSlot.modelData.critical ? Theme.error
+                                            : (toastSlot.modelData.otpCode !== "" ? Theme.success : Theme.subtext)
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                    }
+                                }
+
+                                // Circular hover close button with tactile micro-jiggle
+                                Rectangle {
+                                    id: closeBtn
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 22
+                                    height: 22
+                                    radius: 11
+                                    color: closeMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : Theme.alpha(Theme.surfaceHighest, 0.45)
+                                    border.width: closeMa.containsMouse ? 1 : 0
+                                    border.color: Theme.alpha(Theme.error, 0.55)
+                                    scale: closeMa.pressed ? 0.90 : (closeMa.containsMouse ? 1.10 : 1.0)
+
+                                    Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                    Behavior on scale { Anim { type: Anim.Jiggle } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "×"
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: 14
+                                        font.weight: Font.Bold
+                                        color: closeMa.containsMouse ? Theme.error : Theme.subtext
+                                    }
+
+                                    MouseArea {
+                                        id: closeMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: toastSlot.dismissSmooth()
+                                    }
+                                }
                             }
 
-                            Repeater {
-                                model: card.modelData.actions || []
+                            // Summary: crisp, high-contrast headline
+                            Text {
+                                visible: !!toastSlot.modelData.summary && toastSlot.modelData.summary !== ""
+                                width: parent.width
+                                text: toastSlot.modelData.summary
+                                font.family: Theme.fontSans
+                                font.pixelSize: 13
+                                font.weight: Font.Bold
+                                color: Theme.text
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                lineHeight: 1.2
+                            }
+
+                            // Body: readable contrast + WrapAtWordBoundaryOrAnywhere so long paths never clip
+                            Text {
+                                visible: !!toastSlot.modelData.body && toastSlot.modelData.body !== ""
+                                width: parent.width
+                                text: toastSlot.modelData.body
+                                font.family: Theme.fontSans
+                                font.pixelSize: 12
+                                color: Theme.alpha(Theme.text, 0.84)
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 3
+                                elide: Text.ElideRight
+                                lineHeight: 1.25
+                            }
+
+                            // Action chips (1-click 2FA/OTP Copy Code + app-provided actions)
+                            Flow {
+                                visible: (toastSlot.modelData.otpCode !== "") || (toastSlot.modelData.actions && toastSlot.modelData.actions.length > 0)
+                                width: parent.width
+                                topPadding: 2
+                                spacing: 6
 
                                 Chip {
-                                    required property var modelData
-                                    label: modelData.text
+                                    visible: toastSlot.modelData.otpCode !== ""
+                                    icon: "󰆏"
+                                    label: "Copy " + toastSlot.modelData.otpCode
+                                    active: true
                                     chipHeight: 26
                                     fontSize: 11
                                     padX: 10
-                                    onClicked: NotificationService.invokeAction(card.modelData.uid, modelData.id)
+                                    onClicked: NotificationService.copyOtp(toastSlot.modelData.uid, toastSlot.modelData.otpCode)
+                                }
+
+                                Repeater {
+                                    model: toastSlot.modelData.actions || []
+
+                                    Chip {
+                                        required property var modelData
+                                        label: modelData.text
+                                        chipHeight: 26
+                                        fontSize: 11
+                                        padX: 10
+                                        onClicked: NotificationService.invokeAction(toastSlot.modelData.uid, modelData.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Thin bottom timeout progress bar smoothly draining at 180Hz and pausing on hover
+                        Item {
+                            visible: toastSlot.hasTimeout
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            anchors.bottomMargin: 4
+                            height: 3
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 2
+                                color: Theme.alpha(Theme.outline, 0.18)
+                            }
+
+                            Rectangle {
+                                id: progressBar
+                                property real fraction: 1.0
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                width: Math.max(0, Math.round(parent.width * fraction))
+                                radius: 2
+                                color: toastSlot.accentCol
+                                opacity: (NotificationService.hovered || cardHover.hovered) ? 0.55 : 0.90
+
+                                Behavior on opacity { Anim { type: Anim.FastEffects } }
+
+                                NumberAnimation on fraction {
+                                    running: toastSlot.hasTimeout && !toastSlot.dismissing
+                                    paused: NotificationService.hovered || cardHover.hovered
+                                    from: 1.0
+                                    to: 0.0
+                                    duration: Math.max(100, toastSlot.modelData.durationMs || 6500)
+                                    easing.type: Easing.Linear
                                 }
                             }
                         }

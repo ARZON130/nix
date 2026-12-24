@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
@@ -6,7 +7,7 @@ import ".."
 import "../ui"
 import "../services"
 
-// Live Workspace Overview (Workspaces 1-10 with ScreencopyView live window previews + Scratchpads section).
+// Workspace Overview (Workspaces 1-10 with event-driven HyprService window tiles + Scratchpads section).
 PanelWindow {
     id: root
 
@@ -89,8 +90,21 @@ PanelWindow {
         top: Prefs.barBottom ? 18 : (Prefs.barHeight + Prefs.effectiveTopMargin + 12)
     }
 
-    implicitWidth: 1128
-    implicitHeight: 532
+    readonly property var targetScreenObj: {
+        const list = Quickshell.screens || [];
+        const focused = HyprService.focusedMonitorName;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].name === focused)
+                return list[i];
+        }
+        return list.length > 0 ? list[0] : null;
+    }
+    readonly property int screenW: (root.targetScreenObj && root.targetScreenObj.width > 0)
+        ? Math.round(root.targetScreenObj.width) : 1920
+    readonly property int frameW: Math.min(1120, Math.max(760, root.screenW - 36))
+
+    implicitWidth: root.frameW + 24
+    implicitHeight: 544
 
     HyprlandFocusGrab {
         active: root.open && root._shown
@@ -107,42 +121,41 @@ PanelWindow {
         onActivated: root.closeRequested()
     }
 
-    readonly property var scratchpadWindows: root._shown ? HyprService.specialToplevels() : []
+    readonly property var scratchpadWindows: root._shown ? HyprService.specialClients() : []
+
+    function resolveIconForClass(cls) {
+        const key = String(cls || "").trim();
+        if (!key)
+            return "";
+        const entry = DesktopEntries.heuristicLookup(key);
+        if (entry && entry.icon)
+            return Quickshell.iconPath(entry.icon, true);
+        return "";
+    }
 
     Rectangle {
         id: overviewFrame
         anchors.horizontalCenter: parent.horizontalCenter
-        y: root._revealed ? 4 : -10
-        width: 1120
+        y: root._revealed ? 6 : -14
+        width: root.frameW
         height: 520
-        radius: Theme.radius + 4
+        radius: Theme.radius + 6
         color: Theme.bg
         border.width: 1
         border.color: Theme.pillBorder
         clip: true
         opacity: root._revealed ? 1.0 : 0.0
-        scale: root._revealed ? 1.0 : 0.96
+        scale: root._revealed ? 1.0 : 0.94
         transformOrigin: Item.Top
 
         Behavior on y {
-            NumberAnimation {
-                duration: root._revealed ? Theme.animEnter : Theme.animExit
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root._revealed ? Theme.curveEnter : Theme.curveExit
-            }
+            Anim { type: root._revealed ? Anim.SpatialSpring : Anim.FastEffects }
         }
         Behavior on opacity {
-            NumberAnimation {
-                duration: root._revealed ? Theme.animNormal : Theme.animExit
-                easing.type: Easing.OutCubic
-            }
+            Anim { type: Anim.FastEffects }
         }
         Behavior on scale {
-            NumberAnimation {
-                duration: root._revealed ? Theme.animEnter : Theme.animExit
-                easing.type: Easing.Bezier
-                easing.bezierCurve: root._revealed ? Theme.curveEnter : Theme.curveExit
-            }
+            Anim { type: root._revealed ? Anim.PopIn : Anim.FastEffects }
         }
 
         Column {
@@ -150,21 +163,21 @@ PanelWindow {
             anchors.margins: 16
             spacing: 12
 
-            // Header
-            Row {
+            // Header (RowLayout prevents Close button from ever clipping at any font or screen width)
+            RowLayout {
                 width: parent.width
-                height: 28
+                height: 30
                 spacing: 8
 
                 Icon {
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.alignment: Qt.AlignVCenter
                     text: "󰕰"
                     size: 16
                     color: Theme.accent
                 }
 
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.alignment: Qt.AlignVCenter
                     text: "Workspace Overview"
                     font.family: Theme.fontFamily
                     font.pixelSize: 15
@@ -173,24 +186,23 @@ PanelWindow {
                 }
 
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.fillWidth: true
                     text: "· Click workspace or window to focus · Middle-click to close"
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
                     color: Theme.subtext
-                }
-
-                Item {
-                    width: Math.max(8, parent.width - 540)
-                    height: 1
+                    elide: Text.ElideRight
                 }
 
                 Chip {
-                    anchors.verticalCenter: parent.verticalCenter
+                    id: closeOverviewBtn
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: implicitWidth
                     icon: "󰅖"
                     label: "Close"
-                    chipHeight: 26
-                    padX: 9
+                    chipHeight: 28
+                    padX: 11
                     onClicked: root.closeRequested()
                 }
             }
@@ -214,7 +226,7 @@ PanelWindow {
                         required property int index
                         readonly property int wsId: index + 1
                         readonly property bool isActive: HyprService.activeWorkspaceId === wsId
-                        readonly property var wins: root.open ? HyprService.toplevelsOnWorkspace(wsId) : []
+                        readonly property var wins: root.open ? HyprService.clientsOnWorkspace(wsId) : []
 
                         width: wsGrid.cardW
                         height: wsGrid.cardH
@@ -224,6 +236,11 @@ PanelWindow {
                         border.width: isActive ? 2 : 1
                         border.color: isActive ? Theme.accent : (wsCardMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
                         clip: true
+                        scale: wsCardMa.pressed ? 0.97 : (wsCardMa.containsMouse ? 1.02 : 1.0)
+
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                        Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+                        Behavior on scale { Anim { type: Anim.Jiggle } }
 
                         MouseArea {
                             id: wsCardMa
@@ -281,7 +298,7 @@ PanelWindow {
                             color: Theme.alpha(Theme.subtext, 0.22)
                         }
 
-                        // Live window ScreencopyView tiles inside workspace card
+                        // Window tiles inside workspace card (event-driven HyprService clients)
                         Grid {
                             id: winGrid
                             visible: wsCard.wins.length > 0
@@ -306,49 +323,58 @@ PanelWindow {
                                     id: winTile
                                     required property var modelData
                                     readonly property string winAddr: modelData && modelData.address ? String(modelData.address) : ""
-                                    readonly property string winClass: {
-                                        if (!modelData) return "";
-                                        const o = modelData.lastIpcObject;
-                                        return (modelData.wayland && modelData.wayland.appId) || (o && o.class) || modelData.title || "Window";
-                                    }
+                                    readonly property string winClass: modelData ? String(modelData.class || modelData.initialClass || modelData.title || "Window") : "Window"
+                                    readonly property string winTitle: modelData ? String(modelData.title || modelData.initialTitle || winClass) : winClass
+                                    readonly property string winIcon: root.resolveIconForClass(winClass)
+                                    readonly property bool isFocusedWin: HyprService.normalizeAddress(winAddr) !== ""
+                                        && HyprService.normalizeAddress(winAddr) === HyprService.activeAddress
 
                                     width: winGrid.cellW
                                     height: winGrid.cellH
                                     radius: 6
-                                    color: Theme.surfaceLow
+                                    color: isFocusedWin ? Theme.alpha(Theme.primaryContainer, 0.42) : Theme.surfaceLow
                                     border.width: 1
-                                    border.color: winMa.containsMouse ? Theme.accent : Theme.borderSoft
+                                    border.color: (winMa.containsMouse || isFocusedWin) ? Theme.accent : Theme.borderSoft
                                     clip: true
 
-                                    ScreencopyView {
-                                        id: scView
-                                        anchors.fill: parent
-                                        constraintSize.width: Math.max(40, winTile.width)
-                                        constraintSize.height: Math.max(30, winTile.height)
-                                        captureSource: (root.open && winTile.modelData && winTile.modelData.wayland) ? winTile.modelData.wayland : null
-                                        live: root.open
-                                    }
+                                    // Crisp centered app icon (with Nerd Font fallback)
+                                    Item {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.bottom: titleBar.top
 
-                                    // Fallback label when capture has not produced a frame yet
-                                    Text {
-                                        visible: !scView.hasContent
-                                        anchors.centerIn: parent
-                                        width: parent.width - 8
-                                        horizontalAlignment: Text.AlignHCenter
-                                        text: winTile.winClass
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 10
-                                        color: Theme.subtext
-                                        elide: Text.ElideRight
+                                        Image {
+                                            id: tileIconImg
+                                            anchors.centerIn: parent
+                                            width: Math.min(28, Math.max(16, Math.round(parent.height * 0.56)))
+                                            height: width
+                                            visible: winTile.winIcon !== ""
+                                            source: winTile.winIcon
+                                            sourceSize.width: 48
+                                            sourceSize.height: 48
+                                            asynchronous: true
+                                            cache: true
+                                            smooth: true
+                                        }
+
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            visible: winTile.winIcon === "" || tileIconImg.status !== Image.Ready
+                                            text: "󰖯"
+                                            size: 16
+                                            color: winTile.isFocusedWin ? Theme.accent : Theme.subtext
+                                        }
                                     }
 
                                     // Bottom window title pill
                                     Rectangle {
+                                        id: titleBar
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
-                                        height: 18
-                                        color: Theme.alpha(Theme.surface, 0.78)
+                                        height: 19
+                                        color: Theme.alpha(Theme.surface, 0.84)
 
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
@@ -356,10 +382,10 @@ PanelWindow {
                                             anchors.right: parent.right
                                             anchors.leftMargin: 5
                                             anchors.rightMargin: 5
-                                            text: winTile.winClass
+                                            text: winTile.winTitle
                                             font.family: Theme.fontFamily
                                             font.pixelSize: 9
-                                            color: winMa.containsMouse ? Theme.accent : Theme.text
+                                            color: (winMa.containsMouse || winTile.isFocusedWin) ? Theme.accent : Theme.text
                                             elide: Text.ElideRight
                                         }
                                     }
@@ -397,36 +423,35 @@ PanelWindow {
                     width: parent.width
                     spacing: 8
 
-                    Row {
+                    RowLayout {
                         width: parent.width
                         spacing: 8
 
                         Icon {
-                            anchors.verticalCenter: parent.verticalCenter
+                            Layout.alignment: Qt.AlignVCenter
                             text: "󰆍"
                             size: 14
                             color: Theme.tertiary
                         }
 
                         Text {
-                            anchors.verticalCenter: parent.verticalCenter
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.fillWidth: true
                             text: "SCRATCHPADS"
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
                             font.weight: Font.Bold
                             color: Theme.subtext
-                        }
-
-                        Item {
-                            width: Math.max(8, parent.width - 260)
-                            height: 1
+                            elide: Text.ElideRight
                         }
 
                         Chip {
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.preferredWidth: implicitWidth
                             icon: "󰆍"
                             label: "Toggle Term"
                             chipHeight: 24
-                            padX: 9
+                            padX: 10
                             fontSize: 11
                             onClicked: {
                                 HyprService.toggleSpecial("term");
@@ -454,11 +479,11 @@ PanelWindow {
                                 id: spCard
                                 required property var modelData
                                 readonly property string spAddr: modelData && modelData.address ? String(modelData.address) : ""
-                                readonly property string spWs: {
-                                    const ws = modelData && (modelData.workspace || (modelData.lastIpcObject ? modelData.lastIpcObject.workspace : null));
-                                    return (ws && ws.name) ? String(ws.name) : "special:term";
-                                }
-                                readonly property string spTitle: (modelData && modelData.title) ? String(modelData.title) : spWs
+                                readonly property string spWs: (modelData && modelData.workspace && modelData.workspace.name)
+                                    ? String(modelData.workspace.name) : "special:term"
+                                readonly property string spClass: modelData ? String(modelData.class || modelData.initialClass || spWs) : spWs
+                                readonly property string spTitle: (modelData && modelData.title) ? String(modelData.title) : spClass
+                                readonly property string spIcon: root.resolveIconForClass(spClass)
 
                                 width: 170
                                 height: 64
@@ -468,20 +493,42 @@ PanelWindow {
                                 border.color: spMa.containsMouse ? Theme.accent : Theme.borderSoft
                                 clip: true
 
-                                ScreencopyView {
-                                    anchors.fill: parent
-                                    constraintSize.width: spCard.width
-                                    constraintSize.height: spCard.height
-                                    captureSource: (root.open && spCard.modelData && spCard.modelData.wayland) ? spCard.modelData.wayland : null
-                                    live: root.open
+                                Item {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.bottom: spBar.top
+
+                                    Image {
+                                        id: spIconImg
+                                        anchors.centerIn: parent
+                                        width: 24
+                                        height: 24
+                                        visible: spCard.spIcon !== ""
+                                        source: spCard.spIcon
+                                        sourceSize.width: 48
+                                        sourceSize.height: 48
+                                        asynchronous: true
+                                        cache: true
+                                        smooth: true
+                                    }
+
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        visible: spCard.spIcon === "" || spIconImg.status !== Image.Ready
+                                        text: "󰆍"
+                                        size: 16
+                                        color: Theme.tertiary
+                                    }
                                 }
 
                                 Rectangle {
+                                    id: spBar
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
                                     height: 20
-                                    color: Theme.alpha(Theme.surface, 0.82)
+                                    color: Theme.alpha(Theme.surface, 0.84)
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter

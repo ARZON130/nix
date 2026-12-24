@@ -49,6 +49,10 @@ Singleton {
         weatherLat: -2.5307,
         weatherLon: -44.3068,
         launcherMode: "command-palette",
+        launcherStyle: "morph",
+        dockMode: "smart",
+        dropZoneX: -1,
+        dropZoneY: -1,
         wallpaperViewMode: "carousel",
         wallpaperTransition: "grow",
         dynamicFolders: true,
@@ -129,8 +133,12 @@ Singleton {
     property real weatherLat: -2.5307
     property real weatherLon: -44.3068
 
-    // Launcher / Wallpaper Picker
+    // Launcher / Dock Pill / Wallpaper Picker
     property string launcherMode: "command-palette"   // "command-palette" | "dock-drawer" | "rofi"
+    property string launcherStyle: "morph"            // "morph" | "centered"
+    property string dockMode: "smart"                 // "smart" | "visible"
+    property int dropZoneX: -1                        // -1 = centered
+    property int dropZoneY: -1                        // -1 = centered
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
     property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
     property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
@@ -388,6 +396,10 @@ Singleton {
             weatherLat: root.weatherLat,
             weatherLon: root.weatherLon,
             launcherMode: root.launcherMode,
+            launcherStyle: root.launcherStyle,
+            dockMode: root.dockMode,
+            dropZoneX: root.dropZoneX,
+            dropZoneY: root.dropZoneY,
             wallpaperDir: root.wallpaperDir,
             wallpaperViewMode: root.wallpaperViewMode,
             wallpaperTransition: root.wallpaperTransition,
@@ -491,6 +503,14 @@ Singleton {
             root.launcherMode = obj.launcherMode;
         else if (obj.launcherMode === "classic")
             root.launcherMode = "rofi";
+        if (obj.launcherStyle === "morph" || obj.launcherStyle === "centered")
+            root.launcherStyle = obj.launcherStyle;
+        if (obj.dockMode === "smart" || obj.dockMode === "visible")
+            root.dockMode = obj.dockMode;
+        if (typeof obj.dropZoneX === "number")
+            root.dropZoneX = Math.round(obj.dropZoneX);
+        if (typeof obj.dropZoneY === "number")
+            root.dropZoneY = Math.round(obj.dropZoneY);
         if (typeof obj.wallpaperDir === "string" && obj.wallpaperDir.trim() !== "")
             root.wallpaperDir = obj.wallpaperDir.trim();
         if (obj.wallpaperViewMode === "carousel" || obj.wallpaperViewMode === "grid" || obj.wallpaperViewMode === "list")

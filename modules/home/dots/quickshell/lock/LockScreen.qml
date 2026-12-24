@@ -151,8 +151,14 @@ Scope {
         return days[dt.getDay()] + ", " + months[dt.getMonth()] + " " + dt.getDate();
     }
 
-    onLockedChanged: ClockService.setSecondPrecision("lock-screen", root.locked)
-    Component.onDestruction: ClockService.setSecondPrecision("lock-screen", false)
+    onLockedChanged: {
+        ClockService.setSecondPrecision("lock-screen", root.locked);
+        HyprService.setScreenLocked(root.locked);
+    }
+    Component.onDestruction: {
+        ClockService.setSecondPrecision("lock-screen", false);
+        HyprService.setScreenLocked(false);
+    }
 
     Timer {
         id: expandTimer

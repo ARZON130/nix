@@ -19,7 +19,7 @@ PanelWindow {
     readonly property bool autoHideEnabled: Prefs.barAutoHideMode === "smart" || Prefs.barAutoHideMode === "always"
     readonly property string screenName: bar.targetScreen ? bar.targetScreen.name : ""
     readonly property int myWorkspaceId: HyprService.workspaceOnScreen(bar.screenName)
-    readonly property bool workspaceHasWindows: HyprService.toplevelsOnWorkspace(bar.myWorkspaceId).length > 0
+    readonly property bool workspaceHasWindows: HyprService.clientsOnWorkspace(bar.myWorkspaceId).length > 0
     // True fullscreen on this monitor drops bar input completely (unless a shell popup is explicitly open)
     readonly property bool underFullscreen: HyprService.fullscreenOnScreen(bar.screenName) && bar.activePanel === ""
     property bool hoverReveal: false

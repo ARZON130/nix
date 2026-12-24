@@ -36,8 +36,16 @@ Rectangle {
         return ma.containsMouse ? Theme.accentBorder : Theme.borderSoft;
     }
 
+    scale: ma.pressed ? 0.95 : (ma.containsMouse ? 1.03 : 1.0)
+
     Behavior on color {
         ColorAnimation { duration: 130 }
+    }
+    Behavior on border.color {
+        ColorAnimation { duration: 130 }
+    }
+    Behavior on scale {
+        Anim { type: Anim.Jiggle }
     }
 
     Row {

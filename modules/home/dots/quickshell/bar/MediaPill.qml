@@ -82,7 +82,7 @@ Pill {
             clip: true
 
             Behavior on width {
-                NumberAnimation { duration: 240; easing.type: Easing.Bezier; easing.bezierCurve: [0.05, 0.7, 0.1, 1, 1, 1] }
+                Anim { type: Anim.SpatialSpring }
             }
 
             Text {

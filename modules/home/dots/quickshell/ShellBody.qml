@@ -33,6 +33,8 @@ Scope {
 
     readonly property bool dropzoneOpen: root.activePanel === "dropzone"
     readonly property bool paletteOpen: root.activePanel === "palette"
+    readonly property bool morphPaletteOpen: root.paletteOpen && Prefs.launcherStyle === "morph"
+    readonly property bool centeredPaletteOpen: root.paletteOpen && Prefs.launcherStyle === "centered"
     readonly property bool drawerOpen: root.activePanel === "drawer"
     readonly property bool overviewOpen: root.activePanel === "overview"
     readonly property bool editOpen: root.activePanel === "edit"
@@ -44,8 +46,8 @@ Scope {
             dropzoneHold.restart();
     }
 
-    onPaletteOpenChanged: {
-        if (root.paletteOpen)
+    onCenteredPaletteOpenChanged: {
+        if (root.centeredPaletteOpen)
             paletteHold.stop();
         else if (paletteLoader.active)
             paletteHold.restart();
@@ -360,6 +362,15 @@ Scope {
         onReloadShellRequested: root.executePaletteAction("reload-shell")
     }
 
+    // === Bottom-Center Morphing Dock & Launcher (Always Visible / Smart Auto-Hide; 180Hz fullscreen safe) ===
+    MorphDockLauncher {
+        id: morphDockLauncher
+        open: root.morphPaletteOpen
+        onOpenLauncherRequested: root.togglePanel("palette")
+        onCloseRequested: root.closePanel("palette")
+        onActionTriggered: (act) => root.executePaletteAction(act)
+    }
+
     // === Native Quickshell Session Lock Screen & Background Daemons (always resident; unmapped when idle) ===
     LockScreen {
         id: lockScreen
@@ -398,10 +409,10 @@ Scope {
 
     LazyLoader {
         id: paletteLoader
-        activeAsync: root.paletteOpen || paletteHold.running
+        activeAsync: root.centeredPaletteOpen || paletteHold.running
 
         CommandPalette {
-            open: root.paletteOpen
+            open: root.centeredPaletteOpen
             onCloseRequested: root.closePanel("palette")
             onActionTriggered: (act) => root.executePaletteAction(act)
         }
@@ -743,6 +754,8 @@ Scope {
                 paletteLoaded: Theme.paletteLoaded,
                 boostEnabled: AudioService.boostEnabled,
                 launcherMode: Prefs.launcherMode,
+                launcherStyle: Prefs.launcherStyle,
+                dockMode: Prefs.dockMode,
                 widgetsEnabled: Prefs.widgetsEnabled,
                 cavaEnabled: Prefs.cavaEnabled
             });
