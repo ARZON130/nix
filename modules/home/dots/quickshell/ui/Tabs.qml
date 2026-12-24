@@ -18,7 +18,7 @@ Rectangle {
             if (root.tabs[i] && root.tabs[i].id === root.currentId)
                 return i;
         }
-        return 0;
+        return -1;
     }
     readonly property int tabSpacing: 3
     readonly property int innerW: Math.max(40, root.width - 6)
@@ -38,7 +38,8 @@ Rectangle {
         // Single sliding active pill with 180Hz spatial spring / jiggle
         Rectangle {
             id: activePill
-            x: root.activeIndex * (root.cellW + root.tabSpacing)
+            visible: root.activeIndex >= 0
+            x: Math.max(0, root.activeIndex) * (root.cellW + root.tabSpacing)
             y: 0
             width: root.cellW
             height: track.height

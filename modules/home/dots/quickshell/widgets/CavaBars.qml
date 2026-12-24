@@ -11,16 +11,22 @@ Item {
     property bool activeDemand: root.visible
 
     function syncDemand() {
-        if (root.activeDemand && Prefs.cavaEnabled)
+        if (root.activeDemand && root.visible && Prefs.cavaEnabled && !HyprService.screenLocked)
             CavaService.want(root.demandId, root.barCount);
         else
             CavaService.drop(root.demandId);
     }
 
+    onVisibleChanged: syncDemand()
     onActiveDemandChanged: syncDemand()
     onBarCountChanged: syncDemand()
     Component.onCompleted: syncDemand()
     Component.onDestruction: CavaService.drop(root.demandId)
+
+    Connections {
+        target: HyprService
+        function onScreenLockedChanged() { root.syncDemand(); }
+    }
 
     Connections {
         target: Prefs
@@ -29,7 +35,10 @@ Item {
 
     Connections {
         target: CavaService
-        function onLevelsChanged() { spectrum.requestPaint(); }
+        function onLevelsChanged() {
+            if (root.visible && root.activeDemand)
+                spectrum.requestPaint();
+        }
     }
 
     Connections {

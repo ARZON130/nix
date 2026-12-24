@@ -56,20 +56,20 @@ Rectangle {
         Anim { type: Anim.Jiggle }
     }
 
-    // Active pill-morph connector accent bar facing the anchored popup
+    // Active pill-morph connector accent bar facing the anchored popup.
+    // Uses explicit x/y (never toggling anchors.top/bottom with undefined) so Qt never stretches
+    // it across the pill height when barPosition/barStyle/barHeight changes.
     Rectangle {
-        visible: opacity > 0.01
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: Prefs.barBottom ? undefined : parent.bottom
-        anchors.top: Prefs.barBottom ? parent.top : undefined
-        anchors.bottomMargin: Prefs.barBottom ? 0 : 1
-        anchors.topMargin: Prefs.barBottom ? 1 : 0
+        id: activeConnector
+        visible: opacity > 0.01 && pill.height > 6
+        x: Math.round((pill.width - width) / 2)
+        y: Prefs.barBottom ? 1 : Math.max(0, pill.height - height - 1)
         width: pill.active ? Math.max(18, Math.round(pill.width * 0.42)) : 0
         height: 2
         radius: 1
         color: Theme.accent
         opacity: pill.active ? 0.92 : 0.0
-        z: 4
+        z: 2
 
         Behavior on width { Anim { type: Anim.SpatialSpring } }
         Behavior on opacity { Anim { type: Anim.FastEffects } }
@@ -129,6 +129,7 @@ Rectangle {
         implicitHeight: childrenRect.height
         width: implicitWidth
         height: implicitHeight
+        z: 3
     }
 
     StateLayer {
@@ -140,6 +141,7 @@ Rectangle {
         topRightRadius: pill.topRightRadius
         bottomLeftRadius: pill.bottomLeftRadius
         bottomRightRadius: pill.bottomRightRadius
+        z: 1
     }
 
     MouseArea {

@@ -111,7 +111,7 @@ Singleton {
         id: hwTimer
         interval: 2200
         repeat: true
-        running: root.ccOpen || (root.sysWidgetActive && !root.gamingQuiet)
+        running: !HyprService.screenLocked && (root.ccOpen || (root.sysWidgetActive && !root.gamingQuiet))
         onTriggered: {
             root.refreshHardware();
             if (root.ccOpen)
@@ -128,12 +128,12 @@ Singleton {
         onTriggered: root.refreshBluetooth()
     }
 
-    // Lightweight recording state monitor (throttled heavily when idle during fullscreen / Game Mode)
+    // Lightweight recording state monitor (throttled when idle/gaming; paused on LockScreen)
     Timer {
         id: recProbeTimer
-        interval: root.recOn ? 2500 : (root.gamingQuiet ? 15000 : 3000)
+        interval: root.recOn ? 2500 : (root.gamingQuiet ? 30000 : 8000)
         repeat: true
-        running: true
+        running: !HyprService.screenLocked
         onTriggered: root.refreshRecording()
     }
 

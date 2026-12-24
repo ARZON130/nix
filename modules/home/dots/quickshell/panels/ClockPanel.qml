@@ -34,6 +34,34 @@ PopupSurface {
         return (n < 10 ? "0" : "") + n;
     }
 
+    readonly property string greeting: {
+        const h = root.now.getHours();
+        if (h < 5) return "GOOD NIGHT";
+        if (h < 12) return "GOOD MORNING";
+        if (h < 18) return "GOOD AFTERNOON";
+        return "GOOD EVENING";
+    }
+    readonly property var solarInfo: WeatherService.solarProgress(root.now)
+    readonly property string safeSunrise: (WeatherService.sunriseStr && WeatherService.sunriseStr !== "") ? WeatherService.sunriseStr : "05:48"
+    readonly property string safeSunset: (WeatherService.sunsetStr && WeatherService.sunsetStr !== "") ? WeatherService.sunsetStr : "18:04"
+
+    function formattedClockMain(dt) {
+        let h = dt.getHours();
+        const m = pad2(dt.getMinutes());
+        if (Prefs.clock24h)
+            return pad2(h) + ":" + m;
+        h = h % 12;
+        if (h === 0) h = 12;
+        return pad2(h) + ":" + m;
+    }
+
+    function formattedClockSuffix(dt) {
+        const s = ":" + pad2(dt.getSeconds());
+        if (Prefs.clock24h)
+            return s;
+        return s + (dt.getHours() >= 12 ? " PM" : " AM");
+    }
+
     function formattedClock(dt) {
         let h = dt.getHours();
         const m = pad2(dt.getMinutes());
@@ -176,128 +204,355 @@ PopupSurface {
                 width: parent.width
                 spacing: 10
 
-                // Hero Clock Card
-                Card {
+                // === HERO CARD: GREETING + CLOCK + WEATHER + ANIMATED SOLAR ARC ===
+                Rectangle {
+                    id: solarHeroCard
                     width: parent.width
-                    padX: 14
-                    padY: 14
+                    height: 158
+                    radius: Theme.radius
+                    color: Theme.bgTile
+                    border.width: 1
+                    border.color: Theme.borderSoft
+                    clip: true
 
-                    Column {
-                        width: parent.width
-                        spacing: 3
+                    property real animFrac: 0.04
+                    readonly property real targetFrac: Math.round(Math.max(0.03, Math.min(0.97, root.solarInfo.frac)) * 1000) / 1000
+                    readonly property bool isDayPhase: root.solarInfo.isDay
+                    readonly property color phaseColor: isDayPhase ? Theme.accent : Theme.secondary
 
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.formattedClock(root.now)
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 32
-                            font.weight: Font.Bold
-                            color: Theme.text
-                        }
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.formattedDate(root.now)
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            color: Theme.accent
+                    Connections {
+                        target: root
+                        function onOpenChanged() {
+                            if (root.open) {
+                                solarHeroCard.animFrac = Prefs.animSpeed === "off" ? solarHeroCard.targetFrac : 0.04;
+                                if (Prefs.animSpeed !== "off")
+                                    solarRevealTimer.restart();
+                            } else {
+                                solarRevealTimer.stop();
+                            }
                         }
                     }
-                }
 
-                // Open-Meteo Local Weather Card
-                Card {
-                    width: parent.width
-                    padX: 13
-                    padY: 11
+                    onTargetFracChanged: {
+                        if (root.open && !solarRevealTimer.running && Math.abs(solarHeroCard.targetFrac - solarHeroCard.animFrac) >= 0.002)
+                            solarHeroCard.animFrac = solarHeroCard.targetFrac;
+                    }
 
-                    Column {
-                        width: parent.width
-                        spacing: 10
+                    Component.onCompleted: solarHeroCard.animFrac = solarHeroCard.targetFrac
 
-                        Row {
-                            width: parent.width
-                            spacing: 8
+                    Timer {
+                        id: solarRevealTimer
+                        interval: 90
+                        repeat: false
+                        onTriggered: {
+                            if (root.open)
+                                solarHeroCard.animFrac = solarHeroCard.targetFrac;
+                        }
+                    }
 
-                            Icon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "󰍎"
-                                size: 13
-                                color: Theme.accent
-                            }
+                    Behavior on animFrac {
+                        enabled: root.open && Prefs.animSpeed !== "off"
+                        Anim { type: Anim.SpatialSpring }
+                    }
+
+                    // Subtle top specular sheen
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        y: 1
+                        height: 1
+                        color: Theme.alpha(Theme.text, 0.08)
+                    }
+
+                    // Top info row: Left (Greeting + Clock + Full Date) | Right (Weather + City + Sun times)
+                    Item {
+                        id: heroTopRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        anchors.topMargin: 12
+                        height: 80
+
+                        // Left column: Greeting -> Clock -> Full date (zero overlap)
+                        Column {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            width: Math.max(130, Math.round(parent.width * 0.54))
+                            spacing: 4
 
                             Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 78
-                                text: Prefs.weatherCity + (WeatherService.updatedAt ? (" · " + WeatherService.updatedAt) : "")
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                color: Theme.subtext
-                                elide: Text.ElideRight
-                            }
-
-                            Chip {
-                                anchors.verticalCenter: parent.verticalCenter
-                                icon: "󰑐"
-                                chipHeight: 22
-                                padX: 7
-                                onClicked: WeatherService.refreshWeather()
-                            }
-                        }
-
-                        Row {
-                            width: parent.width
-                            spacing: 12
-
-                            Icon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: WeatherService.icon
-                                size: 36
+                                text: root.greeting
+                                font.family: Theme.fontSans
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                font.letterSpacing: 1.1
                                 color: Theme.accent
                             }
 
-                            Column {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 130
-                                spacing: 2
+                            Row {
+                                spacing: 4
 
                                 Text {
-                                    text: WeatherService.loaded ? WeatherService.formatTemp(WeatherService.tempC) : (WeatherService.errorMsg || (Prefs.weatherUnit === "f" ? "--°F" : "--°C"))
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 24
+                                    id: heroTimeMain
+                                    text: root.formattedClockMain(root.now)
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 26
                                     font.weight: Font.Bold
                                     color: Theme.text
                                 }
 
                                 Text {
-                                    text: WeatherService.condition
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 12
+                                    anchors.baseline: heroTimeMain.baseline
+                                    text: root.formattedClockSuffix(root.now)
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
                                     color: Theme.subtext
                                 }
                             }
 
-                            Column {
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 2
+                            Text {
+                                width: parent.width
+                                text: root.formattedDate(root.now)
+                                font.family: Theme.fontSans
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: Theme.inkMuted
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        // Right column: Weather icon + Temp + Condition/City + Sunrise/Sunset
+                        Column {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            width: Math.max(120, Math.round(parent.width * 0.45))
+                            spacing: 3
+
+                            Row {
+                                anchors.right: parent.right
+                                spacing: 6
+
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: WeatherService.icon
+                                    size: 20
+                                    color: Theme.accent
+                                }
 
                                 Text {
-                                    horizontalAlignment: Text.AlignRight
-                                    text: WeatherService.loaded ? ("↑" + WeatherService.tempNum(WeatherService.todayHigh) + "° ↓" + WeatherService.tempNum(WeatherService.todayLow) + "°") : ""
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: WeatherService.loaded
+                                        ? WeatherService.formatTemp(WeatherService.tempC)
+                                        : (Prefs.weatherUnit === "f" ? "--°F" : "--°C")
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 20
+                                    font.weight: Font.Bold
                                     color: Theme.text
                                 }
 
-                                Text {
-                                    horizontalAlignment: Text.AlignRight
-                                    text: WeatherService.loaded ? ("󰖎 " + WeatherService.humidity + "% · " + WeatherService.windKmh + "km/h") : ""
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 10
-                                    color: Theme.subtext
+                                Chip {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    icon: "󰑐"
+                                    iconSize: 10
+                                    chipHeight: 20
+                                    padX: 5
+                                    onClicked: WeatherService.refreshWeather()
                                 }
+                            }
+
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignRight
+                                text: WeatherService.condition + " · " + Prefs.weatherCity
+                                font.family: Theme.fontSans
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                                color: Theme.subtext
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignRight
+                                text: "☀ " + root.safeSunrise + " · ☾ " + root.safeSunset
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                color: Theme.inkFaint
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    // Bottom Band: Animated Solar Horizon Arc (static at rest -> 0% idle CPU)
+                    Item {
+                        id: solarArcBand
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 56
+
+                        readonly property real padX: 18
+                        readonly property real span: Math.max(10, width - padX * 2)
+                        readonly property real baseY: height - 10
+                        readonly property real arcH: height - 22
+                        readonly property real orbX: padX + span * solarHeroCard.animFrac
+                        readonly property real orbY: baseY - Math.sin(solarHeroCard.animFrac * Math.PI) * arcH
+
+                        Canvas {
+                            id: solarArcCanvas
+                            anchors.fill: parent
+                            readonly property real frac: solarHeroCard.animFrac
+                            readonly property color phaseCol: solarHeroCard.phaseColor
+
+                            onFracChanged: if (root.open && visible) requestPaint()
+                            onPhaseColChanged: if (visible) requestPaint()
+                            onWidthChanged: if (visible) requestPaint()
+                            onVisibleChanged: if (visible) requestPaint()
+
+                            Connections {
+                                target: Theme
+                                function onRecoloured() { solarArcCanvas.requestPaint(); }
+                            }
+
+                            function rgba(c, a) {
+                                return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + a + ")";
+                            }
+
+                            onPaint: {
+                                const ctx = getContext("2d");
+                                ctx.reset();
+                                const w = width;
+                                const h = height;
+                                if (w <= 16 || h <= 12)
+                                    return;
+
+                                const padX = solarArcBand.padX;
+                                const span = solarArcBand.span;
+                                const baseY = solarArcBand.baseY;
+                                const arcH = solarArcBand.arcH;
+                                const steps = 56;
+                                const curU = Math.max(0.02, Math.min(0.98, solarArcCanvas.frac));
+
+                                function arcY(u) {
+                                    return baseY - Math.sin(u * Math.PI) * arcH;
+                                }
+
+                                // Soft gradient fill under elapsed arc
+                                const grad = ctx.createLinearGradient(0, baseY - arcH, 0, h);
+                                grad.addColorStop(0, solarArcCanvas.rgba(solarArcCanvas.phaseCol, 0.24));
+                                grad.addColorStop(1, solarArcCanvas.rgba(solarArcCanvas.phaseCol, 0.02));
+                                ctx.beginPath();
+                                ctx.moveTo(padX, h);
+                                for (let i = 0; i <= steps; i++) {
+                                    const u = (i / steps) * curU;
+                                    ctx.lineTo(padX + span * u, arcY(u));
+                                }
+                                ctx.lineTo(padX + span * curU, h);
+                                ctx.closePath();
+                                ctx.fillStyle = grad;
+                                ctx.fill();
+
+                                // Subtle horizon baseline
+                                ctx.beginPath();
+                                ctx.strokeStyle = solarArcCanvas.rgba(Theme.border, 0.35);
+                                ctx.lineWidth = 1;
+                                ctx.moveTo(padX, baseY);
+                                ctx.lineTo(padX + span, baseY);
+                                ctx.stroke();
+
+                                // Remaining dashed arc
+                                ctx.beginPath();
+                                ctx.strokeStyle = solarArcCanvas.rgba(Theme.subtext, 0.30);
+                                ctx.lineWidth = 1.5;
+                                if (typeof ctx.setLineDash === "function")
+                                    ctx.setLineDash([4, 4]);
+                                for (let j = 0; j <= steps; j++) {
+                                    const u = curU + (1 - curU) * (j / steps);
+                                    const x = padX + span * u;
+                                    const y = arcY(u);
+                                    if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                                }
+                                ctx.stroke();
+                                if (typeof ctx.setLineDash === "function")
+                                    ctx.setLineDash([]);
+
+                                // Elapsed solid curve
+                                ctx.beginPath();
+                                ctx.strokeStyle = solarArcCanvas.rgba(solarArcCanvas.phaseCol, 0.92);
+                                ctx.lineWidth = 2.2;
+                                ctx.lineCap = "round";
+                                for (let k = 0; k <= steps; k++) {
+                                    const u = (k / steps) * curU;
+                                    const x = padX + span * u;
+                                    const y = arcY(u);
+                                    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                                }
+                                ctx.stroke();
+                            }
+                        }
+
+                        // GPU-rendered glowing Sun / Moon orb gliding smoothly along the arc
+                        Rectangle {
+                            x: solarArcBand.orbX - width / 2
+                            y: solarArcBand.orbY - height / 2
+                            width: 24
+                            height: 24
+                            radius: 12
+                            color: Theme.alpha(solarHeroCard.phaseColor, 0.24)
+                        }
+                        Rectangle {
+                            x: solarArcBand.orbX - width / 2
+                            y: solarArcBand.orbY - height / 2
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: solarHeroCard.phaseColor
+                            border.width: 2
+                            border.color: Theme.surface
+                        }
+                    }
+                }
+
+                // === COMPACT 3-DAY FORECAST & DETAILS CARD ===
+                Card {
+                    width: parent.width
+                    padX: 12
+                    padY: 10
+
+                    Column {
+                        width: parent.width
+                        spacing: 8
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "FORECAST"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                color: Theme.subtext
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: WeatherService.loaded
+                                    ? ("↑" + WeatherService.tempNum(WeatherService.todayHigh) + "° ↓" + WeatherService.tempNum(WeatherService.todayLow) + "° · 󰖎 " + WeatherService.humidity + "% · " + WeatherService.windKmh + "km/h")
+                                    : (WeatherService.errorMsg || "Loading...")
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                                color: Theme.subtext
                             }
                         }
 
@@ -313,7 +568,7 @@ PopupSurface {
                                 Rectangle {
                                     required property var modelData
                                     width: Math.floor((parent.width - 12) / 3)
-                                    height: 54
+                                    height: 52
                                     radius: Theme.radiusSm
                                     color: Theme.alpha(Theme.surfaceLow, 0.72)
                                     border.width: 1

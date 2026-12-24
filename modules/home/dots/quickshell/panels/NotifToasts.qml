@@ -180,17 +180,34 @@ Variants {
                             color: Theme.alpha(Theme.text, 0.09)
                         }
 
-                        // Rounded floating vertical urgency pill bar (inset cleanly inside left edge)
+                        // Prominent left vertical urgency accent pill bar (cleanly spaced from text & bottom timeout bar)
                         Rectangle {
+                            id: leftAccentBar
                             anchors.left: parent.left
-                            anchors.leftMargin: 7
+                            anchors.leftMargin: 8
                             anchors.top: parent.top
-                            anchors.topMargin: 13
+                            anchors.topMargin: 12
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: toastSlot.hasTimeout ? 15 : 13
+                            anchors.bottomMargin: toastSlot.hasTimeout ? 15 : 12
                             width: 4
                             radius: 2
                             color: toastSlot.accentCol
+                            z: 2
+                        }
+
+                        // Subtle ambient glow along the left accent bar clipped cleanly inside card corners
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 1
+                            anchors.top: parent.top
+                            anchors.topMargin: 1
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: toastSlot.hasTimeout ? 11 : 1
+                            width: 24
+                            topLeftRadius: Math.max(0, card.radius - 1)
+                            bottomLeftRadius: toastSlot.hasTimeout ? 0 : Math.max(0, card.radius - 1)
+                            color: Theme.alpha(toastSlot.accentCol, toastSlot.modelData.critical ? 0.14 : 0.08)
+                            z: 0
                         }
 
                         // Right-click anywhere on toast dismisses smoothly
@@ -205,10 +222,11 @@ Variants {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.leftMargin: 20
+                            anchors.leftMargin: 22
                             anchors.rightMargin: 14
                             anchors.topMargin: 14
                             spacing: 6
+                            z: 1
 
                             // Header: discreet app badge + close circle button
                             Item {
@@ -360,10 +378,11 @@ Variants {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            anchors.bottomMargin: 4
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            anchors.bottomMargin: 5
                             height: 3
+                            z: 2
 
                             Rectangle {
                                 anchors.fill: parent

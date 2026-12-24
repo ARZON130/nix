@@ -209,7 +209,7 @@ Singleton {
         id: weatherTimer
         interval: 30 * 60 * 1000
         repeat: true
-        running: true
+        running: !HyprService.screenLocked && !HardwareService.gameMode
         onTriggered: root.refreshWeather()
     }
 

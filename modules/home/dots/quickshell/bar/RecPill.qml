@@ -29,25 +29,15 @@ Item {
     visible: opacity > 0.01 || implicitWidth > 0.5
 
     Behavior on implicitWidth {
-        NumberAnimation {
-            duration: root.active ? Theme.animEnter : Theme.animExit
-            easing.type: Easing.Bezier
-            easing.bezierCurve: root.active ? Theme.curveEnter : Theme.curveExit
-        }
+        Anim { type: root.active ? Anim.SpatialSpring : Anim.FastEffects; duration: root.active ? Theme.durSpatialSpring : Theme.animExit }
     }
 
     Behavior on opacity {
-        NumberAnimation {
-            duration: root.active ? Theme.animNormal : Theme.animFast
-            easing.type: Easing.OutCubic
-        }
+        Anim { type: Anim.FastEffects }
     }
 
     Behavior on scale {
-        NumberAnimation {
-            duration: root.active ? Theme.animNormal : Theme.animExit
-            easing.type: Easing.OutCubic
-        }
+        Anim { type: root.active ? Anim.PopIn : Anim.FastEffects }
     }
 
     Rectangle {
@@ -78,12 +68,16 @@ Item {
         border.color: ma.containsMouse
             ? Theme.error
             : Theme.alpha(Theme.error, 0.62)
+        scale: ma.pressed ? 0.94 : (ma.containsMouse ? 1.04 : 1.0)
 
         Behavior on color {
             ColorAnimation { duration: 150 }
         }
         Behavior on border.color {
             ColorAnimation { duration: 150 }
+        }
+        Behavior on scale {
+            Anim { type: Anim.Jiggle }
         }
 
         Row {
@@ -101,7 +95,7 @@ Item {
                 color: Theme.error
 
                 SequentialAnimation on opacity {
-                    running: root.active && root.visible && !HyprService.activeFullscreen
+                    running: root.active && root.visible && !HyprService.activeFullscreen && !HardwareService.gameMode && !HyprService.screenLocked
                     loops: Animation.Infinite
                     onRunningChanged: {
                         if (!running)

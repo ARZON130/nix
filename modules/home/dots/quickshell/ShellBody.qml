@@ -33,11 +33,27 @@ Scope {
 
     readonly property bool dropzoneOpen: root.activePanel === "dropzone"
     readonly property bool paletteOpen: root.activePanel === "palette"
-    readonly property bool morphPaletteOpen: root.paletteOpen && Prefs.launcherStyle === "morph"
-    readonly property bool centeredPaletteOpen: root.paletteOpen && Prefs.launcherStyle === "centered"
+    readonly property bool useMorphExperience: Prefs.launcherMode !== "rofi" && Prefs.launcherStyle === "morph"
+    readonly property bool morphPaletteOpen: root.paletteOpen && root.useMorphExperience
+    readonly property bool morphWallpaperOpen: root.activePanel === "wallpaper" && root.useMorphExperience
+    readonly property string morphMode: root.morphPaletteOpen ? "launcher"
+        : (root.morphWallpaperOpen ? "wallpaper" : "dock")
+    readonly property bool centeredPaletteOpen: root.paletteOpen && Prefs.launcherMode !== "rofi" && Prefs.launcherStyle === "centered"
     readonly property bool drawerOpen: root.activePanel === "drawer"
     readonly property bool overviewOpen: root.activePanel === "overview"
     readonly property bool editOpen: root.activePanel === "edit"
+
+    Connections {
+        target: Prefs
+        function onLauncherModeChanged() {
+            if (root.activePanel === "drawer" || root.activePanel === "palette" || root.activePanel === "wallpaper")
+                root.activePanel = "";
+        }
+        function onLauncherStyleChanged() {
+            if (root.activePanel === "drawer" || root.activePanel === "palette" || root.activePanel === "wallpaper")
+                root.activePanel = "";
+        }
+    }
 
     onDropzoneOpenChanged: {
         if (root.dropzoneOpen)
@@ -175,8 +191,17 @@ Scope {
         lockScreen.beginLock(anchor);
     }
 
-    function openDrawerMode(mode) {
-        if (root.activePanel === "drawer") {
+    function openWallpaperPicker(toggle) {
+        if (root.useMorphExperience) {
+            if (toggle && root.activePanel === "wallpaper") {
+                root.activePanel = "";
+                return;
+            }
+            root.hubOpen = false;
+            root.activePanel = "wallpaper";
+            return;
+        }
+        if (toggle && root.activePanel === "drawer") {
             root.activePanel = "";
             return;
         }
@@ -184,17 +209,23 @@ Scope {
         root.activePanel = "drawer";
     }
 
+    function openDrawerMode(mode) {
+        if (mode === "wallpapers") {
+            root.openWallpaperPicker(true);
+            return;
+        }
+        root.triggerLauncher();
+    }
+
     function triggerLauncher() {
-        if (Prefs.launcherMode === "command-palette") {
-            root.togglePanel("palette");
+        if (Prefs.launcherMode === "rofi") {
+            root.closeAllPanels();
+            Quickshell.execDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/launcher.rasi"]);
             return;
         }
-        if (Prefs.launcherMode === "dock-drawer") {
-            root.openDrawerMode("apps");
-            return;
-        }
-        root.closeAllPanels();
-        Quickshell.execDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/launcher.rasi"]);
+        if (root.activePanel === "drawer")
+            root.activePanel = "";
+        root.togglePanel("palette");
     }
 
     function executePaletteAction(actionId) {
@@ -215,7 +246,7 @@ Scope {
             root.openPanel("dropzone");
             break;
         case "wallpapers":
-            root.openPanel("drawer");
+            root.openWallpaperPicker(false);
             break;
         case "hub":
             root.closeAllPanels();
@@ -362,12 +393,17 @@ Scope {
         onReloadShellRequested: root.executePaletteAction("reload-shell")
     }
 
-    // === Bottom-Center Morphing Dock & Launcher (Always Visible / Smart Auto-Hide; 180Hz fullscreen safe) ===
+    // === Bottom-Center Unified Morphing Dock, Launcher & Wallpaper Picker (180Hz fullscreen safe) ===
     MorphDockLauncher {
         id: morphDockLauncher
-        open: root.morphPaletteOpen
-        onOpenLauncherRequested: root.togglePanel("palette")
-        onCloseRequested: root.closePanel("palette")
+        activeExperience: root.useMorphExperience
+        mode: root.morphMode
+        onOpenLauncherRequested: root.openPanel("palette")
+        onOpenWallpaperRequested: root.openWallpaperPicker(false)
+        onCloseRequested: {
+            if (root.activePanel === "palette" || root.activePanel === "wallpaper")
+                root.activePanel = "";
+        }
         onActionTriggered: (act) => root.executePaletteAction(act)
     }
 
@@ -484,7 +520,10 @@ Scope {
                 if (root.hubPage !== page)
                     root.hubPage = page;
             }
-            onOpenDrawer: (m) => root.openDrawerMode(m)
+            onOpenDrawer: (m) => {
+                root.hubOpen = false;
+                root.openDrawerMode(m);
+            }
             onOpenOverview: root.openPanel("overview")
             onOpenEditMode: root.openPanel("edit")
             onOpenShotOverlay: root.requestShot("begin")
@@ -640,16 +679,14 @@ Scope {
 
         function toggle(): void { root.triggerLauncher(); }
         function open(): void {
-            if (Prefs.launcherMode === "command-palette")
-                root.openPanel("palette");
-            else if (Prefs.launcherMode === "dock-drawer")
-                root.openPanel("drawer");
-            else
+            if (Prefs.launcherMode === "rofi")
                 root.triggerLauncher();
+            else
+                root.openPanel("palette");
         }
         function palette(): void { root.togglePanel("palette"); }
         function close(): void {
-            if (root.activePanel === "palette" || root.activePanel === "drawer")
+            if (root.activePanel === "palette" || root.activePanel === "wallpaper" || root.activePanel === "drawer")
                 root.closeAllPanels();
         }
     }
@@ -657,9 +694,12 @@ Scope {
     IpcHandler {
         target: "wallpaper"
 
-        function toggle(): void { root.openDrawerMode("wallpapers"); }
-        function open(): void { root.activePanel = "drawer"; }
-        function close(): void { if (root.activePanel === "drawer") root.closeAllPanels(); }
+        function toggle(): void { root.openWallpaperPicker(true); }
+        function open(): void { root.openWallpaperPicker(false); }
+        function close(): void {
+            if (root.activePanel === "wallpaper" || root.activePanel === "drawer")
+                root.closeAllPanels();
+        }
     }
 
     IpcHandler {
@@ -707,7 +747,12 @@ Scope {
             root.closeAllPanels();
             const map = {
                 "appearance": "appearance",
-                "launcher": "appearance",
+                "theme": "appearance",
+                "motion": "motion",
+                "animations": "motion",
+                "launcher": "motion",
+                "dock": "motion",
+                "lock": "motion",
                 "bar": "bar",
                 "widgets": "widgets",
                 "weather": "widgets",
@@ -755,7 +800,7 @@ Scope {
                 boostEnabled: AudioService.boostEnabled,
                 launcherMode: Prefs.launcherMode,
                 launcherStyle: Prefs.launcherStyle,
-                dockMode: Prefs.dockMode,
+                dockPillMode: Prefs.dockPillMode,
                 widgetsEnabled: Prefs.widgetsEnabled,
                 cavaEnabled: Prefs.cavaEnabled
             });

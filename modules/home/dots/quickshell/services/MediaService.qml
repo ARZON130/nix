@@ -117,13 +117,13 @@ Singleton {
         }
     }
 
-    // Fast 1s playback ticker while playing/open; throttled heavily during fullscreen/Game Mode
-    readonly property bool gamingQuiet: (HyprService.activeFullscreen || HardwareService.gameMode) && !root.panelOpen
+    // Fast 1s playback ticker while playing/open; heavily throttled during fullscreen/Game Mode; paused on LockScreen if media hidden
+    readonly property bool gamingQuiet: ((Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || HardwareService.gameMode) && !root.panelOpen
     Timer {
         id: playbackTimer
-        interval: root.gamingQuiet ? 6000 : ((root.playing || root.panelOpen) ? 1000 : 4000)
+        interval: root.gamingQuiet ? 10000 : ((root.playing || root.panelOpen) ? 1000 : 4500)
         repeat: true
-        running: true
+        running: !HyprService.screenLocked || Prefs.lockShowMedia
         onTriggered: root.refreshPlayback()
     }
 

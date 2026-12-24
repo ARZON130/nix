@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
@@ -7,32 +8,56 @@ import "../ui"
 import "../launcher"
 import "../services"
 
-// Material 3 Glass Bottom-Center Morphing Dock & Hybrid Vertical Launcher.
-// - Collapsed: floating bottom-center dock pill with App Drawer button + pinned apps & open windows.
-// - Expanded (Super+Space or Drawer click): morphs smoothly upward into a ~440x540 vertical launcher
-//   with scrollable results above and the search input anchored at the bottom where the pill sat.
-// - Modes: "visible" (always visible outside fullscreen) | "smart" (auto-hides when workspace has windows,
-//   exposing a 4px bottom-center peek trigger outside fullscreen).
+// Material 3 Glass Bottom-Center Unified Morphing Dock, Launcher & Wallpaper Picker.
+// Single continuous bottom surface with GPU external ConcaveCorner wings morphing across 3 states:
+// - "dock":      floating/flush bottom dock pill (App Drawer + Wallpapers + pinned/open apps).
+// - "launcher":  ~440x540 vertical launcher with filter tabs & bottom-anchored search bar.
+// - "wallpaper": wide bottom wallpaper drawer (~960x336) with left vertical rail (Carousel | Grid),
+//                centered fluid Carousel / scrollable Grid, metadata & bottom filter bar.
 // - 180Hz protection: completely unmapped with empty mask under true fullscreen windows.
 PanelWindow {
     id: root
 
-    property bool open: false
+    // Unified 3-state mode: "dock" | "launcher" | "wallpaper"
+    property string mode: "dock"
+    property bool activeExperience: true
+    readonly property bool open: root.mode !== "dock"
 
     signal openLauncherRequested()
+    signal openWallpaperRequested()
     signal closeRequested()
     signal actionTriggered(string actionId)
 
     property int selectedIndex: 0
     property string armedConfirmId: ""
     property string toastText: ""
-    property bool peekHover: false
+    property bool dockRevealed: false
+
+    // Unified Wallpaper Picker state
+    property string wpQuery: ""
+    property int wpSelectedIndex: 0
+    readonly property string wpViewMode: Prefs.wallpaperViewMode === "grid" ? "grid" : "carousel"
+    readonly property var wpFiltered: {
+        const list = WallpaperService.wallpapers || [];
+        const q = root.wpQuery.trim().toLowerCase();
+        if (!q)
+            return list;
+        return list.filter((w) => String(w.name || "").toLowerCase().indexOf(q) !== -1);
+    }
+    readonly property var wpCurrentItem: (root.wpFiltered.length > 0)
+        ? root.wpFiltered[Math.max(0, Math.min(root.wpFiltered.length - 1, root.wpSelectedIndex))]
+        : null
 
     // Hover tooltip state for collapsed dock pill
     property bool tooltipVisible: false
     property string tooltipTitle: ""
     property string tooltipSub: ""
     property int tooltipCenterX: 0
+
+    readonly property var wpModeModel: [
+        { id: "carousel", label: "Carousel", icon: "󰕬" },
+        { id: "grid",     label: "Grid",     icon: "󰕰" }
+    ]
 
     readonly property var filterModel: [
         { id: "all",     label: "All",     icon: "󰍉" },
@@ -68,22 +93,28 @@ PanelWindow {
     readonly property int viewW: root.width > 0 ? Math.round(root.width) : root.screenW
     readonly property int viewH: root.height > 0 ? Math.round(root.height) : root.screenH
 
-    readonly property bool expanded: root.open
-    readonly property bool smartMode: Prefs.dockMode === "smart"
-    readonly property int myWorkspaceId: HyprService.workspaceOnScreen(root.screenName)
-    readonly property bool workspaceHasWindows: HyprService.clientsOnWorkspace(root.myWorkspaceId).length > 0
-    // 180Hz protection: under true fullscreen on this monitor (when launcher is closed), unmap & clear mask
+    readonly property bool expanded: root.mode !== "dock"
+    readonly property bool launcherActive: root.mode === "launcher"
+    readonly property bool wallpaperActive: root.mode === "wallpaper"
+    readonly property bool smartMode: Prefs.dockPillMode !== "always"
+    // 180Hz protection: under true fullscreen on this monitor (when closed), unmap & clear mask
     readonly property bool underFullscreen: HyprService.fullscreenOnScreen(root.screenName) && !root.expanded
-    readonly property bool dockHidden: !root.expanded && root.smartMode && root.workspaceHasWindows && !root.peekHover && !peekHoldTimer.running
+    readonly property bool dockHidden: !root.expanded && root.smartMode && !root.dockRevealed
     // Flush bottom-edge docking with external concave wings when top bar is active
     readonly property bool dockedToBottom: !Prefs.barBottom
-    readonly property int concaveSize: root.dockedToBottom ? (root.expanded ? 20 : 16) : 0
+    readonly property int concaveSize: root.dockedToBottom ? (root.wallpaperActive ? 22 : (root.expanded ? 20 : 16)) : 0
 
     readonly property int baseBottomMargin: Prefs.barBottom ? (Prefs.barHeight + Prefs.effectiveTopMargin + 10) : 0
     readonly property int collapsedH: 54
     readonly property int collapsedW: Math.max(112, Math.min(root.viewW - 40, Math.round(dockRow.implicitWidth) + 20))
     readonly property int expandedW: Math.min(440, Math.max(340, root.viewW - 32))
     readonly property int expandedH: Math.min(540, Math.max(360, root.viewH - Prefs.barHeight - 52))
+    readonly property int wallpaperW: Math.min(1020, Math.max(740, root.viewW - 48))
+    readonly property int wallpaperH: root.wpViewMode === "grid"
+        ? Math.min(368, Math.max(332, Math.round(root.viewH * 0.34)))
+        : Math.min(338, Math.max(314, Math.round(root.viewH * 0.31)))
+    readonly property int targetCardW: root.wallpaperActive ? root.wallpaperW : (root.launcherActive ? root.expandedW : root.collapsedW)
+    readonly property int targetCardH: root.wallpaperActive ? root.wallpaperH : (root.launcherActive ? root.expandedH : root.collapsedH)
     property int _lastFilterIdx: 0
     property int _filterSlideDir: 1
 
@@ -363,20 +394,135 @@ PanelWindow {
         return "↵ Open";
     }
 
-    onOpenChanged: {
-        if (root.open) {
-            root.tooltipVisible = false;
+    function moveWpSelection(delta) {
+        const n = root.wpFiltered.length;
+        if (n <= 0)
+            return;
+        root.wpSelectedIndex = (root.wpSelectedIndex + delta + n) % n;
+        if (root.wpViewMode === "carousel")
+            wpCarousel.positionViewAtIndex(root.wpSelectedIndex, ListView.Center);
+        else
+            wpGrid.positionViewAtIndex(root.wpSelectedIndex, GridView.Contain);
+    }
+
+    function applySelectedWallpaper() {
+        const it = root.wpCurrentItem;
+        if (it && it.path)
+            WallpaperService.apply(it.path);
+    }
+
+    function applyRandomWallpaper() {
+        const list = root.wpFiltered;
+        if (!list || list.length === 0)
+            return;
+        let idx = Math.floor(Math.random() * list.length);
+        if (list.length > 1 && list[idx].path === WallpaperService.activePath)
+            idx = (idx + 1) % list.length;
+        root.wpSelectedIndex = idx;
+        if (root.wpViewMode === "carousel")
+            wpCarousel.positionViewAtIndex(idx, ListView.Center);
+        else
+            wpGrid.positionViewAtIndex(idx, GridView.Contain);
+        WallpaperService.apply(list[idx].path);
+    }
+
+    function syncActiveWallpaperSelection() {
+        const list = root.wpFiltered;
+        if (!list || list.length === 0) {
+            root.wpSelectedIndex = 0;
+            return;
+        }
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].path === WallpaperService.activePath) {
+                root.wpSelectedIndex = i;
+                Qt.callLater(function() {
+                    if (root.wpViewMode === "carousel")
+                        wpCarousel.positionViewAtIndex(root.wpSelectedIndex, ListView.Center);
+                    else
+                        wpGrid.positionViewAtIndex(root.wpSelectedIndex, GridView.Contain);
+                });
+                return;
+            }
+        }
+        root.wpSelectedIndex = Math.max(0, Math.min(list.length - 1, root.wpSelectedIndex));
+    }
+
+    onWpQueryChanged: root.wpSelectedIndex = 0
+
+    onModeChanged: {
+        root.tooltipVisible = false;
+        if (root.mode === "launcher") {
             root.armedConfirmId = "";
             root.toastText = "";
             root.selectedIndex = 0;
             dispatcher.filterTab = "all";
             searchInput.text = "";
+            wpSearchInput.focus = false;
+            focusTimer.restart();
+        } else if (root.mode === "wallpaper") {
+            root.armedConfirmId = "";
+            root.toastText = "";
+            root.wpQuery = "";
+            wpSearchInput.text = "";
+            searchInput.focus = false;
+            WallpaperService.refresh();
+            root.syncActiveWallpaperSelection();
             focusTimer.restart();
         } else {
             focusTimer.stop();
             root.armedConfirmId = "";
             root.toastText = "";
             searchInput.focus = false;
+            wpSearchInput.focus = false;
+            if (root.smartMode) {
+                peekHoldTimer.stop();
+                root.dockRevealed = dockHoverHandler.hovered || peekEdgeHover.hovered;
+            }
+        }
+    }
+
+    onUnderFullscreenChanged: {
+        if (root.underFullscreen) {
+            peekHoldTimer.stop();
+            root.dockRevealed = false;
+            root.tooltipVisible = false;
+        }
+    }
+
+    onScreenNameChanged: {
+        peekHoldTimer.stop();
+        root.dockRevealed = false;
+        root.tooltipVisible = false;
+    }
+
+    onActiveExperienceChanged: {
+        if (!root.activeExperience) {
+            peekHoldTimer.stop();
+            root.dockRevealed = false;
+            root.tooltipVisible = false;
+        }
+    }
+
+    Connections {
+        target: HyprService
+        function onScreenLockedChanged() {
+            if (HyprService.screenLocked) {
+                peekHoldTimer.stop();
+                root.dockRevealed = false;
+                root.tooltipVisible = false;
+            }
+        }
+    }
+
+    Connections {
+        target: Prefs
+        function onDockPillModeChanged() {
+            peekHoldTimer.stop();
+            if (Prefs.dockPillMode === "always") {
+                root.dockRevealed = false;
+            } else if (!root.expanded) {
+                root.dockRevealed = dockHoverHandler.hovered || peekEdgeHover.hovered;
+            }
         }
     }
 
@@ -388,7 +534,7 @@ PanelWindow {
 
     LauncherDispatcher {
         id: dispatcher
-        active: root.expanded
+        active: root.launcherActive
         showRestDashboard: false
         query: searchInput.text
         onRequestClose: root.closeRequested()
@@ -405,8 +551,10 @@ PanelWindow {
         interval: 35
         repeat: false
         onTriggered: {
-            if (root.expanded)
+            if (root.launcherActive)
                 searchInput.forceActiveFocus();
+            else if (root.wallpaperActive)
+                wpSearchInput.forceActiveFocus();
         }
     }
 
@@ -419,8 +567,12 @@ PanelWindow {
 
     Timer {
         id: peekHoldTimer
-        interval: 380
+        interval: 450
         repeat: false
+        onTriggered: {
+            if (!peekEdgeHover.hovered && !dockHoverHandler.hovered)
+                root.dockRevealed = false;
+        }
     }
 
     Binding {
@@ -430,8 +582,8 @@ PanelWindow {
         when: root.targetScreenObj !== null
     }
 
-    // Completely unmapped under real fullscreen to preserve 180Hz direct_scanout
-    visible: !root.underFullscreen
+    // Completely unmapped under real fullscreen or when another launcher experience is active
+    visible: root.activeExperience && !root.underFullscreen
     color: "transparent"
 
     WlrLayershell.namespace: "arzon-qs-launcher"
@@ -473,13 +625,13 @@ PanelWindow {
     }
 
     mask: {
-        if (root.underFullscreen)
+        if (!root.activeExperience || root.underFullscreen)
             return emptyRegion;
         if (root.expanded)
             return fullScreenRegion;
         if (root.dockHidden)
             return peekStripRegion;
-        return root.smartMode ? dockHitRegion : dockCardRegion;
+        return (root.smartMode || root.dockedToBottom) ? dockHitRegion : dockCardRegion;
     }
 
     HyprlandFocusGrab {
@@ -517,40 +669,46 @@ PanelWindow {
             id: peekStrip
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            width: Math.max(220, Math.min(380, root.collapsedW))
+            width: Math.max(300, Math.min(560, root.collapsedW + 80))
             height: 4
+            z: 21
 
             HoverHandler {
+                id: peekEdgeHover
                 enabled: root.smartMode && !root.expanded && !root.underFullscreen
+                blocking: false
                 onHoveredChanged: {
                     if (hovered) {
                         peekHoldTimer.stop();
-                        root.peekHover = true;
+                        root.dockRevealed = true;
                     } else if (!dockHoverHandler.hovered) {
-                        root.peekHover = false;
                         peekHoldTimer.restart();
                     }
                 }
             }
         }
 
-        // Seamless hover hit-box covering the dock pill + 10px bottom gap in Smart Auto-Hide
+        // Passive top-layer hover hit-box covering morphCard + concave wings + bottom edge
         Item {
             id: dockHitBox
-            x: morphCard.x
-            y: morphCard.y
-            width: morphCard.width
-            height: Math.max(4, stage.height - morphCard.y)
+            readonly property int wingW: root.dockedToBottom ? root.concaveSize : 0
+            readonly property int boxW: Math.round(Math.max(morphCard.width, root.collapsedW)) + wingW * 2
+            readonly property int targetTopY: Math.round(stage.height - root.collapsedH - root.baseBottomMargin)
+            x: Math.round((stage.width - boxW) / 2)
+            y: Math.min(Math.round(morphCard.y), targetTopY)
+            width: boxW
+            height: Math.max(4, stage.height - y)
+            z: 20
 
             HoverHandler {
                 id: dockHoverHandler
-                enabled: root.smartMode && !root.expanded && !root.underFullscreen && !root.dockHidden
+                enabled: root.smartMode && !root.expanded && !root.underFullscreen
+                blocking: false
                 onHoveredChanged: {
                     if (hovered) {
                         peekHoldTimer.stop();
-                        root.peekHover = true;
-                    } else {
-                        root.peekHover = false;
+                        root.dockRevealed = true;
+                    } else if (!peekEdgeHover.hovered) {
                         peekHoldTimer.restart();
                     }
                 }
@@ -599,45 +757,50 @@ PanelWindow {
             }
         }
 
-        // Two-tier soft shadow following morphCard geometry smoothly
+        // Two-tier soft shadow following morphCard geometry cleanly (never extends behind ConcaveCorners)
         Rectangle {
+            visible: morphCard.opacity > 0.01
             x: morphCard.x - 6
             y: morphCard.y - 2
             width: morphCard.width + 12
-            height: morphCard.height + (root.dockedToBottom ? 2 : 10)
+            height: Math.max(0, morphCard.height + (root.dockedToBottom ? (2 - leftConcave.height) : 10))
             topLeftRadius: morphCard.topLeftRadius + 5
             topRightRadius: morphCard.topRightRadius + 5
             bottomLeftRadius: root.dockedToBottom ? 0 : (morphCard.bottomLeftRadius + 5)
             bottomRightRadius: root.dockedToBottom ? 0 : (morphCard.bottomRightRadius + 5)
-            color: Qt.rgba(0, 0, 0, root.expanded ? 0.30 : 0.22)
+            color: Qt.rgba(0, 0, 0, root.expanded ? 0.28 : 0.20)
             opacity: morphCard.opacity
+            z: 1
         }
         Rectangle {
+            visible: morphCard.opacity > 0.01
             x: morphCard.x - 2
             y: morphCard.y
             width: morphCard.width + 4
-            height: morphCard.height + (root.dockedToBottom ? 0 : 4)
+            height: Math.max(0, morphCard.height - (root.dockedToBottom ? leftConcave.height : -4))
             topLeftRadius: morphCard.topLeftRadius + 2
             topRightRadius: morphCard.topRightRadius + 2
             bottomLeftRadius: root.dockedToBottom ? 0 : (morphCard.bottomLeftRadius + 2)
             bottomRightRadius: root.dockedToBottom ? 0 : (morphCard.bottomRightRadius + 2)
-            color: Qt.rgba(0, 0, 0, root.expanded ? 0.36 : 0.26)
+            color: Qt.rgba(0, 0, 0, root.expanded ? 0.32 : 0.22)
             opacity: morphCard.opacity
+            z: 1
         }
 
         // External bottom-left & bottom-right concave corners welding morphCard smoothly into bottom edge
+        // Exact subpixel abutment to morphCard.x / morphCard.x + morphCard.width eliminates 0.5px hairlines
         ConcaveCorner {
             id: leftConcave
             visible: root.dockedToBottom && morphCard.opacity > 0.01 && !root.underFullscreen
             corner: "bottom-left"
             size: root.concaveSize
             depth: root.concaveSize
-            x: Math.round(morphCard.x) - width
-            y: Math.round(morphCard.y + morphCard.height) - height
+            x: morphCard.x - width
+            y: morphCard.y + morphCard.height - height
             fillColor: morphCard.color
-            strokeColor: morphCard.border.color
+            strokeColor: morphCard.borderCol
             opacity: morphCard.opacity
-            z: 2
+            z: 3
 
             Behavior on size { Anim { type: Anim.SpatialSpring } }
             Behavior on depth { Anim { type: Anim.SpatialSpring } }
@@ -649,27 +812,28 @@ PanelWindow {
             corner: "bottom-right"
             size: root.concaveSize
             depth: root.concaveSize
-            x: Math.round(morphCard.x + morphCard.width)
-            y: Math.round(morphCard.y + morphCard.height) - height
+            x: morphCard.x + morphCard.width
+            y: morphCard.y + morphCard.height - height
             fillColor: morphCard.color
-            strokeColor: morphCard.border.color
+            strokeColor: morphCard.borderCol
             opacity: morphCard.opacity
-            z: 2
+            z: 3
 
             Behavior on size { Anim { type: Anim.SpatialSpring } }
             Behavior on depth { Anim { type: Anim.SpatialSpring } }
         }
 
-        // === THE MORPHING GLASS CONTAINER (Dock Pill <-> Vertical Launcher) ===
+        // === THE MORPHING GLASS CONTAINER (Dock Pill <-> Vertical Launcher <-> Wide Wallpaper Drawer) ===
         Rectangle {
             id: morphCard
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: root.dockHidden ? -(root.collapsedH + 14) : root.baseBottomMargin
-            width: root.expanded ? root.expandedW : root.collapsedW
-            height: root.expanded ? root.expandedH : root.collapsedH
+            anchors.bottomMargin: root.dockHidden ? -(root.collapsedH + 22) : root.baseBottomMargin
+            width: root.targetCardW
+            height: root.targetCardH
             readonly property int topRad: root.expanded ? (Theme.radius + 8) : (root.dockedToBottom ? 22 : Math.round(root.collapsedH / 2))
             readonly property int botRad: root.dockedToBottom ? 0 : (root.expanded ? (Theme.radius + 8) : Math.round(root.collapsedH / 2))
+            property color borderCol: root.expanded ? Theme.pillBorder : Theme.border
             topLeftRadius: topRad
             topRightRadius: topRad
             bottomLeftRadius: botRad
@@ -677,32 +841,32 @@ PanelWindow {
             color: root.expanded
                 ? Theme.alpha(Theme.mix(Theme.surfaceContainer, Theme.primaryContainer, 0.07), 0.94)
                 : Theme.pillBg
-            border.width: 1
-            border.color: root.expanded ? Theme.pillBorder : Theme.border
+            border.width: root.dockedToBottom ? 0 : 1
+            border.color: morphCard.borderCol
             opacity: root.dockHidden ? 0.0 : 1.0
             clip: true
             z: 3
 
             Behavior on width {
-                Anim { type: root.expanded ? Anim.SpatialSpring : Anim.FastSpatial }
+                Anim { type: root.expanded ? Anim.SpatialSpring : Anim.FastSpatial; duration: root.expanded ? Theme.durSpatialSpring : Theme.animExit }
             }
             Behavior on height {
-                Anim { type: root.expanded ? Anim.SpatialSpring : Anim.FastSpatial }
+                Anim { type: root.expanded ? Anim.SpatialSpring : Anim.FastSpatial; duration: root.expanded ? Theme.durSpatialSpring : Theme.animExit }
             }
             Behavior on topLeftRadius { Anim { type: Anim.FastSpatial } }
             Behavior on topRightRadius { Anim { type: Anim.FastSpatial } }
             Behavior on bottomLeftRadius { Anim { type: Anim.FastSpatial } }
             Behavior on bottomRightRadius { Anim { type: Anim.FastSpatial } }
             Behavior on anchors.bottomMargin {
-                Anim { type: root.dockHidden ? Anim.FastEffects : Anim.SpatialSpring }
+                Anim { type: root.dockHidden ? Anim.Emphasized : Anim.SpatialSpring }
             }
             Behavior on opacity {
-                Anim { type: Anim.FastEffects }
+                Anim { type: root.dockHidden ? Anim.Emphasized : Anim.FastEffects }
             }
             Behavior on color {
                 ColorAnimation { duration: Theme.animFast }
             }
-            Behavior on border.color {
+            Behavior on borderCol {
                 ColorAnimation { duration: Theme.animFast }
             }
 
@@ -711,15 +875,47 @@ PanelWindow {
                 anchors.fill: parent
             }
 
-            // Seamless bottom-seam cover when flush-docked so bottom border melts into screen edge
-            Rectangle {
-                visible: root.dockedToBottom
-                x: 0
-                y: parent.height - 2
-                width: parent.width
-                height: 2
-                color: morphCard.color
-                z: 8
+            // Continuous open vector border when flush-docked: stops cleanly at the exact top of
+            // leftConcave and rightConcave so zero straight vertical line cuts through the concave curve
+            Shape {
+                id: dockedBorder
+                anchors.fill: parent
+                visible: root.dockedToBottom && morphCard.width > 8 && morphCard.height > 8 && morphCard.opacity > 0.01
+                antialiasing: true
+                preferredRendererType: Shape.CurveRenderer
+                z: 9
+
+                readonly property real w: morphCard.width
+                readonly property real h: morphCard.height
+                readonly property real cs: Math.min(Math.max(0, leftConcave.height), Math.max(0, h - 2))
+                readonly property real tr: Math.max(0, Math.min(morphCard.topLeftRadius, w / 2 - 1, Math.max(0, h - cs - 1)))
+
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: morphCard.borderCol
+                    strokeWidth: 1
+                    capStyle: ShapePath.FlatCap
+
+                    startX: 0.5
+                    startY: Math.max(dockedBorder.tr, dockedBorder.h - dockedBorder.cs)
+                    PathLine { x: 0.5; y: dockedBorder.tr }
+                    PathArc {
+                        x: dockedBorder.tr
+                        y: 0.5
+                        radiusX: Math.max(0.5, dockedBorder.tr - 0.5)
+                        radiusY: Math.max(0.5, dockedBorder.tr - 0.5)
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: Math.max(dockedBorder.tr, dockedBorder.w - dockedBorder.tr); y: 0.5 }
+                    PathArc {
+                        x: dockedBorder.w - 0.5
+                        y: dockedBorder.tr
+                        radiusX: Math.max(0.5, dockedBorder.tr - 0.5)
+                        radiusY: Math.max(0.5, dockedBorder.tr - 0.5)
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: dockedBorder.w - 0.5; y: Math.max(dockedBorder.tr, dockedBorder.h - dockedBorder.cs) }
+                }
             }
 
             // Subtle inner top specular rim
@@ -909,14 +1105,14 @@ PanelWindow {
             }
 
             // ==================================================================
-            // B. EXPANDED CONTENT — VERTICAL RESULTS LIST + BOTTOM SEARCH BAR
+            // B. EXPANDED CONTENT — VERTICAL LAUNCHER (RESULTS + BOTTOM SEARCH)
             // ==================================================================
             Item {
                 id: expandedLayer
                 anchors.fill: parent
-                opacity: root.expanded ? 1.0 : 0.0
+                opacity: root.launcherActive ? 1.0 : 0.0
                 visible: opacity > 0.01
-                enabled: root.expanded
+                enabled: root.launcherActive
 
                 Behavior on opacity {
                     Anim { type: Anim.FastEffects }
@@ -1101,8 +1297,8 @@ PanelWindow {
                             from: root._filterSlideDir * 14
                             to: 0
                             duration: Theme.durSpatialSpring
-                            easing.type: Easing.OutBack
-                            easing.overshoot: 1.15
+                            easing.type: Theme.bounceIntensity > 0.001 ? Easing.OutBack : Easing.OutCubic
+                            easing.overshoot: Theme.overshootSpatial
                         }
                         NumberAnimation {
                             target: listTransitionWrap
@@ -1118,8 +1314,8 @@ PanelWindow {
                             from: 0.98
                             to: 1.0
                             duration: Theme.durPopIn
-                            easing.type: Easing.OutBack
-                            easing.overshoot: 1.12
+                            easing.type: Theme.bounceIntensity > 0.001 ? Easing.OutBack : Easing.OutCubic
+                            easing.overshoot: Theme.overshootPopIn
                         }
                     }
 
@@ -1306,14 +1502,14 @@ PanelWindow {
                     }
                 }
 
-                // 3. Bottom-Anchored Search Bar (anchored in the exact spot of the collapsed dock pill)
+                // 3. Bottom-Anchored Search Bar (transparent so morphCard flows seamlessly into ConcaveCorners)
                 Rectangle {
                     id: bottomSearchBar
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: root.collapsedH
-                    color: Theme.alpha(Theme.surfaceLow, 0.92)
+                    color: "transparent"
 
                     // Top hairline divider
                     Rectangle {
@@ -1414,6 +1610,14 @@ PanelWindow {
                                 }
                             }
 
+                            Chip {
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰸉"
+                                chipHeight: 24
+                                padX: 7
+                                onClicked: root.openWallpaperRequested()
+                            }
+
                             Rectangle {
                                 visible: searchInput.text === ""
                                 anchors.verticalCenter: parent.verticalCenter
@@ -1439,6 +1643,579 @@ PanelWindow {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.closeRequested()
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================================================================
+            // C. EXPANDED CONTENT — UNIFIED WIDE WALLPAPER PICKER
+            // ==================================================================
+            Item {
+                id: wallpaperLayer
+                anchors.fill: parent
+                opacity: root.wallpaperActive ? 1.0 : 0.0
+                visible: opacity > 0.01
+                enabled: root.wallpaperActive
+
+                Behavior on opacity {
+                    Anim { type: Anim.FastEffects }
+                }
+
+                // Main upper area: Narrow Left Vertical Rail + Centered Carousel / Grid Viewport
+                Item {
+                    id: wpMainArea
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: wpBottomBar.top
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    anchors.topMargin: 14
+                    anchors.bottomMargin: 10
+
+                    // Narrow left vertical mode rail (Carousel | Grid + Random & Refresh)
+                    Column {
+                        id: wpLeftRail
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 112
+                        spacing: 10
+
+                        // Vertical rounded pill selector with gliding active highlight
+                        Rectangle {
+                            id: wpModeRail
+                            width: parent.width
+                            height: 76
+                            radius: Theme.radius + 2
+                            color: Theme.alpha(Theme.surfaceLow, 0.88)
+                            border.width: 1
+                            border.color: Theme.borderSoft
+
+                            Rectangle {
+                                x: 4
+                                y: root.wpViewMode === "grid" ? 40 : 4
+                                width: parent.width - 8
+                                height: 32
+                                radius: Theme.radiusPill
+                                color: Theme.accent
+
+                                Behavior on y { Anim { type: Anim.SpatialSpring } }
+                            }
+
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                spacing: 4
+
+                                Repeater {
+                                    model: root.wpModeModel
+
+                                    Rectangle {
+                                        id: wpModeTab
+                                        required property var modelData
+                                        readonly property bool isActive: root.wpViewMode === modelData.id
+
+                                        width: parent.width
+                                        height: 32
+                                        radius: Theme.radiusPill
+                                        color: (!isActive && wpTabMa.containsMouse) ? Theme.bgHover : "transparent"
+                                        scale: wpTabMa.pressed ? 0.96 : (wpTabMa.containsMouse && !isActive ? 1.03 : 1.0)
+
+                                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                        Behavior on scale { Anim { type: Anim.Jiggle } }
+
+                                        Row {
+                                            anchors.centerIn: parent
+                                            spacing: 6
+
+                                            Icon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: wpModeTab.modelData.icon
+                                                size: 12
+                                                color: wpModeTab.isActive ? Theme.fgAccent : Theme.subtext
+                                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: wpModeTab.modelData.label
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 11
+                                                font.weight: wpModeTab.isActive ? Font.Bold : Font.Medium
+                                                color: wpModeTab.isActive ? Theme.fgAccent : Theme.text
+                                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: wpTabMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                Prefs.set("wallpaperViewMode", wpModeTab.modelData.id);
+                                                wpSearchInput.forceActiveFocus();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact Random & Refresh actions
+                        Chip {
+                            width: parent.width
+                            icon: "󰒟"
+                            label: "Random"
+                            chipHeight: 30
+                            fontSize: 11
+                            padX: 10
+                            onClicked: root.applyRandomWallpaper()
+                        }
+
+                        Chip {
+                            width: parent.width
+                            icon: "󰑐"
+                            label: WallpaperService.scanning ? "Scanning" : "Refresh"
+                            chipHeight: 30
+                            fontSize: 11
+                            padX: 10
+                            onClicked: WallpaperService.refresh()
+                        }
+                    }
+
+                    // Right Preview Stage (Carousel & Grid)
+                    Item {
+                        id: wpPreviewStage
+                        anchors.left: wpLeftRail.right
+                        anchors.leftMargin: 14
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        clip: true
+
+                        Text {
+                            visible: root.wpFiltered.length === 0
+                            anchors.centerIn: parent
+                            text: WallpaperService.scanning ? "Scanning wallpapers..." : "No wallpapers found in " + Prefs.wallpaperDir
+                            font.family: Theme.fontSans
+                            font.pixelSize: 12
+                            color: Theme.subtext
+                        }
+
+                        // MODE 1: CENTERED FLUID CAROUSEL + METADATA FOOTER
+                        Item {
+                            id: carouselPane
+                            anchors.fill: parent
+                            opacity: (root.wpViewMode === "carousel" && root.wpFiltered.length > 0) ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: root.wpViewMode === "carousel"
+
+                            Behavior on opacity { Anim { type: Anim.FastEffects } }
+
+                            ListView {
+                                id: wpCarousel
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.bottom: wpMetaBar.top
+                                anchors.bottomMargin: 8
+                                orientation: ListView.Horizontal
+                                spacing: 14
+                                clip: true
+                                currentIndex: root.wpSelectedIndex
+                                preferredHighlightBegin: Math.max(0, Math.round((width - 276) / 2))
+                                preferredHighlightEnd: Math.max(276, Math.round((width + 276) / 2))
+                                highlightRangeMode: ListView.StrictlyEnforceRange
+                                highlightMoveDuration: Math.max(120, Theme.durSpatialSpring)
+                                boundsBehavior: Flickable.StopAtBounds
+                                cacheBuffer: 600
+                                model: (root.wallpaperActive && root.wpViewMode === "carousel") ? root.wpFiltered : []
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.NoButton
+                                    onWheel: (wheel) => {
+                                        const d = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x;
+                                        if (d > 0)
+                                            root.moveWpSelection(-1);
+                                        else if (d < 0)
+                                            root.moveWpSelection(1);
+                                    }
+                                }
+
+                                delegate: Item {
+                                    id: carItem
+                                    required property var modelData
+                                    required property int index
+
+                                    readonly property bool isSelected: carItem.index === root.wpSelectedIndex
+                                    readonly property bool isDesktop: carItem.modelData.path === WallpaperService.activePath
+
+                                    width: 276
+                                    height: wpCarousel.height
+
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: parent.width
+                                        height: Math.max(110, parent.height - 12)
+                                        radius: Theme.radius + 2
+                                        color: Theme.surfaceHigh
+                                        border.width: carItem.isSelected ? 2 : (carItem.isDesktop ? 2 : 1)
+                                        border.color: carItem.isSelected ? Theme.accent
+                                            : (carItem.isDesktop ? Theme.secondary : Theme.borderSoft)
+                                        scale: carItem.isSelected ? (carItemMa.pressed ? 0.97 : 1.0) : (carItemMa.containsMouse ? 0.91 : 0.85)
+                                        opacity: carItem.isSelected ? 1.0 : (carItemMa.containsMouse ? 0.86 : 0.62)
+                                        clip: true
+
+                                        Behavior on scale { Anim { type: Anim.SpatialSpring } }
+                                        Behavior on opacity { Anim { type: Anim.FastEffects } }
+                                        Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+                                        RoundedArt {
+                                            anchors.fill: parent
+                                            anchors.margins: 2
+                                            radius: Math.max(0, parent.radius - 2)
+                                            borderWidth: 0
+                                            color: Theme.surfaceHigh
+                                            fallbackIcon: "󰸉"
+                                            iconSize: 24
+                                            maxSourceWidth: 480
+                                            maxSourceHeight: 270
+                                            source: "file://" + carItem.modelData.path
+                                        }
+
+                                        MouseArea {
+                                            id: carItemMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (carItem.index !== root.wpSelectedIndex) {
+                                                    root.wpSelectedIndex = carItem.index;
+                                                    wpCarousel.positionViewAtIndex(carItem.index, ListView.Center);
+                                                }
+                                                WallpaperService.apply(carItem.modelData.path);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Carousel Footer Metadata: Filename + Counter (12 / 43) + On this desktop badge
+                            Item {
+                                id: wpMetaBar
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 26
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 10
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.wpCurrentItem ? (root.wpCurrentItem.name || "") : ""
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: 13
+                                        font.weight: Font.Bold
+                                        color: Theme.text
+                                        elide: Text.ElideRight
+                                        width: Math.min(implicitWidth, Math.max(120, wpMetaBar.width - 240))
+                                    }
+
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 20
+                                        width: wpCounterTxt.implicitWidth + 12
+                                        radius: Theme.radiusPill
+                                        color: Theme.alpha(Theme.surfaceHighest, 0.72)
+                                        border.width: 1
+                                        border.color: Theme.borderSoft
+
+                                        Text {
+                                            id: wpCounterTxt
+                                            anchors.centerIn: parent
+                                            text: root.wpFiltered.length > 0
+                                                ? ((root.wpSelectedIndex + 1) + " / " + root.wpFiltered.length)
+                                                : "0 / 0"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                            color: Theme.subtext
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: root.wpCurrentItem !== null && root.wpCurrentItem.path === WallpaperService.activePath
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 20
+                                        width: desktopBadgeTxt.implicitWidth + 14
+                                        radius: Theme.radiusPill
+                                        color: Theme.accentTint
+                                        border.width: 1
+                                        border.color: Theme.accentBorder
+
+                                        Text {
+                                            id: desktopBadgeTxt
+                                            anchors.centerIn: parent
+                                            text: "󰄬 On this desktop"
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                            color: Theme.accent
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // MODE 2: CLEAN SCROLLABLE GRID
+                        GridView {
+                            id: wpGrid
+                            anchors.fill: parent
+                            opacity: (root.wpViewMode === "grid" && root.wpFiltered.length > 0) ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: root.wpViewMode === "grid"
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            cacheBuffer: 280
+                            readonly property int cols: Math.max(3, Math.floor(Math.max(1, width) / 184))
+                            cellWidth: Math.floor(width / cols)
+                            cellHeight: Math.round(cellWidth * 0.64)
+                            model: (root.wallpaperActive && root.wpViewMode === "grid") ? root.wpFiltered : []
+
+                            Behavior on opacity { Anim { type: Anim.FastEffects } }
+
+                            delegate: Item {
+                                id: wpGridTile
+                                required property var modelData
+                                required property int index
+
+                                readonly property bool isDesktop: wpGridTile.modelData.path === WallpaperService.activePath
+                                readonly property bool isFocused: wpGridTile.index === root.wpSelectedIndex || wpGridMa.containsMouse
+
+                                width: wpGrid.cellWidth
+                                height: wpGrid.cellHeight
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 5
+                                    radius: Theme.radiusSm + 2
+                                    color: Theme.surfaceHigh
+                                    border.width: wpGridTile.isFocused ? 2 : (wpGridTile.isDesktop ? 2 : 1)
+                                    border.color: wpGridTile.isFocused ? Theme.accent
+                                        : (wpGridTile.isDesktop ? Theme.secondary : Theme.borderSoft)
+                                    scale: wpGridMa.pressed ? 0.96 : (wpGridTile.isFocused ? 1.03 : 1.0)
+                                    clip: true
+
+                                    Behavior on scale { Anim { type: Anim.Jiggle } }
+                                    Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+                                    RoundedArt {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        radius: Math.max(0, parent.radius - 2)
+                                        borderWidth: 0
+                                        color: Theme.surfaceHigh
+                                        fallbackIcon: "󰸉"
+                                        iconSize: 20
+                                        maxSourceWidth: 320
+                                        maxSourceHeight: 200
+                                        source: "file://" + wpGridTile.modelData.path
+                                    }
+
+                                    Rectangle {
+                                        visible: wpGridTile.isDesktop
+                                        anchors.top: parent.top
+                                        anchors.right: parent.right
+                                        anchors.margins: 6
+                                        height: 18
+                                        width: gDeskLbl.implicitWidth + 10
+                                        radius: Theme.radiusPill
+                                        color: Theme.alpha(Theme.surface, 0.90)
+                                        border.width: 1
+                                        border.color: Theme.secondary
+
+                                        Text {
+                                            id: gDeskLbl
+                                            anchors.centerIn: parent
+                                            text: "󰄬 Active"
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                            color: Theme.secondary
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.leftMargin: 2
+                                        anchors.rightMargin: 2
+                                        anchors.bottomMargin: 2
+                                        height: 22
+                                        bottomLeftRadius: Math.max(0, parent.radius - 2)
+                                        bottomRightRadius: Math.max(0, parent.radius - 2)
+                                        color: Theme.alpha(Theme.surface, 0.84)
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.leftMargin: 7
+                                            anchors.rightMargin: 7
+                                            text: wpGridTile.modelData.name || ""
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 10
+                                            font.weight: wpGridTile.isFocused ? Font.Bold : Font.Medium
+                                            color: wpGridTile.isFocused ? Theme.accent : Theme.text
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: wpGridMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onEntered: root.wpSelectedIndex = wpGridTile.index
+                                        onClicked: WallpaperService.apply(wpGridTile.modelData.path)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Unified Bottom Bar (transparent so morphCard flows seamlessly into ConcaveCorners)
+                Rectangle {
+                    id: wpBottomBar
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: root.collapsedH
+                    color: "transparent"
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 1
+                        color: wpSearchInput.activeFocus ? Theme.accentBorder : Theme.borderSoft
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                    }
+
+                    Item {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+
+                        Chip {
+                            id: wpBackBtn
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: "󰁍"
+                            label: "Launcher"
+                            chipHeight: 30
+                            fontSize: 11
+                            padX: 10
+                            onClicked: root.openLauncherRequested()
+                        }
+
+                        Icon {
+                            id: wpSearchIcon
+                            anchors.left: wpBackBtn.right
+                            anchors.leftMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "󰸉"
+                            size: 16
+                            color: Theme.accent
+                        }
+
+                        TextInput {
+                            id: wpSearchInput
+                            anchors.left: wpSearchIcon.right
+                            anchors.leftMargin: 8
+                            anchors.right: wpRightCtrls.left
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.family: Theme.fontSans
+                            font.pixelSize: 14
+                            font.weight: Font.Medium
+                            color: Theme.text
+                            selectionColor: Theme.accent
+                            selectedTextColor: Theme.accentText
+                            clip: true
+                            onTextChanged: root.wpQuery = text
+
+                            Keys.onPressed: (ev) => {
+                                if (ev.key === Qt.Key_Escape) {
+                                    if (wpSearchInput.text !== "") {
+                                        wpSearchInput.text = "";
+                                    } else {
+                                        root.closeRequested();
+                                    }
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
+                                    root.applySelectedWallpaper();
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_Left) {
+                                    root.moveWpSelection(-1);
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_Right) {
+                                    root.moveWpSelection(1);
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_Down) {
+                                    root.moveWpSelection(root.wpViewMode === "grid" ? wpGrid.cols : 1);
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_Up) {
+                                    root.moveWpSelection(root.wpViewMode === "grid" ? -wpGrid.cols : -1);
+                                    ev.accepted = true;
+                                }
+                            }
+
+                            Text {
+                                visible: wpSearchInput.text === ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width
+                                text: "Filter wallpapers... (Left/Right browse · Enter apply)"
+                                font.family: Theme.fontSans
+                                font.pixelSize: 13
+                                color: Theme.inkFaint
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Row {
+                            id: wpRightCtrls
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            Chip {
+                                visible: wpSearchInput.text !== ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰅖"
+                                chipHeight: 26
+                                padX: 7
+                                onClicked: {
+                                    wpSearchInput.text = "";
+                                    wpSearchInput.forceActiveFocus();
+                                }
+                            }
+
+                            Chip {
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰅖"
+                                chipHeight: 30
+                                padX: 9
+                                onClicked: root.closeRequested()
                             }
                         }
                     }

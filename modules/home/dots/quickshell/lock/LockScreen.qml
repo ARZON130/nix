@@ -298,10 +298,13 @@ Scope {
                 Image {
                     id: secWall
                     anchors.fill: parent
-                    source: WallpaperService.activePath !== "" ? ("file://" + WallpaperService.activePath) : ""
+                    source: (root.locked && WallpaperService.activePath !== "") ? ("file://" + WallpaperService.activePath) : ""
+                    sourceSize.width: Math.max(640, Math.min(1920, Math.round(pane.width)))
+                    sourceSize.height: Math.max(360, Math.min(1080, Math.round(pane.height)))
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
-                    visible: false
+                    cache: false
+                    visible: Prefs.lockBlur <= 0 && status === Image.Ready
                 }
 
                 MultiEffect {
@@ -392,14 +395,19 @@ Scope {
                     }
                 }
 
-                // Blurred active wallpaper background revealed inside morphBox
+                // Blurred active wallpaper background revealed inside morphBox (bounded VRAM decode)
                 Image {
                     id: lockWall
                     anchors.fill: parent
-                    source: WallpaperService.activePath !== "" ? ("file://" + WallpaperService.activePath) : ""
+                    source: (root.locked && WallpaperService.activePath !== "") ? ("file://" + WallpaperService.activePath) : ""
+                    sourceSize.width: Math.max(640, Math.min(1920, Math.round(pane.width)))
+                    sourceSize.height: Math.max(360, Math.min(1080, Math.round(pane.height)))
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
-                    visible: false
+                    cache: false
+                    visible: Prefs.lockBlur <= 0 && status === Image.Ready
+                    opacity: root.expanded ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: root.expanded ? 360 : 180; easing.type: Easing.OutCubic } }
                 }
 
                 MultiEffect {

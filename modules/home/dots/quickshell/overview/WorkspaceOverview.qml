@@ -7,7 +7,13 @@ import ".."
 import "../ui"
 import "../services"
 
-// Workspace Overview (Workspaces 1-10 with event-driven HyprService window tiles + Scratchpads section).
+// Workspace Overview (Workspaces 1-10 + Scratchpads):
+// - Safe live window previews via Wayland `ToplevelManager` + `ScreencopyView` (zero Hyprland
+//   j/clients IPC calls, preventing Qt 6.11.3 SIGSEGV) paired 1-to-1 with `HyprService.clients`,
+//   with rich styled card fallback when a preview frame is unavailable.
+// - Proportional monitor geometry with 2px inner inset so adjacent tiled windows never overlap hitboxes.
+// - Hover status readout showing full App — Window Title, plus exact per-window mouse drag-and-drop
+//   across Workspaces 1-10 and Scratchpads (click focuses, middle-click closes).
 PanelWindow {
     id: root
 
@@ -17,9 +23,56 @@ PanelWindow {
     property bool _shown: false
     property bool _revealed: false
 
+    // Hovered window full identity for crisp status readout
+    property string hoveredApp: ""
+    property string hoveredTitle: ""
+
+    // Mouse drag-and-drop state (overviewFrame coordinates)
+    property bool draggingWin: false
+    property string dragAddr: ""
+    property int dragSourceWs: 0
+    property bool dragFromSpecial: false
+    property string dragClass: ""
+    property string dragTitle: ""
+    property string dragIcon: ""
+    readonly property var dragWlHandle: root.draggingWin ? root.waylandHandleFor(root.dragAddr) : null
+    property int dragGhostW: 176
+    property int dragGhostH: 96
+    property real dragOverlayX: 0
+    property real dragOverlayY: 0
+    // 1..10 = workspace target, -1 = scratchpads target, 0 = none
+    property int dragHoverTarget: 0
+
+    function clearDragState() {
+        root.draggingWin = false;
+        root.dragAddr = "";
+        root.dragSourceWs = 0;
+        root.dragFromSpecial = false;
+        root.dragClass = "";
+        root.dragTitle = "";
+        root.dragIcon = "";
+        root.dragHoverTarget = 0;
+    }
+
+    function setHoverInfo(appName, winTitle) {
+        root.hoveredApp = appName || "";
+        root.hoveredTitle = winTitle || "";
+    }
+
+    function clearHoverInfo(winTitle) {
+        if (!winTitle || root.hoveredTitle === winTitle) {
+            root.hoveredApp = "";
+            root.hoveredTitle = "";
+        }
+    }
+
     function _syncOpenState() {
         if (root.open) {
             closeTimer.stop();
+            root.clearDragState();
+            root.hoveredApp = "";
+            root.hoveredTitle = "";
+            HyprService.refreshClients();
             if (Prefs.animSpeed === "off") {
                 openTimer.stop();
                 root._shown = true;
@@ -27,18 +80,26 @@ PanelWindow {
             } else if (!root._shown) {
                 root._revealed = false;
                 root._shown = true;
-                openTimer.restart();
+                Qt.callLater(function() {
+                    if (root.open && root._shown)
+                        openTimer.restart();
+                });
             } else {
                 root._revealed = true;
             }
         } else {
             openTimer.stop();
+            root.clearDragState();
+            root.hoveredApp = "";
+            root.hoveredTitle = "";
             root._revealed = false;
             if (root._shown) {
                 if (Prefs.animSpeed === "off")
                     root._shown = false;
-                else
+                else {
+                    closeTimer.interval = Math.max(25, Theme.animExit + 30);
                     closeTimer.restart();
+                }
             }
         }
     }
@@ -51,6 +112,7 @@ PanelWindow {
     Component.onDestruction: {
         openTimer.stop();
         closeTimer.stop();
+        postDropRefresh.stop();
     }
 
     onOpenChanged: root._syncOpenState()
@@ -67,12 +129,19 @@ PanelWindow {
 
     Timer {
         id: closeTimer
-        interval: Theme.animExit + 20
+        interval: Math.max(25, Theme.animExit + 30)
         repeat: false
         onTriggered: {
             if (!root.open)
                 root._shown = false;
         }
+    }
+
+    Timer {
+        id: postDropRefresh
+        interval: 110
+        repeat: false
+        onTriggered: HyprService.refreshClients()
     }
 
     visible: root._shown
@@ -101,10 +170,17 @@ PanelWindow {
     }
     readonly property int screenW: (root.targetScreenObj && root.targetScreenObj.width > 0)
         ? Math.round(root.targetScreenObj.width) : 1920
-    readonly property int frameW: Math.min(1120, Math.max(760, root.screenW - 36))
+    readonly property int frameW: Math.min(1140, Math.max(760, root.screenW - 36))
+
+    Binding {
+        target: root
+        property: "screen"
+        value: root.targetScreenObj
+        when: root.targetScreenObj !== null
+    }
 
     implicitWidth: root.frameW + 24
-    implicitHeight: 544
+    implicitHeight: 564
 
     HyprlandFocusGrab {
         active: root.open && root._shown
@@ -118,10 +194,104 @@ PanelWindow {
     Shortcut {
         sequence: "Escape"
         enabled: root.open
-        onActivated: root.closeRequested()
+        onActivated: {
+            if (root.draggingWin)
+                root.clearDragState();
+            else
+                root.closeRequested();
+        }
     }
 
     readonly property var scratchpadWindows: root._shown ? HyprService.specialClients() : []
+
+    // Safe 1-to-1 Wayland foreign-toplevel matching (pure zwlr_foreign_toplevel_management_v1,
+    // completely decoupled from Hyprland's crashing IPC toplevel cache; evaluated only while open).
+    readonly property var waylandHandleMap: {
+        if (!root._shown)
+            return ({});
+        void HyprService._fsRev;
+        const clients = HyprService.clients || [];
+        const wlList = (ToplevelManager.toplevels && ToplevelManager.toplevels.values)
+            ? ToplevelManager.toplevels.values : [];
+        if (clients.length === 0 || wlList.length === 0)
+            return ({});
+
+        const map = ({});
+        const used = ({});
+
+        function norm(s) {
+            return String(s || "").trim().toLowerCase();
+        }
+
+        // Pass 1: exact (appId/class + title) match so multiple terminals distinguish accurately
+        for (let i = 0; i < clients.length; i++) {
+            const c = clients[i];
+            if (!c) continue;
+            const addr = HyprService.normalizeAddress(c.address);
+            if (!addr || map[addr]) continue;
+            const cCls = norm(c.class || c.initialClass);
+            const cTitle = String(c.title || "").trim();
+            for (let j = 0; j < wlList.length; j++) {
+                if (used[j]) continue;
+                const tl = wlList[j];
+                if (!tl) continue;
+                if (norm(tl.appId) === cCls && String(tl.title || "").trim() === cTitle) {
+                    map[addr] = tl;
+                    used[j] = true;
+                    break;
+                }
+            }
+        }
+
+        // Pass 2: exact title match (handles XWayland / minor appId variance)
+        for (let i2 = 0; i2 < clients.length; i2++) {
+            const c2 = clients[i2];
+            if (!c2) continue;
+            const addr2 = HyprService.normalizeAddress(c2.address);
+            if (!addr2 || map[addr2]) continue;
+            const cTitle2 = String(c2.title || "").trim();
+            if (!cTitle2) continue;
+            for (let j2 = 0; j2 < wlList.length; j2++) {
+                if (used[j2]) continue;
+                const tl2 = wlList[j2];
+                if (!tl2) continue;
+                if (String(tl2.title || "").trim() === cTitle2) {
+                    map[addr2] = tl2;
+                    used[j2] = true;
+                    break;
+                }
+            }
+        }
+
+        // Pass 3: class / appId fallback for remaining unmatched windows
+        for (let i3 = 0; i3 < clients.length; i3++) {
+            const c3 = clients[i3];
+            if (!c3) continue;
+            const addr3 = HyprService.normalizeAddress(c3.address);
+            if (!addr3 || map[addr3]) continue;
+            const cCls3 = norm(c3.class || c3.initialClass);
+            if (!cCls3) continue;
+            for (let j3 = 0; j3 < wlList.length; j3++) {
+                if (used[j3]) continue;
+                const tl3 = wlList[j3];
+                if (!tl3) continue;
+                if (norm(tl3.appId) === cCls3) {
+                    map[addr3] = tl3;
+                    used[j3] = true;
+                    break;
+                }
+            }
+        }
+
+        return map;
+    }
+
+    function waylandHandleFor(addr) {
+        const key = HyprService.normalizeAddress(addr);
+        if (!key)
+            return null;
+        return root.waylandHandleMap[key] || null;
+    }
 
     function resolveIconForClass(cls) {
         const key = String(cls || "").trim();
@@ -133,12 +303,81 @@ PanelWindow {
         return "";
     }
 
+    // Lookup monitor origin & logical dimensions for proportional window placement
+    function monitorBoundsFor(monId) {
+        const mons = HyprService.monitors || [];
+        for (let i = 0; i < mons.length; i++) {
+            const m = mons[i];
+            if (!m)
+                continue;
+            const ipc = m.lastIpcObject || {};
+            const id = (typeof m.id === "number") ? m.id : (typeof ipc.id === "number" ? ipc.id : -1);
+            if (id === monId) {
+                const scale = (typeof m.scale === "number" && m.scale > 0) ? m.scale : 1.0;
+                const w = (typeof m.width === "number" && m.width > 0) ? Math.round(m.width / scale) : 1920;
+                const h = (typeof m.height === "number" && m.height > 0) ? Math.round(m.height / scale) : 1080;
+                const x = (typeof m.x === "number") ? m.x : (typeof ipc.x === "number" ? ipc.x : 0);
+                const y = (typeof m.y === "number") ? m.y : (typeof ipc.y === "number" ? ipc.y : 0);
+                return { x: x, y: y, w: Math.max(320, w), h: Math.max(240, h) };
+            }
+        }
+        return { x: 0, y: 0, w: Math.max(800, root.screenW), h: 1080 };
+    }
+
+    // Hit-test cursor point in overviewFrame space against workspace cards 1..10 & scratchpads zone
+    function hitTestTarget(fx, fy) {
+        for (let i = 0; i < wsRepeater.count; i++) {
+            const card = wsRepeater.itemAt(i);
+            if (!card)
+                continue;
+            const p = overviewFrame.mapToItem(card, fx, fy);
+            if (p.x >= 0 && p.x <= card.width && p.y >= 0 && p.y <= card.height)
+                return i + 1;
+        }
+        const sp = overviewFrame.mapToItem(scratchpadCard, fx, fy);
+        if (sp.x >= 0 && sp.x <= scratchpadCard.width && sp.y >= 0 && sp.y <= scratchpadCard.height)
+            return -1;
+        return 0;
+    }
+
+    function updateDragPosition(fx, fy) {
+        root.dragOverlayX = fx;
+        root.dragOverlayY = fy;
+        root.dragHoverTarget = root.hitTestTarget(fx, fy);
+    }
+
+    function commitDrop() {
+        const addr = HyprService.normalizeAddress(root.dragAddr);
+        const target = root.dragHoverTarget;
+        const srcWs = root.dragSourceWs;
+        const fromSp = root.dragFromSpecial;
+        root.clearDragState();
+
+        if (!addr || target === 0)
+            return;
+
+        if (target >= 1 && target <= 10) {
+            if (fromSp || target !== srcWs) {
+                HyprService.dispatch("movetoworkspacesilent " + target + ",address:" + addr);
+                HyprService.refreshClients();
+                postDropRefresh.restart();
+            }
+            return;
+        }
+
+        if (target === -1 && !fromSp) {
+            HyprService.dispatch("movetoworkspacesilent special:term,address:" + addr);
+            HyprService.refreshClients();
+            postDropRefresh.restart();
+        }
+    }
+
     Rectangle {
         id: overviewFrame
         anchors.horizontalCenter: parent.horizontalCenter
         y: root._revealed ? 6 : -14
         width: root.frameW
-        height: 520
+        height: 534
         radius: Theme.radius + 6
         color: Theme.bg
         border.width: 1
@@ -149,13 +388,13 @@ PanelWindow {
         transformOrigin: Item.Top
 
         Behavior on y {
-            Anim { type: root._revealed ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root._revealed ? Anim.SpatialSpring : Anim.FastEffects; duration: root._revealed ? Theme.durSpatialSpring : Theme.animExit }
         }
         Behavior on opacity {
-            Anim { type: Anim.FastEffects }
+            Anim { type: Anim.FastEffects; duration: root._revealed ? Theme.durFastEffects : Theme.animExit }
         }
         Behavior on scale {
-            Anim { type: root._revealed ? Anim.PopIn : Anim.FastEffects }
+            Anim { type: root._revealed ? Anim.PopIn : Anim.FastEffects; duration: root._revealed ? Theme.durPopIn : Theme.animExit }
         }
 
         Column {
@@ -163,7 +402,7 @@ PanelWindow {
             anchors.margins: 16
             spacing: 12
 
-            // Header (RowLayout prevents Close button from ever clipping at any font or screen width)
+            // Header with live hovered window identity & never-clipped Close chip
             RowLayout {
                 width: parent.width
                 height: 30
@@ -185,14 +424,41 @@ PanelWindow {
                     color: Theme.text
                 }
 
-                Text {
+                // Dynamic hover / drag status readout showing exact window App — Full Title
+                Rectangle {
                     Layout.alignment: Qt.AlignVCenter
                     Layout.fillWidth: true
-                    text: "· Click workspace or window to focus · Middle-click to close"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 11
-                    color: Theme.subtext
-                    elide: Text.ElideRight
+                    height: 24
+                    radius: Theme.radiusPill
+                    color: (root.draggingWin || root.hoveredTitle !== "")
+                        ? Theme.alpha(Theme.surfaceLow, 0.90)
+                        : "transparent"
+                    border.width: (root.draggingWin || root.hoveredTitle !== "") ? 1 : 0
+                    border.color: root.draggingWin ? Theme.accent : Theme.borderSoft
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: (root.draggingWin || root.hoveredTitle !== "") ? 10 : 2
+                        anchors.rightMargin: 10
+                        text: {
+                            if (root.draggingWin) {
+                                const tgt = root.dragHoverTarget >= 1
+                                    ? (" → Workspace " + root.dragHoverTarget)
+                                    : (root.dragHoverTarget === -1 ? " → Scratchpad" : "");
+                                return "Moving: " + root.dragClass + " — " + root.dragTitle + tgt;
+                            }
+                            if (root.hoveredTitle !== "")
+                                return root.hoveredApp + " — " + root.hoveredTitle;
+                            return "· Drag any window to move · Click to focus · Middle-click to close";
+                        }
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: (root.draggingWin || root.hoveredTitle !== "") ? Font.DemiBold : Font.Normal
+                        color: root.draggingWin ? Theme.accent : (root.hoveredTitle !== "" ? Theme.text : Theme.subtext)
+                        elide: Text.ElideRight
+                    }
                 }
 
                 Chip {
@@ -207,7 +473,7 @@ PanelWindow {
                 }
             }
 
-            // 2x5 Workspaces 1..10 live grid
+            // 2x5 Workspaces 1..10 grid with live ScreencopyView / rich fallback miniatures
             Grid {
                 id: wsGrid
                 width: parent.width
@@ -216,9 +482,10 @@ PanelWindow {
                 rowSpacing: 10
 
                 readonly property int cardW: Math.floor((width - 40) / 5)
-                readonly property int cardH: 154
+                readonly property int cardH: 160
 
                 Repeater {
+                    id: wsRepeater
                     model: root._shown ? 10 : 0
 
                     Rectangle {
@@ -226,17 +493,23 @@ PanelWindow {
                         required property int index
                         readonly property int wsId: index + 1
                         readonly property bool isActive: HyprService.activeWorkspaceId === wsId
-                        readonly property var wins: root.open ? HyprService.clientsOnWorkspace(wsId) : []
+                        readonly property bool isDropTarget: root.draggingWin && root.dragHoverTarget === wsId
+                            && (root.dragFromSpecial || root.dragSourceWs !== wsId)
+                        readonly property var wins: root._shown ? HyprService.clientsOnWorkspace(wsId) : []
 
                         width: wsGrid.cardW
                         height: wsGrid.cardH
                         radius: Theme.radius
-                        color: isActive ? Theme.alpha(Theme.primaryContainer, 0.34)
-                             : (wsCardMa.containsMouse ? Theme.bgHover : Theme.bgTile)
-                        border.width: isActive ? 2 : 1
-                        border.color: isActive ? Theme.accent : (wsCardMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+                        color: isDropTarget
+                            ? Theme.accentTint
+                            : (isActive ? Theme.alpha(Theme.primaryContainer, 0.34)
+                            : (wsCardMa.containsMouse && !root.draggingWin ? Theme.bgHover : Theme.bgTile))
+                        border.width: (isDropTarget || isActive) ? 2 : 1
+                        border.color: isDropTarget
+                            ? Theme.accent
+                            : (isActive ? Theme.accent : (wsCardMa.containsMouse && !root.draggingWin ? Theme.accentBorder : Theme.borderSoft))
                         clip: true
-                        scale: wsCardMa.pressed ? 0.97 : (wsCardMa.containsMouse ? 1.02 : 1.0)
+                        scale: isDropTarget ? 1.03 : (wsCardMa.pressed && !root.draggingWin ? 0.97 : (wsCardMa.containsMouse && !root.draggingWin ? 1.015 : 1.0))
 
                         Behavior on color { ColorAnimation { duration: Theme.animFast } }
                         Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
@@ -246,10 +519,13 @@ PanelWindow {
                             id: wsCardMa
                             anchors.fill: parent
                             hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
+                            cursorShape: root.draggingWin ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                            z: 0
                             onClicked: {
-                                HyprService.focusWorkspace(wsCard.wsId);
-                                root.closeRequested();
+                                if (!root.draggingWin) {
+                                    HyprService.focusWorkspace(wsCard.wsId);
+                                    root.closeRequested();
+                                }
                             }
                         }
 
@@ -260,13 +536,13 @@ PanelWindow {
                             anchors.right: parent.right
                             anchors.margins: 7
                             spacing: 6
-                            z: 3
+                            z: 30
 
                             Rectangle {
                                 width: 22
                                 height: 18
                                 radius: Theme.radiusPill
-                                color: wsCard.isActive ? Theme.accent : Theme.alpha(Theme.surfaceHighest, 0.9)
+                                color: (wsCard.isActive || wsCard.isDropTarget) ? Theme.accent : Theme.alpha(Theme.surfaceHighest, 0.9)
 
                                 Text {
                                     anchors.centerIn: parent
@@ -274,16 +550,19 @@ PanelWindow {
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
-                                    color: wsCard.isActive ? Theme.fgAccent : Theme.text
+                                    color: (wsCard.isActive || wsCard.isDropTarget) ? Theme.fgAccent : Theme.text
                                 }
                             }
 
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: wsCard.wins.length > 0 ? (wsCard.wins.length + (wsCard.wins.length === 1 ? " window" : " windows")) : "Empty"
+                                text: wsCard.isDropTarget
+                                    ? ("Drop → WS " + wsCard.wsId)
+                                    : (wsCard.wins.length > 0 ? (wsCard.wins.length + (wsCard.wins.length === 1 ? " window" : " windows")) : "Empty")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
-                                color: wsCard.isActive ? Theme.accent : Theme.subtext
+                                font.weight: wsCard.isDropTarget ? Font.Bold : Font.Normal
+                                color: (wsCard.isActive || wsCard.isDropTarget) ? Theme.accent : Theme.subtext
                             }
                         }
 
@@ -295,59 +574,106 @@ PanelWindow {
                             font.family: Theme.fontFamily
                             font.pixelSize: 28
                             font.weight: Font.Bold
-                            color: Theme.alpha(Theme.subtext, 0.22)
+                            color: wsCard.isDropTarget ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.subtext, 0.22)
                         }
 
-                        // Window tiles inside workspace card (event-driven HyprService clients)
-                        Grid {
-                            id: winGrid
+                        // Proportional monitor canvas (strict 2px inset between adjacent tiled windows)
+                        Item {
+                            id: previewArea
                             visible: wsCard.wins.length > 0
                             anchors.fill: parent
                             anchors.topMargin: 28
                             anchors.leftMargin: 6
                             anchors.rightMargin: 6
                             anchors.bottomMargin: 6
-                            columns: wsCard.wins.length <= 1 ? 1 : 2
-                            columnSpacing: 4
-                            rowSpacing: 4
-
-                            readonly property int maxShown: Math.min(4, wsCard.wins.length)
-                            readonly property int rowCount: Math.max(1, Math.ceil(maxShown / columns))
-                            readonly property int cellW: Math.floor((width - (columns - 1) * 4) / columns)
-                            readonly property int cellH: Math.floor((height - (rowCount - 1) * 4) / rowCount)
+                            z: 5
 
                             Repeater {
-                                model: wsCard.wins.slice(0, 4)
+                                model: wsCard.wins
 
                                 Rectangle {
                                     id: winTile
                                     required property var modelData
+                                    required property int index
+
                                     readonly property string winAddr: modelData && modelData.address ? String(modelData.address) : ""
+                                    readonly property string normAddr: HyprService.normalizeAddress(winAddr)
                                     readonly property string winClass: modelData ? String(modelData.class || modelData.initialClass || modelData.title || "Window") : "Window"
                                     readonly property string winTitle: modelData ? String(modelData.title || modelData.initialTitle || winClass) : winClass
                                     readonly property string winIcon: root.resolveIconForClass(winClass)
-                                    readonly property bool isFocusedWin: HyprService.normalizeAddress(winAddr) !== ""
-                                        && HyprService.normalizeAddress(winAddr) === HyprService.activeAddress
+                                    readonly property var wlHandle: root.waylandHandleFor(winAddr)
+                                    readonly property bool isFloating: !!(modelData && modelData.floating)
+                                    readonly property bool isFocusedWin: normAddr !== "" && normAddr === HyprService.activeAddress
+                                    readonly property bool isBeingDragged: root.draggingWin && normAddr !== "" && normAddr === HyprService.normalizeAddress(root.dragAddr)
+                                    readonly property bool isHoveredWin: !root.draggingWin && winMa.containsMouse
 
-                                    width: winGrid.cellW
-                                    height: winGrid.cellH
+                                    readonly property var monBounds: root.monitorBoundsFor(modelData && typeof modelData.monitor === "number" ? modelData.monitor : 0)
+                                    readonly property real rawX: (modelData && Array.isArray(modelData.at) && modelData.at.length >= 2)
+                                        ? Math.max(0, Math.min(0.95, (modelData.at[0] - monBounds.x) / monBounds.w)) : 0.0
+                                    readonly property real rawY: (modelData && Array.isArray(modelData.at) && modelData.at.length >= 2)
+                                        ? Math.max(0, Math.min(0.95, (modelData.at[1] - monBounds.y) / monBounds.h)) : 0.0
+                                    readonly property real rawW: (modelData && Array.isArray(modelData.size) && modelData.size.length >= 2 && modelData.size[0] > 0)
+                                        ? Math.max(0.08, Math.min(1.0, modelData.size[0] / monBounds.w)) : 1.0
+                                    readonly property real rawH: (modelData && Array.isArray(modelData.size) && modelData.size.length >= 2 && modelData.size[1] > 0)
+                                        ? Math.max(0.08, Math.min(1.0, modelData.size[1] / monBounds.h)) : 1.0
+
+                                    // 2px inset on every side guarantees adjacent tiled windows never overlap hitboxes
+                                    readonly property int insetPx: 2
+                                    readonly property int calcW: Math.max(26, Math.min(previewArea.width - insetPx * 2, Math.round(rawW * previewArea.width) - insetPx * 2))
+                                    readonly property int calcH: Math.max(22, Math.min(previewArea.height - insetPx * 2, Math.round(rawH * previewArea.height) - insetPx * 2))
+
+                                    x: Math.max(insetPx, Math.min(Math.max(insetPx, previewArea.width - calcW - insetPx), Math.round(rawX * previewArea.width) + insetPx))
+                                    y: Math.max(insetPx, Math.min(Math.max(insetPx, previewArea.height - calcH - insetPx), Math.round(rawY * previewArea.height) + insetPx))
+                                    width: calcW
+                                    height: calcH
+                                    z: isFloating ? (24 + index) : (isHoveredWin ? 18 : (isFocusedWin ? 10 : index + 1))
+
                                     radius: 6
-                                    color: isFocusedWin ? Theme.alpha(Theme.primaryContainer, 0.42) : Theme.surfaceLow
-                                    border.width: 1
-                                    border.color: (winMa.containsMouse || isFocusedWin) ? Theme.accent : Theme.borderSoft
+                                    color: isFocusedWin
+                                        ? Theme.alpha(Theme.primaryContainer, 0.56)
+                                        : Theme.surfaceLow
+                                    border.width: (isHoveredWin || isFocusedWin) ? 2 : 1
+                                    border.color: isHoveredWin ? Theme.accent : (isFocusedWin ? Theme.accentBorder : Theme.borderSoft)
+                                    opacity: isBeingDragged ? 0.35 : 1.0
                                     clip: true
 
-                                    // Crisp centered app icon (with Nerd Font fallback)
+                                    Behavior on opacity { Anim { type: Anim.FastEffects } }
+                                    Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+                                    // Rich fallback card underneath live capture (shown when capture is not yet ready)
                                     Item {
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.top: parent.top
-                                        anchors.bottom: titleBar.top
+                                        anchors.fill: parent
+                                        visible: !scView.visible || !scView.hasContent
+
+                                        // Mini faux titlebar header for instant app readability
+                                        Rectangle {
+                                            visible: winTile.height >= 44
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            height: 14
+                                            color: Theme.alpha(Theme.surfaceHighest, 0.72)
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.leftMargin: 5
+                                                anchors.rightMargin: 5
+                                                text: winTile.winClass
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 8
+                                                font.weight: Font.Bold
+                                                color: Theme.subtext
+                                                elide: Text.ElideRight
+                                            }
+                                        }
 
                                         Image {
                                             id: tileIconImg
                                             anchors.centerIn: parent
-                                            width: Math.min(28, Math.max(16, Math.round(parent.height * 0.56)))
+                                            anchors.verticalCenterOffset: titleBar.visible ? -4 : 0
+                                            width: Math.min(28, Math.max(14, Math.round(Math.min(parent.width, parent.height) * 0.48)))
                                             height: width
                                             visible: winTile.winIcon !== ""
                                             source: winTile.winIcon
@@ -360,33 +686,71 @@ PanelWindow {
 
                                         Icon {
                                             anchors.centerIn: parent
+                                            anchors.verticalCenterOffset: titleBar.visible ? -4 : 0
                                             visible: winTile.winIcon === "" || tileIconImg.status !== Image.Ready
-                                            text: "󰖯"
+                                            text: winTile.isFloating ? "󰖲" : "󰖯"
                                             size: 16
                                             color: winTile.isFocusedWin ? Theme.accent : Theme.subtext
                                         }
                                     }
 
-                                    // Bottom window title pill
+                                    // Safe live preview via Wayland foreign-toplevel (active only while Overview is open)
+                                    ScreencopyView {
+                                        id: scView
+                                        anchors.fill: parent
+                                        anchors.margins: 1
+                                        constraintSize.width: Math.max(32, Math.round(winTile.width))
+                                        constraintSize.height: Math.max(24, Math.round(winTile.height))
+                                        captureSource: (root.open && winTile.wlHandle) ? winTile.wlHandle : null
+                                        live: root.open && !HardwareService.gameMode
+                                        visible: root.open && winTile.wlHandle !== null
+                                    }
+
+                                    // Compact frosted bottom identity pill (mini app icon + short window title)
                                     Rectangle {
                                         id: titleBar
+                                        visible: winTile.height >= 34
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
-                                        height: 19
-                                        color: Theme.alpha(Theme.surface, 0.84)
+                                        anchors.leftMargin: 1
+                                        anchors.rightMargin: 1
+                                        anchors.bottomMargin: 1
+                                        height: 18
+                                        bottomLeftRadius: 5
+                                        bottomRightRadius: 5
+                                        color: Theme.alpha(Theme.surface, 0.86)
 
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.leftMargin: 5
-                                            anchors.rightMargin: 5
-                                            text: winTile.winTitle
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 9
-                                            color: (winMa.containsMouse || winTile.isFocusedWin) ? Theme.accent : Theme.text
-                                            elide: Text.ElideRight
+                                        Row {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 4
+                                            anchors.rightMargin: 4
+                                            spacing: 4
+
+                                            Image {
+                                                id: miniAppImg
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 11
+                                                height: 11
+                                                visible: winTile.winIcon !== "" && winTile.width >= 54
+                                                source: winTile.winIcon
+                                                sourceSize.width: 24
+                                                sourceSize.height: 24
+                                                asynchronous: true
+                                                cache: true
+                                                smooth: true
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(12, parent.width - (miniAppImg.visible ? 15 : 0))
+                                                text: winTile.winTitle
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 9
+                                                font.weight: (winTile.isHoveredWin || winTile.isFocusedWin) ? Font.Bold : Font.Medium
+                                                color: (winTile.isHoveredWin || winTile.isFocusedWin) ? Theme.accent : Theme.text
+                                                elide: Text.ElideRight
+                                            }
                                         }
                                     }
 
@@ -394,14 +758,73 @@ PanelWindow {
                                         id: winMa
                                         anchors.fill: parent
                                         hoverEnabled: true
+                                        preventStealing: true
                                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: (mouse) => {
+                                        cursorShape: root.draggingWin ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                                        property real pressX: 0
+                                        property real pressY: 0
+                                        property bool leftHeld: false
+                                        property bool startedDrag: false
+
+                                        onEntered: root.setHoverInfo(winTile.winClass, winTile.winTitle)
+                                        onExited: root.clearHoverInfo(winTile.winTitle)
+
+                                        onPressed: (mouse) => {
+                                            if (mouse.button === Qt.LeftButton) {
+                                                const p = winMa.mapToItem(overviewFrame, mouse.x, mouse.y);
+                                                pressX = p.x;
+                                                pressY = p.y;
+                                                leftHeld = true;
+                                                startedDrag = false;
+                                            }
+                                        }
+
+                                        onPositionChanged: (mouse) => {
+                                            if (!leftHeld)
+                                                return;
+                                            const p = winMa.mapToItem(overviewFrame, mouse.x, mouse.y);
+                                            const dist = Math.hypot(p.x - pressX, p.y - pressY);
+                                            if (!startedDrag && dist >= 5) {
+                                                startedDrag = true;
+                                                root.dragAddr = winTile.winAddr;
+                                                root.dragSourceWs = wsCard.wsId;
+                                                root.dragFromSpecial = false;
+                                                root.dragClass = winTile.winClass;
+                                                root.dragTitle = winTile.winTitle;
+                                                root.dragIcon = winTile.winIcon;
+                                                root.dragGhostW = Math.max(118, Math.min(220, Math.round(winTile.width * 1.25)));
+                                                root.dragGhostH = Math.max(66, Math.min(136, Math.round(winTile.height * 1.25)));
+                                                root.draggingWin = true;
+                                            }
+                                            if (startedDrag)
+                                                root.updateDragPosition(p.x, p.y);
+                                        }
+
+                                        onReleased: (mouse) => {
                                             if (mouse.button === Qt.MiddleButton) {
                                                 HyprService.closeWindow(winTile.winAddr);
-                                            } else {
-                                                HyprService.focusWindow(winTile.winAddr);
-                                                root.closeRequested();
+                                                HyprService.refreshClients();
+                                                postDropRefresh.restart();
+                                                return;
+                                            }
+                                            if (leftHeld) {
+                                                leftHeld = false;
+                                                if (startedDrag) {
+                                                    startedDrag = false;
+                                                    root.commitDrop();
+                                                } else {
+                                                    HyprService.focusWindow(winTile.winAddr);
+                                                    root.closeRequested();
+                                                }
+                                            }
+                                        }
+
+                                        onCanceled: {
+                                            leftHeld = false;
+                                            if (startedDrag) {
+                                                startedDrag = false;
+                                                root.clearDragState();
                                             }
                                         }
                                     }
@@ -412,12 +835,20 @@ PanelWindow {
                 }
             }
 
-            // Scratchpads section underneath
+            // Scratchpads section underneath (drop target & drag source)
             Card {
+                id: scratchpadCard
                 width: parent.width
                 height: 118
                 padX: 12
                 padY: 10
+                readonly property bool isDropTarget: root.draggingWin && root.dragHoverTarget === -1 && !root.dragFromSpecial
+                color: isDropTarget ? Theme.alpha(Theme.tertiary, 0.20) : Theme.bgTile
+                border.width: isDropTarget ? 2 : 1
+                border.color: isDropTarget ? Theme.tertiary : Theme.borderSoft
+
+                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                 Column {
                     width: parent.width
@@ -437,11 +868,11 @@ PanelWindow {
                         Text {
                             Layout.alignment: Qt.AlignVCenter
                             Layout.fillWidth: true
-                            text: "SCRATCHPADS"
+                            text: scratchpadCard.isDropTarget ? "DROP TO MOVE TO SCRATCHPAD (special:term)" : "SCRATCHPADS"
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
                             font.weight: Font.Bold
-                            color: Theme.subtext
+                            color: scratchpadCard.isDropTarget ? Theme.tertiary : Theme.subtext
                             elide: Text.ElideRight
                         }
 
@@ -462,10 +893,12 @@ PanelWindow {
 
                     Text {
                         visible: root.scratchpadWindows.length === 0
-                        text: "No hidden scratchpad windows right now — press Toggle Term or Super+Shift+Return."
+                        text: scratchpadCard.isDropTarget
+                            ? "Release to move window into special:term scratchpad."
+                            : "No hidden scratchpad windows right now — drag a window here or press Super+Shift+Return."
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
-                        color: Theme.subtext
+                        color: scratchpadCard.isDropTarget ? Theme.text : Theme.subtext
                     }
 
                     Row {
@@ -479,25 +912,34 @@ PanelWindow {
                                 id: spCard
                                 required property var modelData
                                 readonly property string spAddr: modelData && modelData.address ? String(modelData.address) : ""
+                                readonly property string normAddr: HyprService.normalizeAddress(spAddr)
                                 readonly property string spWs: (modelData && modelData.workspace && modelData.workspace.name)
                                     ? String(modelData.workspace.name) : "special:term"
                                 readonly property string spClass: modelData ? String(modelData.class || modelData.initialClass || spWs) : spWs
                                 readonly property string spTitle: (modelData && modelData.title) ? String(modelData.title) : spClass
                                 readonly property string spIcon: root.resolveIconForClass(spClass)
+                                readonly property var spWlHandle: root.waylandHandleFor(spAddr)
+                                readonly property bool isBeingDragged: root.draggingWin && normAddr !== "" && normAddr === HyprService.normalizeAddress(root.dragAddr)
 
                                 width: 170
                                 height: 64
                                 radius: Theme.radiusSm
                                 color: Theme.surfaceLow
-                                border.width: 1
+                                border.width: spMa.containsMouse ? 2 : 1
                                 border.color: spMa.containsMouse ? Theme.accent : Theme.borderSoft
+                                opacity: isBeingDragged ? 0.35 : 1.0
+                                scale: (!root.draggingWin && spMa.containsMouse) ? 1.03 : 1.0
                                 clip: true
+
+                                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                                Behavior on scale { Anim { type: Anim.Jiggle } }
 
                                 Item {
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
                                     anchors.bottom: spBar.top
+                                    visible: !spScView.visible || !spScView.hasContent
 
                                     Image {
                                         id: spIconImg
@@ -522,13 +964,24 @@ PanelWindow {
                                     }
                                 }
 
+                                ScreencopyView {
+                                    id: spScView
+                                    anchors.fill: parent
+                                    anchors.margins: 1
+                                    constraintSize.width: spCard.width
+                                    constraintSize.height: spCard.height
+                                    captureSource: (root.open && spCard.spWlHandle) ? spCard.spWlHandle : null
+                                    live: root.open && !HardwareService.gameMode
+                                    visible: root.open && spCard.spWlHandle !== null
+                                }
+
                                 Rectangle {
                                     id: spBar
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
                                     height: 20
-                                    color: Theme.alpha(Theme.surface, 0.84)
+                                    color: Theme.alpha(Theme.surface, 0.86)
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
@@ -540,7 +993,7 @@ PanelWindow {
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 10
                                         font.weight: Font.DemiBold
-                                        color: Theme.text
+                                        color: spMa.containsMouse ? Theme.accent : Theme.text
                                         elide: Text.ElideRight
                                     }
                                 }
@@ -549,13 +1002,205 @@ PanelWindow {
                                     id: spMa
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        HyprService.toggleSpecial(spCard.spWs);
-                                        root.closeRequested();
+                                    preventStealing: true
+                                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                    cursorShape: root.draggingWin ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                                    property real pressX: 0
+                                    property real pressY: 0
+                                    property bool leftHeld: false
+                                    property bool startedDrag: false
+
+                                    onEntered: root.setHoverInfo(spCard.spClass, spCard.spTitle)
+                                    onExited: root.clearHoverInfo(spCard.spTitle)
+
+                                    onPressed: (mouse) => {
+                                        if (mouse.button === Qt.LeftButton) {
+                                            const p = spMa.mapToItem(overviewFrame, mouse.x, mouse.y);
+                                            pressX = p.x;
+                                            pressY = p.y;
+                                            leftHeld = true;
+                                            startedDrag = false;
+                                        }
+                                    }
+
+                                    onPositionChanged: (mouse) => {
+                                        if (!leftHeld)
+                                            return;
+                                        const p = spMa.mapToItem(overviewFrame, mouse.x, mouse.y);
+                                        if (!startedDrag && Math.hypot(p.x - pressX, p.y - pressY) >= 5) {
+                                            startedDrag = true;
+                                            root.dragAddr = spCard.spAddr;
+                                            root.dragSourceWs = -1;
+                                            root.dragFromSpecial = true;
+                                            root.dragClass = spCard.spClass;
+                                            root.dragTitle = spCard.spTitle;
+                                            root.dragIcon = spCard.spIcon;
+                                            root.dragGhostW = 176;
+                                            root.dragGhostH = 74;
+                                            root.draggingWin = true;
+                                        }
+                                        if (startedDrag)
+                                            root.updateDragPosition(p.x, p.y);
+                                    }
+
+                                    onReleased: (mouse) => {
+                                        if (mouse.button === Qt.MiddleButton) {
+                                            HyprService.closeWindow(spCard.spAddr);
+                                            HyprService.refreshClients();
+                                            postDropRefresh.restart();
+                                            return;
+                                        }
+                                        if (leftHeld) {
+                                            leftHeld = false;
+                                            if (startedDrag) {
+                                                startedDrag = false;
+                                                root.commitDrop();
+                                            } else {
+                                                HyprService.toggleSpecial(spCard.spWs);
+                                                root.closeRequested();
+                                            }
+                                        }
+                                    }
+
+                                    onCanceled: {
+                                        leftHeld = false;
+                                        if (startedDrag) {
+                                            startedDrag = false;
+                                            root.clearDragState();
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Proportional Floating Drag Ghost Overlay with live preview + target badge
+        Item {
+            id: dragGhostWrap
+            visible: root.draggingWin
+            x: Math.round(root.dragOverlayX - width / 2)
+            y: Math.round(root.dragOverlayY - height / 2)
+            width: root.dragGhostW
+            height: root.dragGhostH
+            z: 100
+
+            // Soft elevation shadow
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -3
+                anchors.topMargin: 3
+                radius: Theme.radius + 2
+                color: Theme.alpha(Theme.scrim, 0.38)
+                scale: 1.06
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radius
+                color: Theme.alpha(Theme.surfaceContainer, 0.96)
+                border.width: 2
+                border.color: Theme.accent
+                scale: 1.06
+                clip: true
+
+                ScreencopyView {
+                    id: ghostSc
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    captureSource: (root.draggingWin && root.dragWlHandle) ? root.dragWlHandle : null
+                    live: false
+                    visible: root.draggingWin && root.dragWlHandle !== null
+                }
+
+                // Fallback icon when capture isn't ready
+                Item {
+                    anchors.fill: parent
+                    anchors.bottomMargin: 22
+                    visible: !ghostSc.visible || !ghostSc.hasContent
+
+                    Image {
+                        id: ghostImg
+                        anchors.centerIn: parent
+                        width: 26
+                        height: 26
+                        visible: root.dragIcon !== ""
+                        source: root.dragIcon
+                        sourceSize.width: 48
+                        sourceSize.height: 48
+                        asynchronous: true
+                        smooth: true
+                    }
+
+                    Icon {
+                        anchors.centerIn: parent
+                        visible: root.dragIcon === "" || ghostImg.status !== Image.Ready
+                        text: "󰖯"
+                        size: 18
+                        color: Theme.accent
+                    }
+                }
+
+                // Target badge pill top-right
+                Rectangle {
+                    visible: root.dragHoverTarget !== 0
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 5
+                    height: 18
+                    width: ghostBadgeTxt.implicitWidth + 10
+                    radius: Theme.radiusPill
+                    color: Theme.accent
+
+                    Text {
+                        id: ghostBadgeTxt
+                        anchors.centerIn: parent
+                        text: root.dragHoverTarget >= 1 ? ("→ WS " + root.dragHoverTarget) : "→ Scratchpad"
+                        font.family: Theme.fontMono
+                        font.pixelSize: 9
+                        font.weight: Font.Bold
+                        color: Theme.fgAccent
+                    }
+                }
+
+                // Bottom title strip
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 22
+                    color: Theme.alpha(Theme.surface, 0.90)
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        spacing: 5
+
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 12
+                            height: 12
+                            visible: root.dragIcon !== ""
+                            source: root.dragIcon
+                            sourceSize.width: 24
+                            sourceSize.height: 24
+                            asynchronous: true
+                            smooth: true
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(20, parent.width - (root.dragIcon !== "" ? 17 : 0))
+                            text: root.dragTitle || root.dragClass
+                            font.family: Theme.fontSans
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: Theme.text
+                            elide: Text.ElideRight
                         }
                     }
                 }

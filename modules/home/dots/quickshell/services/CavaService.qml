@@ -23,10 +23,12 @@ Singleton {
         return Math.min(64, best);
     }
 
-    // Pause Cava automatically in fullscreen (when enabled) or Game Mode for zero gaming CPU overhead.
+    // Pause Cava automatically in fullscreen (when enabled), Game Mode, or LockScreen for zero CPU overhead.
     // Also gate Cava on live audio activity (MPRIS playing or active PipeWire stream) with a 4s grace
     // period so track transitions never stutter while silent desktops spend 0% CPU on cava.
-    readonly property bool gamingQuiet: (Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || HardwareService.gameMode
+    readonly property bool gamingQuiet: (Prefs.autoPauseFullscreen && HyprService.activeFullscreen)
+        || HardwareService.gameMode
+        || HyprService.screenLocked
     readonly property bool audioSounding: {
         if (MediaService.playing)
             return true;

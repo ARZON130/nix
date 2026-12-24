@@ -112,12 +112,12 @@ Singleton {
         onTriggered: root.checkActiveWallpaper(true)
     }
 
-    // Lightweight periodic wallpaper watcher (paused during fullscreen/Game Mode; instant sync via FileView)
+    // Low-frequency fallback wallpaper watcher (paused during fullscreen/Game Mode/LockScreen; instant sync via FileView & WallpaperService)
     Timer {
         id: wallpaperWatchTimer
-        interval: 8000
+        interval: 30000
         repeat: true
-        running: !HyprService.activeFullscreen && !HardwareService.gameMode
+        running: !HyprService.activeFullscreen && !HardwareService.gameMode && !HyprService.screenLocked
         onTriggered: root.checkActiveWallpaper(false)
     }
 

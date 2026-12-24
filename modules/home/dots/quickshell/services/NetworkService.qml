@@ -93,7 +93,7 @@ Singleton {
         id: telemetryTimer
         interval: 2000
         repeat: true
-        running: root.activeOpen
+        running: root.activeOpen && !HyprService.screenLocked
         onTriggered: root.sampleTelemetry()
     }
 
@@ -101,7 +101,7 @@ Singleton {
         id: nmPollTimer
         interval: 6000
         repeat: true
-        running: root.activeOpen
+        running: root.activeOpen && !HyprService.screenLocked
         onTriggered: root.refresh(false)
     }
 

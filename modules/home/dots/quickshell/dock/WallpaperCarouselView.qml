@@ -74,6 +74,7 @@ Item {
         spacing: 12
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 540
         model: (root.active && root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
 
         Behavior on opacity { Anim { type: Anim.FastEffects } }
@@ -114,15 +115,17 @@ Item {
                 Behavior on scale { Anim { type: Anim.FastEffects } }
                 Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-                Image {
+                RoundedArt {
                     anchors.fill: parent
                     anchors.margins: 2
+                    radius: Math.max(0, parent.radius - 2)
+                    borderWidth: 0
+                    color: Theme.surfaceHigh
+                    fallbackIcon: "󰸉"
+                    iconSize: 22
+                    maxSourceWidth: 420
+                    maxSourceHeight: 240
                     source: "file://" + carDel.modelData.path
-                    sourceSize.width: 320
-                    sourceSize.height: 190
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    cache: true
                 }
 
                 Rectangle {
@@ -152,7 +155,12 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    height: 32
+                    anchors.leftMargin: 2
+                    anchors.rightMargin: 2
+                    anchors.bottomMargin: 2
+                    height: 30
+                    bottomLeftRadius: Math.max(0, parent.radius - 2)
+                    bottomRightRadius: Math.max(0, parent.radius - 2)
                     color: Theme.alpha(Theme.surface, 0.82)
 
                     Text {
@@ -193,6 +201,7 @@ Item {
         anchors.fill: parent
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 280
         cellWidth: Math.floor(width / root.gridCols)
         cellHeight: Math.round(cellWidth * 0.72)
         model: (root.active && root.viewMode === "grid" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
@@ -224,15 +233,17 @@ Item {
                 Behavior on scale { Anim { type: Anim.FastEffects } }
                 Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-                Image {
+                RoundedArt {
                     anchors.fill: parent
                     anchors.margins: 2
+                    radius: Math.max(0, parent.radius - 2)
+                    borderWidth: 0
+                    color: Theme.surfaceHigh
+                    fallbackIcon: "󰸉"
+                    iconSize: 20
+                    maxSourceWidth: 320
+                    maxSourceHeight: 220
                     source: "file://" + gridDel.modelData.path
-                    sourceSize.width: 280
-                    sourceSize.height: 200
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    cache: true
                 }
 
                 Rectangle {
@@ -262,7 +273,12 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    height: 28
+                    anchors.leftMargin: 2
+                    anchors.rightMargin: 2
+                    anchors.bottomMargin: 2
+                    height: 26
+                    bottomLeftRadius: Math.max(0, parent.radius - 2)
+                    bottomRightRadius: Math.max(0, parent.radius - 2)
                     color: Theme.alpha(Theme.surface, 0.82)
 
                     Text {
@@ -304,6 +320,7 @@ Item {
         spacing: 7
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 260
         model: (root.active && root.viewMode === "list" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
 
         Behavior on opacity { Anim { type: Anim.FastEffects } }
@@ -332,24 +349,19 @@ Item {
                 anchors.margins: 7
                 spacing: 12
 
-                // 16:10 rounded thumbnail
-                Rectangle {
+                // 16:10 true rounded thumbnail
+                RoundedArt {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 82
                     height: 48
                     radius: Math.max(4, Theme.radiusSm - 2)
+                    borderWidth: 0
                     color: Theme.surfaceLow
-                    clip: true
-
-                    Image {
-                        anchors.fill: parent
-                        source: "file://" + listDel.modelData.path
-                        sourceSize.width: 160
-                        sourceSize.height: 96
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        cache: true
-                    }
+                    fallbackIcon: "󰸉"
+                    iconSize: 16
+                    maxSourceWidth: 160
+                    maxSourceHeight: 96
+                    source: "file://" + listDel.modelData.path
                 }
 
                 Column {

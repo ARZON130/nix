@@ -774,8 +774,10 @@ Item {
             return true;
         }
         if (item.kind === "action") {
-            root.triggerAction(item.payload.actionId);
-            root.requestClose();
+            const actId = item.payload.actionId;
+            if (actId !== "wallpapers" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
+                root.requestClose();
+            root.triggerAction(actId);
             return true;
         }
         if (item.kind === "file") {

@@ -3,8 +3,11 @@ import QtQuick.Shapes
 import ".."
 
 // Vector inverted concave corner (fillet/ear) rendered via QtQuick.Shapes CurveRenderer
-// for crisp, zero-aliasing curves at 180Hz with zero CPU Canvas repaints.
-// Bridges a vertical card edge seamlessly into a top or bottom screen/bar edge.
+// for crisp, zero-aliasing curves at 180Hz with zero idle repaints.
+// Bridges a vertical card edge seamlessly into a top or bottom screen/bar edge:
+// - Fill abuts card edge at exact x = cardX (zero double-alpha seam on translucent glass).
+// - 1px concave rim stroke meets the card's open border path at exact (cardX ± 0.5, edgeY)
+//   for a 100% continuous vector silhouette with no straight vertical seam cutting through.
 Item {
     id: root
 
@@ -19,13 +22,14 @@ Item {
     property color fillColor: Theme.bg
     property color strokeColor: "transparent"
     property real strokeWidth: 1.0
+    // Aligns rim centerline with a card's 1px inner border at x = w + 0.5 (zero horizontal step)
+    property bool flushStroke: true
 
     readonly property real w: Math.max(0, root.width)
     readonly property real h: Math.max(0, root.height)
     readonly property real k: 0.55228475
 
-    // Map canonical bottom-left coordinates into any of the 4 orientations:
-    // Canonical bottom-left: (w, 0) along card left wall -> concave curve -> (0, h) along bottom edge -> (w, h) corner.
+    // Canonical bottom-left mapping: (w, 0) card wall -> concave curve -> (0, h) screen edge -> (w, h) corner.
     function px(u) {
         return root.mirrored ? (root.w - u) : u;
     }
@@ -42,11 +46,11 @@ Item {
     Shape {
         id: shape
         anchors.fill: parent
-        visible: root.w > 0.5 && root.h > 0.5
+        visible: root.visible && root.w > 0.5 && root.h > 0.5
         antialiasing: true
         preferredRendererType: Shape.CurveRenderer
 
-        // Solid concave fill wedge
+        // Solid concave fill wedge abutting the card edge cleanly (no double-alpha overlap)
         ShapePath {
             fillColor: root.fillColor
             strokeColor: "transparent"
@@ -73,7 +77,7 @@ Item {
             }
         }
 
-        // Crisp 1px border rim following only the concave arc to continue card borders cleanly
+        // Crisp 1px concave arc continuing the card's outer border seamlessly to the screen edge
         ShapePath {
             id: rimPath
             fillColor: "transparent"
@@ -82,19 +86,19 @@ Item {
             capStyle: ShapePath.FlatCap
 
             readonly property real inset: root.strokeWidth * 0.5
-            readonly property real rw: Math.max(0, root.w - inset)
-            readonly property real rh: Math.max(0, root.h - inset)
+            readonly property real startEdgeX: root.flushStroke ? (root.w + inset) : Math.max(0, root.w - inset)
+            readonly property real endEdgeY: Math.max(0, root.h - inset)
 
-            startX: root.px(rimPath.rw)
+            startX: root.px(rimPath.startEdgeX)
             startY: root.py(0)
 
             PathCubic {
-                control1X: root.px(rimPath.rw)
-                control1Y: root.py(rimPath.rh * root.k)
-                control2X: root.px(rimPath.rw * root.k)
-                control2Y: root.py(rimPath.rh)
+                control1X: root.px(rimPath.startEdgeX)
+                control1Y: root.py(rimPath.endEdgeY * root.k)
+                control2X: root.px(rimPath.startEdgeX * root.k)
+                control2Y: root.py(rimPath.endEdgeY)
                 x: root.px(0)
-                y: root.py(rimPath.rh)
+                y: root.py(rimPath.endEdgeY)
             }
         }
     }

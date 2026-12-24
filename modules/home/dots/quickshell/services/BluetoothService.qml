@@ -56,7 +56,7 @@ Singleton {
         id: pollTimer
         interval: 2500
         repeat: true
-        running: root.activeOpen
+        running: root.activeOpen && !HyprService.screenLocked
         onTriggered: root.refresh()
     }
 

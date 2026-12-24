@@ -38,6 +38,8 @@ Singleton {
         hyprGapsOut: 15,
         hyprBorderSize: 2,
         animSpeed: "smooth",
+        animDurationScale: 1.35,
+        animBounce: 0.55,
         lockBlur: 72,
         lockShowMedia: true,
         fontFamily: "Iosevka Nerd Font",
@@ -50,7 +52,7 @@ Singleton {
         weatherLon: -44.3068,
         launcherMode: "command-palette",
         launcherStyle: "morph",
-        dockMode: "smart",
+        dockPillMode: "smart",
         dropZoneX: -1,
         dropZoneY: -1,
         wallpaperViewMode: "carousel",
@@ -120,6 +122,8 @@ Singleton {
     property int hyprGapsOut: 15
     property int hyprBorderSize: 2
     property string animSpeed: "smooth"       // "smooth" | "fast" | "off"
+    property real animDurationScale: 1.35     // 0.50 .. 2.50 global duration multiplier
+    property real animBounce: 0.55            // 0.0 .. 1.0 global overshoot/jiggle intensity
     property int lockBlur: 72                 // 0..100 lock screen blur & dim intensity
     property bool lockShowMedia: true
     property string fontFamily: "Iosevka Nerd Font"
@@ -136,7 +140,7 @@ Singleton {
     // Launcher / Dock Pill / Wallpaper Picker
     property string launcherMode: "command-palette"   // "command-palette" | "dock-drawer" | "rofi"
     property string launcherStyle: "morph"            // "morph" | "centered"
-    property string dockMode: "smart"                 // "smart" | "visible"
+    property string dockPillMode: "smart"             // "smart" | "always"
     property int dropZoneX: -1                        // -1 = centered
     property int dropZoneY: -1                        // -1 = centered
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
@@ -385,6 +389,8 @@ Singleton {
             hyprGapsOut: root.hyprGapsOut,
             hyprBorderSize: root.hyprBorderSize,
             animSpeed: root.animSpeed,
+            animDurationScale: root.animDurationScale,
+            animBounce: root.animBounce,
             lockBlur: root.lockBlur,
             lockShowMedia: root.lockShowMedia,
             fontFamily: root.fontFamily,
@@ -397,7 +403,7 @@ Singleton {
             weatherLon: root.weatherLon,
             launcherMode: root.launcherMode,
             launcherStyle: root.launcherStyle,
-            dockMode: root.dockMode,
+            dockPillMode: root.dockPillMode,
             dropZoneX: root.dropZoneX,
             dropZoneY: root.dropZoneY,
             wallpaperDir: root.wallpaperDir,
@@ -479,6 +485,10 @@ Singleton {
             root.hyprBorderSize = Math.max(0, Math.min(6, Math.round(obj.hyprBorderSize)));
         if (obj.animSpeed === "smooth" || obj.animSpeed === "fast" || obj.animSpeed === "off")
             root.animSpeed = obj.animSpeed;
+        if (typeof obj.animDurationScale === "number")
+            root.animDurationScale = Math.round(Math.max(0.50, Math.min(2.50, obj.animDurationScale)) * 100) / 100;
+        if (typeof obj.animBounce === "number")
+            root.animBounce = Math.round(Math.max(0.0, Math.min(1.0, obj.animBounce)) * 100) / 100;
         if (typeof obj.lockBlur === "number")
             root.lockBlur = Math.max(0, Math.min(100, Math.round(obj.lockBlur)));
         if (typeof obj.lockShowMedia === "boolean")
@@ -499,14 +509,18 @@ Singleton {
             root.weatherLat = obj.weatherLat;
         if (typeof obj.weatherLon === "number")
             root.weatherLon = obj.weatherLon;
-        if (obj.launcherMode === "command-palette" || obj.launcherMode === "dock-drawer" || obj.launcherMode === "rofi")
+        if (obj.launcherMode === "command-palette" || obj.launcherMode === "rofi")
             root.launcherMode = obj.launcherMode;
+        else if (obj.launcherMode === "dock-drawer")
+            root.launcherMode = "command-palette";
         else if (obj.launcherMode === "classic")
             root.launcherMode = "rofi";
         if (obj.launcherStyle === "morph" || obj.launcherStyle === "centered")
             root.launcherStyle = obj.launcherStyle;
-        if (obj.dockMode === "smart" || obj.dockMode === "visible")
-            root.dockMode = obj.dockMode;
+        if (obj.dockPillMode !== undefined)
+            root.dockPillMode = (obj.dockPillMode === "always") ? "always" : "smart";
+        else if (obj.dockMode !== undefined)
+            root.dockPillMode = (obj.dockMode === "always") ? "always" : "smart";
         if (typeof obj.dropZoneX === "number")
             root.dropZoneX = Math.round(obj.dropZoneX);
         if (typeof obj.dropZoneY === "number")

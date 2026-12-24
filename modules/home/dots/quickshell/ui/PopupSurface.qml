@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
@@ -40,16 +41,16 @@ PanelWindow {
     // Normalized progress (0..1) synchronizing body fade/scale without feeding back into geometry
     readonly property real openProgress: Math.max(0.0, Math.min(1.0, root.panelHeight > 0 ? (frame.height / root.panelHeight) : (root.morphOpen ? 1.0 : 0.0)))
 
-    readonly property int exitDuration: Theme.durFastEffects
+    readonly property int exitDuration: Theme.animExit
 
     // Flush dropdown with GPU concave wings in Full mode; tight 5px pill-morph gap in Islands/Capsule
     readonly property bool flushToBar: Prefs.barFull
     readonly property int barGap: root.flushToBar ? 0 : 5
     readonly property int flareSize: root.flushToBar ? 16 : 0
     readonly property int shadowPad: 12
-    // Extra headroom so 180Hz OutBack spring overshoot never clips or resizes the Wayland surface
-    readonly property int overshootPad: 30
-    readonly property int sideExtra: Math.max(root.flareSize, root.shadowPad) + 18
+    // Extra headroom so high-bounce OutBack overshoot never clips or resizes the Wayland surface
+    readonly property int overshootPad: 44
+    readonly property int sideExtra: Math.max(root.flareSize, root.shadowPad) + 24
 
     // Screen & pill geometry calculations
     readonly property int sw: (root.targetScreen && root.targetScreen.width > 0)
@@ -107,7 +108,7 @@ PanelWindow {
         return Math.max(12, Math.min(frame.width - 12, pillMid - frame.x));
     }
 
-    onOpenChanged: {
+    function _syncOpenLifecycle() {
         if (root.open) {
             closeHideTimer.stop();
             root._closing = false;
@@ -116,9 +117,13 @@ PanelWindow {
                 root._shown = true;
                 root.morphOpen = true;
             } else if (!root._shown) {
+                // Mount collapsed at exact pill shape first, then trigger spring expansion next tick
                 root.morphOpen = false;
                 root._shown = true;
-                openMorphTimer.restart();
+                Qt.callLater(function() {
+                    if (root.open && root._shown)
+                        openMorphTimer.restart();
+                });
             } else {
                 openMorphTimer.stop();
                 root.morphOpen = true;
@@ -134,6 +139,7 @@ PanelWindow {
                 } else {
                     root._closing = true;
                     root.morphOpen = false;
+                    closeHideTimer.interval = Math.max(25, root.exitDuration + 35);
                     closeHideTimer.restart();
                 }
             } else {
@@ -143,9 +149,16 @@ PanelWindow {
         }
     }
 
+    Component.onCompleted: {
+        if (root.open)
+            root._syncOpenLifecycle();
+    }
+
+    onOpenChanged: root._syncOpenLifecycle()
+
     Timer {
         id: openMorphTimer
-        interval: 12
+        interval: 16
         repeat: false
         onTriggered: {
             if (root.open)
@@ -155,7 +168,7 @@ PanelWindow {
 
     Timer {
         id: closeHideTimer
-        interval: Math.max(20, root.exitDuration + 30)
+        interval: Math.max(25, root.exitDuration + 35)
         repeat: false
         onTriggered: {
             if (!root.open) {
@@ -216,13 +229,13 @@ PanelWindow {
         onClicked: root.closeRequested()
     }
 
-    // Soft two-tier elevation shadow tracking the morphing pill/card
+    // Soft two-tier elevation shadow tracking the morphing pill/card (never behind Full-mode ConcaveCorners)
     Rectangle {
         visible: frame.height > 12 && frame.opacity > 0.05
         x: frame.x - 4
-        y: frame.y + (Prefs.barBottom ? -4 : 4)
+        y: frame.y + (root.flushTop ? frame.flushFlareDepth : (Prefs.barBottom ? -4 : 4))
         width: frame.width + 8
-        height: frame.height + 4
+        height: Math.max(0, frame.height + 4 - (root.flushToBar ? frame.flushFlareDepth : 0))
         topLeftRadius: frame.topLeftRadius > 0 ? frame.topLeftRadius + 4 : 0
         topRightRadius: frame.topRightRadius > 0 ? frame.topRightRadius + 4 : 0
         bottomLeftRadius: frame.bottomLeftRadius > 0 ? frame.bottomLeftRadius + 4 : 0
@@ -231,15 +244,16 @@ PanelWindow {
         opacity: root.morphOpen ? 1.0 : 0.0
         scale: frame.scale
         transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
+        z: 1
         Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
     Rectangle {
         visible: frame.height > 12 && frame.opacity > 0.05
         x: frame.x - 1
-        y: frame.y + (Prefs.barBottom ? -2 : 2)
+        y: frame.y + (root.flushTop ? frame.flushFlareDepth : (Prefs.barBottom ? -2 : 2))
         width: frame.width + 2
-        height: frame.height + 2
+        height: Math.max(0, frame.height + 2 - (root.flushToBar ? frame.flushFlareDepth : 0))
         topLeftRadius: frame.topLeftRadius > 0 ? frame.topLeftRadius + 1 : 0
         topRightRadius: frame.topRightRadius > 0 ? frame.topRightRadius + 1 : 0
         bottomLeftRadius: frame.bottomLeftRadius > 0 ? frame.bottomLeftRadius + 1 : 0
@@ -248,43 +262,47 @@ PanelWindow {
         opacity: root.morphOpen ? 1.0 : 0.0
         scale: frame.scale
         transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
+        z: 1
         Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
-    // GPU ConcaveCorner edge-blend wings along the bar seam in Full mode
+    // GPU ConcaveCorner edge-blend wings along the bar seam in Full mode (exact subpixel abutment)
     ConcaveCorner {
         visible: root.flushToBar && frame.height > 2 && frame.opacity > 0.02
         corner: Prefs.barBottom ? "bottom-left" : "top-left"
         size: root.flareSize
-        depth: Math.min(root.flareSize, Math.max(0, Math.round(frame.height)))
-        x: Math.round(frame.x) - width
-        y: Prefs.barBottom ? Math.round(frame.y + frame.height - depth) : Math.round(frame.y)
+        depth: frame.flushFlareDepth
+        x: frame.x - width
+        y: Prefs.barBottom ? (frame.y + frame.height - depth) : frame.y
         opacity: frame.opacity
         fillColor: frame.color
-        strokeColor: frame.border.color
-        z: 2
+        strokeColor: frame.borderCol
+        z: 3
     }
 
     ConcaveCorner {
         visible: root.flushToBar && frame.height > 2 && frame.opacity > 0.02
         corner: Prefs.barBottom ? "bottom-right" : "top-right"
         size: root.flareSize
-        depth: Math.min(root.flareSize, Math.max(0, Math.round(frame.height)))
-        x: Math.round(frame.x + frame.width)
-        y: Prefs.barBottom ? Math.round(frame.y + frame.height - depth) : Math.round(frame.y)
+        depth: frame.flushFlareDepth
+        x: frame.x + frame.width
+        y: Prefs.barBottom ? (frame.y + frame.height - depth) : frame.y
         opacity: frame.opacity
         fillColor: frame.color
-        strokeColor: frame.border.color
-        z: 2
+        strokeColor: frame.borderCol
+        z: 3
     }
 
     // Morphing Pill-to-Panel Glass Surface
     Rectangle {
         id: frame
 
+        readonly property color borderCol: Theme.pillBorder
+        readonly property int flushFlareDepth: Math.min(root.flareSize, Math.max(0, Math.round(frame.height)))
+
         x: root.morphOpen ? root.targetLocalX : root.pillLocalX
         y: Prefs.barBottom
-            ? (root.winH - root.shadowPad - root.overshootPad - height + (root.morphOpen ? 0 : 6))
+            ? (root.winH - height + (root.morphOpen ? 0 : (root.flushToBar ? 0 : 6)))
             : (root.morphOpen ? 0 : (root.flushToBar ? 0 : -6))
         width: root.morphOpen ? root.panelWidth : root.pillW
         height: root.morphOpen ? root.panelHeight : root.pillH
@@ -298,62 +316,123 @@ PanelWindow {
         bottomRightRadius: root.flushBottom ? 0 : root.activeRad
 
         color: Theme.bg
-        border.width: 1
-        border.color: Theme.pillBorder
+        border.width: root.flushToBar ? 0 : 1
+        border.color: frame.borderCol
         clip: true
         z: 3
 
         Behavior on x {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on y {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on width {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on height {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on scale {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.PopIn : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.PopIn : Anim.FastEffects; duration: root.morphOpen ? Theme.durPopIn : root.exitDuration }
         }
         Behavior on opacity {
             enabled: root._shown
-            Anim { type: Anim.FastEffects }
+            Anim { type: Anim.FastEffects; duration: root.morphOpen ? Theme.durFastEffects : root.exitDuration }
         }
 
         Behavior on topLeftRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on topRightRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on bottomLeftRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on bottomRightRadius {
             enabled: root._shown
-            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects }
+            Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
 
-        // Seamless bar-seam bridge in Full mode (removes double 1px border touching the bar strip)
-        Rectangle {
-            visible: root.flushToBar && frame.height > 2
-            x: 1
-            y: Prefs.barBottom ? (frame.height - 2) : 0
-            width: Math.max(0, frame.width - 2)
-            height: 2
-            color: frame.color
-            z: 5
+        // Seamless open vector perimeter in Full mode (stops cleanly at the ConcaveCorner wings
+        // with zero vertical seam cutting through the concave flare and zero bar-seam border)
+        Shape {
+            id: flushBorder
+            anchors.fill: parent
+            visible: root.flushToBar && frame.width > 4 && frame.height > 4
+            antialiasing: true
+            preferredRendererType: Shape.CurveRenderer
+            z: 6
+
+            readonly property real w: frame.width
+            readonly property real h: frame.height
+            readonly property real r: Math.max(0, Math.min(root.activeRad, w / 2 - 1, Math.max(0, h - frame.flushFlareDepth - 1)))
+            readonly property real fd: frame.flushFlareDepth
+
+            // Top-bar dropdown: U-shaped border starting below left wing -> bottom corners -> right wing
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: root.flushTop ? frame.borderCol : "transparent"
+                strokeWidth: root.flushTop ? 1 : -1
+                capStyle: ShapePath.FlatCap
+
+                startX: 0.5
+                startY: flushBorder.fd
+                PathLine { x: 0.5; y: Math.max(flushBorder.fd, flushBorder.h - flushBorder.r) }
+                PathArc {
+                    x: flushBorder.r
+                    y: flushBorder.h - 0.5
+                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                    direction: PathArc.Counterclockwise
+                }
+                PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: flushBorder.h - 0.5 }
+                PathArc {
+                    x: flushBorder.w - 0.5
+                    y: Math.max(flushBorder.fd, flushBorder.h - flushBorder.r)
+                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                    direction: PathArc.Counterclockwise
+                }
+                PathLine { x: flushBorder.w - 0.5; y: flushBorder.fd }
+            }
+
+            // Bottom-bar dropup: inverted U-shaped border starting above left wing -> top corners -> right wing
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: root.flushBottom ? frame.borderCol : "transparent"
+                strokeWidth: root.flushBottom ? 1 : -1
+                capStyle: ShapePath.FlatCap
+
+                startX: 0.5
+                startY: Math.max(0, flushBorder.h - flushBorder.fd)
+                PathLine { x: 0.5; y: flushBorder.r }
+                PathArc {
+                    x: flushBorder.r
+                    y: 0.5
+                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                    direction: PathArc.Clockwise
+                }
+                PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: 0.5 }
+                PathArc {
+                    x: flushBorder.w - 0.5
+                    y: flushBorder.r
+                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                    direction: PathArc.Clockwise
+                }
+                PathLine { x: flushBorder.w - 0.5; y: Math.max(0, flushBorder.h - flushBorder.fd) }
+            }
         }
 
         // Subtle pill-aligned top accent shimmer in Islands/Capsule modes reinforcing the pill connection

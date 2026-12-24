@@ -205,35 +205,26 @@ PanelWindow {
                 width: boxSize
                 height: boxSize
 
-                Rectangle {
+                RoundedArt {
+                    id: customLogoArt
                     anchors.centerIn: parent
-                    visible: launcherPill.useCustomImg && customLogoImg.status === Image.Ready
+                    visible: launcherPill.useCustomImg
+                    opacity: customLogoArt.ready ? 1.0 : 0.0
                     width: launcherInner.imgSize
                     height: launcherInner.imgSize
                     radius: Math.max(4, Math.round(launcherInner.imgSize * 0.30))
+                    borderWidth: 0
                     color: "transparent"
-                    clip: true
-
-                    Image {
-                        id: customLogoImg
-                        anchors.centerIn: parent
-                        width: parent.width
-                        height: parent.height
-                        source: launcherPill.useCustomImg ? ("file://" + Prefs.barLogoImagePath) : ""
-                        sourceSize.width: 48
-                        sourceSize.height: 48
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        cache: true
-                        smooth: true
-                    }
+                    maxSourceWidth: 64
+                    maxSourceHeight: 64
+                    source: launcherPill.useCustomImg ? ("file://" + Prefs.barLogoImagePath) : ""
                 }
 
                 Text {
                     anchors.centerIn: parent
                     width: parent.width
                     height: parent.height
-                    visible: !launcherPill.useCustomImg || customLogoImg.status !== Image.Ready
+                    visible: !launcherPill.useCustomImg || !customLogoArt.ready
                     text: Prefs.barLogoIcon || ""
                     font.family: Theme.iconFont
                     font.pixelSize: launcherInner.glyphPx
@@ -259,7 +250,7 @@ PanelWindow {
         }
     }
 
-    // Center Zone: Clock & Date
+    // Center Zone: RecPill immediately to the left of ClockPill (0px when idle -> clock stays dead-center)
     ClockPill {
         id: centerPill
         anchors.centerIn: parent
@@ -267,19 +258,26 @@ PanelWindow {
         onToggleClock: bar.clockRequested(bar.makeAnchor(centerPill, null))
     }
 
-    // Right Zone: Live Rec indicator + Media + Notifications + Audio/Control/Power
+    RecPill {
+        id: recPill
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.right: centerPill.left
+        anchors.rightMargin: recPill.active ? (Prefs.barCapsule ? 16 : 8) : 0
+        onStopRequested: HardwareService.stopRecording()
+        onOpenControlRequested: bar.controlRequested(bar.anchorFor("control"))
+
+        Behavior on anchors.rightMargin {
+            Anim { type: Anim.FastSpatial }
+        }
+    }
+
+    // Right Zone: Media + Notifications + Audio/Control/Power
     Row {
         id: rightGroup
         anchors.right: parent.right
         anchors.rightMargin: Prefs.barFull ? 10 : (Prefs.barCapsule ? 12 : 0)
         anchors.verticalCenter: parent.verticalCenter
         spacing: Prefs.barFull ? 4 : (Prefs.barCapsule ? 18 : 8)
-
-        RecPill {
-            id: recPill
-            onStopRequested: HardwareService.stopRecording()
-            onOpenControlRequested: bar.controlRequested(bar.anchorFor("control"))
-        }
 
         MediaPill {
             id: mediaPill

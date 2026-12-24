@@ -72,21 +72,35 @@ Singleton {
     readonly property int radiusSm: Math.max(4, Prefs.cornerRadius - 4)
     readonly property int radiusPill: 999
 
-    // Centralized Material 3 / Expressive 180Hz motion timing & easing curves (scaled by Prefs.animSpeed)
-    // Per-frame render-thread curves (no 16ms Qt SpringAnimation stepping judder at 180Hz)
-    readonly property real animScale: Prefs.animSpeed === "off" ? 0.0 : (Prefs.animSpeed === "fast" ? 0.55 : 1.0)
-    readonly property int animFast: Math.round(130 * root.animScale)
-    readonly property int animNormal: Math.round(210 * root.animScale)
-    readonly property int animEnter: Math.round(300 * root.animScale)
-    readonly property int animExit: Math.round(180 * root.animScale)
-    readonly property int animSlow: Math.round(360 * root.animScale)
-    readonly property int durFastSpatial: Math.round(240 * root.animScale)
+    // Centralized Material 3 / Expressive 180Hz motion timing & bounce curves
+    // Driven live by Prefs.animSpeed, Prefs.animDurationScale (0.50..2.50) & Prefs.animBounce (0.0..1.0)
+    // Per-frame render-thread easing only (no 16ms Qt spring-integrator stepping judder at 180Hz)
+    readonly property real animScale: Prefs.animSpeed === "off"
+        ? 0.0
+        : Math.max(0.50, Math.min(2.50, Prefs.animDurationScale))
+    readonly property real bounceIntensity: Prefs.animSpeed === "off"
+        ? 0.0
+        : Math.max(0.0, Math.min(1.0, Prefs.animBounce))
+
+    // Recalibrated 180Hz base durations (all strict int via Math.round)
+    readonly property int animFast: Math.round(180 * root.animScale)
+    readonly property int animNormal: Math.round(260 * root.animScale)
+    readonly property int animEnter: Math.round(350 * root.animScale)
+    readonly property int animExit: Math.round(240 * root.animScale)
+    readonly property int animSlow: Math.round(380 * root.animScale)
+    readonly property int durFastSpatial: Math.round(260 * root.animScale)
     readonly property int durDefaultSpatial: Math.round(320 * root.animScale)
-    readonly property int durEmphasized: Math.round(280 * root.animScale)
-    readonly property int durFastEffects: Math.round(140 * root.animScale)
-    readonly property int durSpatialSpring: Math.round(330 * root.animScale)
-    readonly property int durJiggle: Math.round(230 * root.animScale)
-    readonly property int durPopIn: Math.round(290 * root.animScale)
+    readonly property int durEmphasized: Math.round(290 * root.animScale)
+    readonly property int durFastEffects: Math.round(200 * root.animScale)
+    readonly property int durSpatialSpring: Math.round(360 * root.animScale)
+    readonly property int durJiggle: Math.round(210 * root.animScale)
+    readonly property int durPopIn: Math.round(330 * root.animScale)
+
+    // Dynamic OutBack overshoot values (0.0 = no bounce, 1.0 = ~2.4x elastic)
+    readonly property real overshootSpatial: root.bounceIntensity <= 0.001 ? 0.0 : (0.55 + root.bounceIntensity * 1.85)
+    readonly property real overshootJiggle: root.bounceIntensity <= 0.001 ? 0.0 : (0.75 + root.bounceIntensity * 1.85)
+    readonly property real overshootPopIn: root.bounceIntensity <= 0.001 ? 0.0 : (0.45 + root.bounceIntensity * 1.75)
+
     readonly property var curveEnter: [0.05, 0.7, 0.1, 1, 1, 1]
     readonly property var curveExit: [0.4, 0, 0.2, 1, 1, 1]
     readonly property var curveStandard: [0.2, 0, 0, 1, 1, 1]

@@ -694,7 +694,7 @@ PopupSurface {
                             Timer {
                                 interval: 55
                                 repeat: true
-                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && !HardwareService.gameMode
+                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && !HardwareService.gameMode && !HyprService.activeFullscreen && !HyprService.screenLocked
                                 onTriggered: {
                                     waveProgress.phase = (waveProgress.phase + 0.24) % (Math.PI * 2);
                                 }
