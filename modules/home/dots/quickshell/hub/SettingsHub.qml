@@ -22,6 +22,7 @@ PanelWindow {
     property string captureFeedback: ""
     property var healthChecks: []        // [{ name, kind, ok, detail }]
     property bool healthChecking: false
+    property bool polkitRegistered: false
     property string snapshotFeedback: ""
 
     property bool _shown: false
@@ -264,6 +265,17 @@ PanelWindow {
             if (low.indexOf("shellipc settings") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Arzon Settings Hub" };
             if (low.indexOf("shellipc control") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Control Center" };
             if (low.indexOf("shellipc bluetooth") !== -1) return { cat: "Quickshell & UI", desc: "Open Bluetooth Panel" };
+            if (low.indexOf("shellipc notif-act") !== -1) return { cat: "Quickshell & UI", desc: "Act on / Dismiss Latest Notification" };
+            if (low.indexOf("shellipc notif-clear") !== -1) return { cat: "Quickshell & UI", desc: "Clear All Notifications" };
+            if (low.indexOf("shellipc notif-dnd") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Do Not Disturb" };
+            if (low.indexOf("shellipc osd-vol-up") !== -1) return { cat: "Media & Audio", desc: "Volume Up (Native OSD)" };
+            if (low.indexOf("shellipc osd-vol-down") !== -1) return { cat: "Media & Audio", desc: "Volume Down (Native OSD)" };
+            if (low.indexOf("shellipc osd-vol-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Audio Mute (Native OSD)" };
+            if (low.indexOf("shellipc osd-mic-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Microphone Mute (Native OSD)" };
+            if (low.indexOf("shellipc osd-bright-up") !== -1) return { cat: "Media & Audio", desc: "Brightness Up (Native OSD)" };
+            if (low.indexOf("shellipc osd-bright-down") !== -1) return { cat: "Media & Audio", desc: "Brightness Down (Native OSD)" };
+            if (low.indexOf("shellipc osd-caps") !== -1) return { cat: "Quickshell & UI", desc: "Caps Lock OSD Indicator" };
+            if (low.indexOf("shellipc osd-num") !== -1) return { cat: "Quickshell & UI", desc: "Num Lock OSD Indicator" };
             if (low.indexOf("shellipc audio-cycle") !== -1) return { cat: "Media & Audio", desc: "Cycle Audio Output Device" };
             if (low.indexOf("windowpop") !== -1 || low.indexOf("window-pop") !== -1) return { cat: "Windows & Layout", desc: "Pop Window Out (Float & Pin)" };
             if (low.indexOf("shellipc themes") !== -1) return { cat: "Quickshell & UI", desc: "Open Theme Settings" };
@@ -365,7 +377,7 @@ PanelWindow {
                 continue;
             }
             if (line.indexOf("#") === 0) continue;
-            const m = /^bind[elm]*\s*=\s*(.+)$/.exec(line);
+            const m = /^bind[elmrno]*\s*=\s*(.+)$/.exec(line);
             if (!m) continue;
             const parts = m[1].split(",");
             if (parts.length < 3) continue;
@@ -555,7 +567,6 @@ PanelWindow {
             "}; " +
             "{ " +
             "  check_proc 'awww-daemon' '(^|/)awww-daemon'; " +
-            "  check_proc 'dunst' '(^|/)dunst($|[[:space:]])'; " +
             "  check_proc 'kdeconnectd' '(^|/)kdeconnectd'; " +
             "  check_bin 'gpu-screen-recorder'; " +
             "  check_bin 'cava'; " +
@@ -567,14 +578,21 @@ PanelWindow {
         stdout: StdioCollector {
             onStreamFinished: {
                 win.healthChecking = false;
+                const nativeRows = [
+                    { name: "Notifications (Native)", kind: "native", ok: NotificationService.serverActive, detail: "Built-in" },
+                    { name: "Polkit Agent (Native)",  kind: "native", ok: win.polkitRegistered, detail: win.polkitRegistered ? "Registered" : "Standby" },
+                    { name: "IdleMonitor (Native)",   kind: "native", ok: IdleService.active, detail: IdleService.stayAwake ? "Paused" : "Active" }
+                ];
                 const raw = text.trim();
-                if (!raw)
+                if (!raw) {
+                    win.healthChecks = nativeRows;
                     return;
+                }
                 try {
                     const arr = JSON.parse(raw);
-                    if (Array.isArray(arr))
-                        win.healthChecks = arr;
+                    win.healthChecks = Array.isArray(arr) ? nativeRows.concat(arr) : nativeRows;
                 } catch (e) {
+                    win.healthChecks = nativeRows;
                 }
             }
         }
@@ -3582,6 +3600,13 @@ PanelWindow {
                                         prefKey: "autoPauseFullscreen"
                                         checked: Prefs.autoPauseFullscreen
                                         onToggled: Prefs.set("autoPauseFullscreen", !Prefs.autoPauseFullscreen)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Keep Awake"
+                                        desc: "Temporarily pauses native Wayland idle lock (10m) and display DPMS sleep (15m)"
+                                        checked: IdleService.stayAwake
+                                        onToggled: IdleService.toggleStayAwake(true)
                                     }
 
                                     Row {

@@ -25,6 +25,7 @@ Singleton {
     property bool snapMasterMuted: false
     property bool snapMicMuted: false
     property string masterDesc: "Audio Output"
+    property bool activeSinkHeadphones: false
     property var sinks: []
     property var apps: []
 
@@ -179,7 +180,7 @@ Singleton {
             "| group_by(.app | ascii_downcase) " +
             "| map({ids: (map(.id) | join(\",\")), count: length, app: .[0].app, media: ((map(.media) | map(select(length > 0)) | .[0]) // \"\"), vol: (map(.vol) | max), mute: (all(.mute)), active: (any(.corked | not))}) " +
             "| map(select(.active or .media != \"\" or (.app | ascii_downcase | test(\"firefox|chrom|brave|vesktop|discord|spotify|mpv|vlc\")))) | sort_by(.app | ascii_downcase)) as $grouped | " +
-            "{master_vol: (if $cur then ($cur | avg_pct) else 0 end), master_mute: (if $cur then ($cur.mute // false) else false end), master_desc: (if $cur then (($cur.description // $cur.name // \"Output\") | clean_sink) else \"No Output\" end), mic_mute: $mm, sinks: ($sinks | map({name: .name, desc: ((.description // .name) | clean_sink), active: (.name == $ds)})), apps: $grouped}'"
+            "{master_vol: (if $cur then ($cur | avg_pct) else 0 end), master_mute: (if $cur then ($cur.mute // false) else false end), master_desc: (if $cur then (($cur.description // $cur.name // \"Output\") | clean_sink) else \"No Output\" end), headphones: (if $cur then ((($cur.active_port // \"\") + \" \" + ($cur.description // \"\") + \" \" + ($cur.name // \"\")) | ascii_downcase | test(\"headphone|headset|earphone|airpods|buds|bluez\")) else false end), mic_mute: $mm, sinks: ($sinks | map({name: .name, desc: ((.description // .name) | clean_sink), active: (.name == $ds)})), apps: $grouped}'"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -199,6 +200,8 @@ Singleton {
                         root.snapMicMuted = obj.mic_mute;
                     if (typeof obj.master_desc === "string")
                         root.masterDesc = obj.master_desc;
+                    if (typeof obj.headphones === "boolean")
+                        root.activeSinkHeadphones = obj.headphones;
                     if (Array.isArray(obj.sinks))
                         root.sinks = obj.sinks;
                     if (Array.isArray(obj.apps)) {
@@ -268,19 +271,29 @@ Singleton {
         Quickshell.execDetached(["pactl", "set-sink-volume", "@DEFAULT_SINK@", clamped + "%"]);
     }
 
-    function stepMaster(delta) {
+    function stepMaster(delta, showOsd) {
         const next = Math.max(0, Math.min(root.masterMaxPct, root.masterVolumePct + Math.round(delta)));
         root.setMasterPct(next);
+        if (showOsd)
+            OsdService.showVolume(next, false, root.activeSinkHeadphones, root.masterMaxPct);
         postActionRefresh.restart();
     }
 
-    function toggleMasterMute() {
+    function toggleMasterMute(showOsd) {
+        const nextMuted = !root.masterMuted;
+        root.snapMasterMuted = nextMuted;
         Quickshell.execDetached(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]);
+        if (showOsd)
+            OsdService.showVolume(root.masterVolumePct, nextMuted, root.activeSinkHeadphones, root.masterMaxPct);
         postActionRefresh.restart();
     }
 
-    function toggleMicMute() {
+    function toggleMicMute(showOsd) {
+        const nextMuted = !root.micMuted;
+        root.snapMicMuted = nextMuted;
         Quickshell.execDetached(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"]);
+        if (showOsd)
+            OsdService.showMic(nextMuted);
         postActionRefresh.restart();
     }
 
@@ -311,10 +324,9 @@ Singleton {
         postActionRefresh.restart();
     }
 
-    // Cycle to the next available audio output (filtering out unplugged "not available" ports),
-    // move active streams to the new sink, and show friendly output notification feedback.
-    function cycleAudioOutput() {
-        Quickshell.execDetached([
+    Process {
+        id: cycleProc
+        command: [
             "sh", "-c",
             "export LC_ALL=C; " +
             "cur=$(timeout 2 pactl get-default-sink 2>/dev/null || true); " +
@@ -325,18 +337,40 @@ Singleton {
             "  [.[] | select(((.ports // []) | length == 0) or ([.ports[]? | .availability != \"not available\"] | any))] as $avail | " +
             "  if ($avail | length) == 0 then \"\" else " +
             "    (($avail | map(.name) | index($cur)) as $i | if $i != null then ($i + 1) % ($avail | length) else 0 end) as $ni | " +
-            "    $avail[$ni] | .name + \"\\t\" + ((.description // .properties.\"device.description\" // .name) | clean_sink) " +
+            "    $avail[$ni] | .name + \"\\t\" + ((.description // .properties.\"device.description\" // .name) | clean_sink) + \"\\t\" + (if (((.active_port // \"\") + \" \" + (.description // \"\") + \" \" + (.name // \"\")) | ascii_downcase | test(\"headphone|headset|earphone|airpods|buds|bluez\")) then \"1\" else \"0\" end) " +
             "  end'); " +
-            "[ -n \"$picked\" ] || { command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'Audio' 'Audio Output' 'No available output devices'; exit 0; }; " +
+            "[ -n \"$picked\" ] || { printf '__NONE__\\n'; exit 0; }; " +
             "next_name=$(printf '%s' \"$picked\" | cut -f1); " +
-            "next_desc=$(printf '%s' \"$picked\" | cut -f2-); " +
+            "next_desc=$(printf '%s' \"$picked\" | cut -f2); " +
+            "is_hp=$(printf '%s' \"$picked\" | cut -f3); " +
             "pactl set-default-sink \"$next_name\" >/dev/null 2>&1 || true; " +
             "for sid in $(pactl list short sink-inputs 2>/dev/null | awk '{print $1}'); do " +
             "  pactl move-sink-input \"$sid\" \"$next_name\" >/dev/null 2>&1 || true; " +
             "done; " +
-            "command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'Audio' -h 'string:x-dunst-stack-tag:arzon-audio-output' 'Audio Output' \"$next_desc\" || true"
-        ]);
-        postActionRefresh.restart();
+            "printf '%s\\t%s\\n' \"$next_desc\" \"$is_hp\""
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = text.trim();
+                if (!raw || raw === "__NONE__") {
+                    OsdService.showMessage("󰝟", "No Audio Outputs", "", false, true, 1600);
+                    return;
+                }
+                const parts = raw.split("\t");
+                const desc = (parts[0] || "Audio Output").trim();
+                root.activeSinkHeadphones = (parts[1] || "0").trim() === "1";
+                root.masterDesc = desc;
+                OsdService.showAudioOutput(desc);
+                postActionRefresh.restart();
+            }
+        }
+    }
+
+    // Cycle to the next available audio output (filtering out unplugged "not available" ports),
+    // move active streams to the new sink, and show native click-through OSD feedback.
+    function cycleAudioOutput() {
+        if (!cycleProc.running)
+            cycleProc.running = true;
     }
 
     function nextSink() {

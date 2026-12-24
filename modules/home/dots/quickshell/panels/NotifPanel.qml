@@ -4,16 +4,16 @@ import "../ui"
 import "../services"
 
 // Notification history & delivery mode popup ("Popups" | "Panel Only" | "DND")
-// backed by dunstctl with OSD spam filtering.
+// backed directly by native NotificationService (zero dunstctl polling).
 PopupSurface {
     id: root
 
     align: "right"
-    panelWidth: 372
-    panelHeight: 492
+    panelWidth: 380
+    panelHeight: 498
     layerNamespace: "arzon-qs-notif"
 
-    onOpenChanged: HardwareService.notifOpen = root.open
+    onOpenChanged: NotificationService.panelOpen = root.open
 
     Column {
         anchors.fill: parent
@@ -39,7 +39,7 @@ PopupSurface {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Notifications"
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontSans
                     font.pixelSize: 15
                     font.weight: Font.Bold
                     color: Theme.text
@@ -54,7 +54,7 @@ PopupSurface {
                 fontSize: 11
                 chipHeight: 26
                 padX: 8
-                onClicked: HardwareService.clearNotifs()
+                onClicked: NotificationService.clearAll()
             }
         }
 
@@ -68,18 +68,18 @@ PopupSurface {
                 { id: "panel",  label: "Panel Only", icon: "󰂞" },
                 { id: "dnd",    label: "DND",        icon: "󰂛" }
             ]
-            onSelected: (mode) => HardwareService.setNotifMode(mode)
+            onSelected: (mode) => NotificationService.setMode(mode)
         }
 
         // Mode explanation hint
         Text {
             width: parent.width
             text: Prefs.notifMode === "popups"
-                ? "Banners show on screen and stay saved here."
+                ? "Banners show on screen (auto-silenced in fullscreen games; 2FA codes pass)."
                 : (Prefs.notifMode === "panel"
                     ? "On-screen banners hidden; alerts stay logged here."
                     : "Do Not Disturb active: banners and sounds muted.")
-            font.family: Theme.fontFamily
+            font.family: Theme.fontSans
             font.pixelSize: 10
             color: Theme.subtext
             elide: Text.ElideRight
@@ -87,7 +87,7 @@ PopupSurface {
 
         // Empty state
         Card {
-            visible: HardwareService.notifications.length === 0
+            visible: NotificationService.history.length === 0
             width: parent.width
             height: parent.height - 96
             padX: 16
@@ -108,7 +108,7 @@ PopupSurface {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: Prefs.notifMode === "dnd" ? "Do Not Disturb enabled"
                         : (Prefs.notifMode === "panel" ? "Silent on screen · No pending alerts" : "All caught up")
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontSans
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                     color: Theme.text
@@ -118,13 +118,13 @@ PopupSurface {
 
         // Notification History ListView
         ListView {
-            visible: HardwareService.notifications.length > 0
+            visible: NotificationService.history.length > 0
             width: parent.width
             height: parent.height - 96
             clip: true
             spacing: 7
             boundsBehavior: Flickable.StopAtBounds
-            model: HardwareService.notifications
+            model: NotificationService.history
 
             delegate: Card {
                 id: notifCard
@@ -135,23 +135,42 @@ PopupSurface {
 
                 Column {
                     width: parent.width
-                    spacing: 4
+                    spacing: 5
 
-                    Row {
+                    Item {
                         width: parent.width
-                        spacing: 6
+                        height: 16
 
-                        Text {
-                            width: parent.width - 26
-                            text: notifCard.modelData.app || "System"
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
-                            font.weight: Font.Bold
-                            color: notifCard.modelData.urgency === "CRITICAL" ? Theme.error : Theme.accent
-                            elide: Text.ElideRight
+                        Row {
+                            anchors.left: parent.left
+                            anchors.right: rmBtn.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: notifCard.modelData.app || "System"
+                                font.family: Theme.fontSans
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                color: notifCard.modelData.critical ? Theme.error : Theme.accent
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "· " + NotificationService.formatAge(notifCard.modelData.ts)
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                                color: Theme.inkFaint
+                            }
                         }
 
                         Icon {
+                            id: rmBtn
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
                             text: "󰅖"
                             size: 12
                             color: Theme.subtext
@@ -159,7 +178,7 @@ PopupSurface {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: HardwareService.removeNotif(notifCard.modelData.id)
+                                onClicked: NotificationService.removeHistory(notifCard.modelData.uid)
                             }
                         }
                     }
@@ -168,7 +187,7 @@ PopupSurface {
                         visible: !!notifCard.modelData.summary && notifCard.modelData.summary !== ""
                         width: parent.width
                         text: notifCard.modelData.summary || ""
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontSans
                         font.pixelSize: 12
                         font.weight: Font.Bold
                         color: Theme.text
@@ -181,12 +200,43 @@ PopupSurface {
                         visible: !!notifCard.modelData.body && notifCard.modelData.body !== ""
                         width: parent.width
                         text: notifCard.modelData.body || ""
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontSans
                         font.pixelSize: 11
-                        color: Theme.subtext
+                        color: Theme.inkMuted
                         wrapMode: Text.WordWrap
                         maximumLineCount: 3
                         elide: Text.ElideRight
+                    }
+
+                    Flow {
+                        visible: (notifCard.modelData.otpCode && notifCard.modelData.otpCode !== "")
+                              || (notifCard.modelData.actions && notifCard.modelData.actions.length > 0)
+                        width: parent.width
+                        spacing: 6
+
+                        Chip {
+                            visible: !!notifCard.modelData.otpCode && notifCard.modelData.otpCode !== ""
+                            icon: "󰆏"
+                            label: "Copy " + (notifCard.modelData.otpCode || "")
+                            active: true
+                            chipHeight: 24
+                            fontSize: 10
+                            padX: 8
+                            onClicked: NotificationService.copyOtp(notifCard.modelData.uid, notifCard.modelData.otpCode)
+                        }
+
+                        Repeater {
+                            model: notifCard.modelData.actions || []
+
+                            Chip {
+                                required property var modelData
+                                label: modelData.text
+                                chipHeight: 24
+                                fontSize: 10
+                                padX: 8
+                                onClicked: NotificationService.invokeAction(notifCard.modelData.uid, modelData.id)
+                            }
+                        }
                     }
                 }
             }

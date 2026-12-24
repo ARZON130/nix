@@ -257,6 +257,9 @@ Scope {
         void MediaService.hasPlayer;
         void KdeConnectService.available;
         void SoundService.soundsDir;
+        void NotificationService.serverActive;
+        void OsdService.open;
+        void IdleService.active;
         void HardwareService.dndPaused;
         void WeatherService.loaded;
         void WallpaperService.scanning;
@@ -357,9 +360,29 @@ Scope {
         onReloadShellRequested: root.executePaletteAction("reload-shell")
     }
 
-    // === Native Quickshell Session Lock Screen (ALWAYS resident for instant & secure lock) ===
+    // === Native Quickshell Session Lock Screen & Background Daemons (always resident; unmapped when idle) ===
     LockScreen {
         id: lockScreen
+    }
+
+    Connections {
+        target: IdleService
+        function onLockRequested() {
+            if (!lockScreen.locked)
+                root.triggerLock();
+        }
+    }
+
+    OsdOverlay {
+        id: osdOverlay
+    }
+
+    NotifToasts {
+        id: notifToasts
+    }
+
+    PolkitDialog {
+        id: polkitDialog
     }
 
     // === Heavy Overlays (LazyLoader + 45s Grace Teardown) ===
@@ -441,6 +464,7 @@ Scope {
         SettingsHub {
             open: root.hubOpen
             page: root.hubPage
+            polkitRegistered: polkitDialog.registered
             onOpenChanged: {
                 if (root.hubOpen !== open)
                     root.hubOpen = open;
@@ -564,7 +588,34 @@ Scope {
         target: "notif"
 
         function toggle(): void { root.togglePanel("notif"); }
-        function toggleDnd(): void { HardwareService.toggleDnd(); }
+        function toggleDnd(): void { NotificationService.toggleDnd(true); }
+        function act(): void { NotificationService.actOnNewest(); }
+        function clear(): void { NotificationService.clearAll(); }
+        function dismissOne(): void {
+            if (NotificationService.toasts.length > 0)
+                NotificationService.dismissToast(NotificationService.toasts[0].uid);
+        }
+    }
+
+    IpcHandler {
+        target: "osd"
+
+        function show(payloadJson: string): bool { return OsdService.showFromPayload(payloadJson); }
+        function volUp(): void { AudioService.stepMaster(5, true); }
+        function volDown(): void { AudioService.stepMaster(-5, true); }
+        function volMute(): void { AudioService.toggleMasterMute(true); }
+        function micMute(): void { AudioService.toggleMicMute(true); }
+        function brightUp(): void { HardwareService.stepBrightness(5, true); }
+        function brightDown(): void { HardwareService.stepBrightness(-5, true); }
+        function caps(): void { OsdService.showCapsLock(); }
+        function numlock(): void { OsdService.showNumLock(); }
+    }
+
+    IpcHandler {
+        target: "idle"
+
+        function toggleStayAwake(): void { IdleService.toggleStayAwake(true); }
+        function isStayAwake(): bool { return IdleService.stayAwake; }
     }
 
     IpcHandler {

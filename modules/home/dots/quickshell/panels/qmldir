@@ -3,5 +3,8 @@ ClockPanel 1.0 ClockPanel.qml
 ControlCenter 1.0 ControlCenter.qml
 MediaPlayerPanel 1.0 MediaPlayerPanel.qml
 NotifPanel 1.0 NotifPanel.qml
+NotifToasts 1.0 NotifToasts.qml
+OsdOverlay 1.0 OsdOverlay.qml
 PhoneDropZone 1.0 PhoneDropZone.qml
+PolkitDialog 1.0 PolkitDialog.qml
 PowerPanel 1.0 PowerPanel.qml

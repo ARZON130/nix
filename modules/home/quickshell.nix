@@ -25,7 +25,6 @@ let
           pkgs.qt6.qtwayland
         ]}" \
         --prefix PATH : "${lib.makeBinPath [
-          pkgs.libqalculate
           pkgs.fd
         ]}" \
         --set-default QT_WAYLAND_DISABLE_WINDOWDECORATION 1 \
@@ -55,7 +54,6 @@ in
         quickshellWrapped
         pkgs.matugen
         pkgs.cava
-        pkgs.libqalculate
         pkgs.fd
       ];
     })

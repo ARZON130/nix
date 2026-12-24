@@ -4,7 +4,7 @@ import "../ui"
 import "../services"
 
 // Top bar Notifications pill: bell icon reflecting 3 modes (Popups | Panel-only | DND)
-// with smooth badge entrance/exit. Left-click opens panel; right-click cycles mode; middle-click toggles DND.
+// backed directly by native NotificationService. Left-click opens panel; right-click cycles; middle-click DND.
 Pill {
     id: root
 
@@ -12,13 +12,13 @@ Pill {
 
     readonly property bool isDnd: Prefs.notifMode === "dnd"
     readonly property bool isPanelOnly: Prefs.notifMode === "panel"
-    readonly property bool showBadge: HardwareService.notifCount > 0 && !root.isDnd
+    readonly property bool showBadge: NotificationService.count > 0 && !root.isDnd
 
     horizontalPadding: 9
     interactive: true
     onClicked: root.openNotifs()
-    onRightClicked: HardwareService.cycleNotifMode()
-    onMiddleClicked: HardwareService.toggleDnd()
+    onRightClicked: NotificationService.cycleMode()
+    onMiddleClicked: NotificationService.toggleDnd(true)
 
     Row {
         spacing: root.showBadge ? 5 : 0
@@ -29,9 +29,9 @@ Pill {
             text: root.isDnd ? "󰂛" : (root.isPanelOnly ? "󰂞" : "󰂚")
             color: root.isDnd ? Theme.warning
                  : (root.isPanelOnly ? Theme.tertiary
-                 : (HardwareService.notifCount > 0 ? Theme.accent : Theme.secondary))
+                 : (NotificationService.count > 0 ? Theme.accent : Theme.secondary))
 
-            Behavior on color { ColorAnimation { duration: 180 } }
+            Behavior on color { ColorAnimation { duration: Theme.animFast } }
         }
 
         Rectangle {
@@ -47,15 +47,15 @@ Pill {
             border.width: 1
             border.color: root.isPanelOnly ? Theme.alpha(Theme.tertiary, 0.56) : Theme.accentBorder
 
-            Behavior on width { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
-            Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-            Behavior on scale { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
+            Behavior on width { Anim { type: Anim.FastSpatial } }
+            Behavior on opacity { Anim { type: Anim.FastEffects } }
+            Behavior on scale { Anim { type: Anim.FastEffects } }
 
             Text {
                 id: countTxt
                 anchors.centerIn: parent
-                text: HardwareService.notifCount > 9 ? "9+" : String(HardwareService.notifCount)
-                font.family: Theme.fontFamily
+                text: NotificationService.count > 9 ? "9+" : String(NotificationService.count)
+                font.family: Theme.fontMono
                 font.pixelSize: 10
                 font.weight: Font.Bold
                 color: root.isPanelOnly ? Theme.tertiary : Theme.accent

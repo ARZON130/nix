@@ -58,6 +58,8 @@ case "$cmd" in
     if [ "$SHELL_MODE" = "quickshell" ] && command -v quickshell >/dev/null 2>&1; then
       spawn_detached quickshell -p "$QS_CFG"
     else
+      command -v dunst >/dev/null 2>&1 && ! pgrep -x dunst >/dev/null 2>&1 && spawn_detached dunst
+      command -v hypridle >/dev/null 2>&1 && [ -f "$HOME/.config/hypr/hypridle.conf" ] && ! pgrep -x hypridle >/dev/null 2>&1 && spawn_detached hypridle
       spawn_detached "$EWW_SCRIPTS/settings-ctl.sh" launch-bar
       spawn_detached eww -c "$EWW_CFG" daemon
     fi
@@ -118,6 +120,72 @@ case "$cmd" in
       exit 0
     fi
     exec "$EWW_SCRIPTS/popup-toggle.sh" arzon-notif "$@"
+    ;;
+
+  notif-act)
+    if [ "$SHELL_MODE" = "quickshell" ]; then
+      qs_call notif act || true
+    else
+      command -v dunstctl >/dev/null 2>&1 && dunstctl close || true
+    fi
+    ;;
+
+  notif-clear)
+    if [ "$SHELL_MODE" = "quickshell" ]; then
+      qs_call notif clear || true
+    else
+      command -v dunstctl >/dev/null 2>&1 && dunstctl close-all || true
+    fi
+    ;;
+
+  notif-dnd)
+    if [ "$SHELL_MODE" = "quickshell" ]; then
+      qs_call notif toggleDnd || true
+    else
+      command -v dunstctl >/dev/null 2>&1 && dunstctl set-paused toggle || true
+    fi
+    ;;
+
+  osd-vol-up)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call osd volUp; then exit 0; fi
+    exec "$EWW_SCRIPTS/osd.sh" vol-up
+    ;;
+
+  osd-vol-down)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call osd volDown; then exit 0; fi
+    exec "$EWW_SCRIPTS/osd.sh" vol-down
+    ;;
+
+  osd-vol-mute)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call osd volMute; then exit 0; fi
+    exec "$EWW_SCRIPTS/osd.sh" vol-mute
+    ;;
+
+  osd-mic-mute)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call osd micMute; then exit 0; fi
+    exec "$EWW_SCRIPTS/osd.sh" mic-mute
+    ;;
+
+  osd-bright-up)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call osd brightUp; then exit 0; fi
+    exec "$EWW_SCRIPTS/osd.sh" bright-up
+    ;;
+
+  osd-bright-down)
+    if [ "$SHELL_MODE" = "quickshell" ] && qs_call osd brightDown; then exit 0; fi
+    exec "$EWW_SCRIPTS/osd.sh" bright-down
+    ;;
+
+  osd-caps)
+    if [ "$SHELL_MODE" = "quickshell" ]; then qs_call osd caps || true; fi
+    ;;
+
+  osd-num)
+    if [ "$SHELL_MODE" = "quickshell" ]; then qs_call osd numlock || true; fi
+    ;;
+
+  stay-awake)
+    if [ "$SHELL_MODE" = "quickshell" ]; then qs_call idle toggleStayAwake || true; fi
     ;;
 
   bluetooth)
