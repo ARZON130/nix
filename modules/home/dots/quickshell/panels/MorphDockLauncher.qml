@@ -35,18 +35,50 @@ PanelWindow {
 
     // Unified Wallpaper Picker state
     property string wpQuery: ""
+    property bool wpFavoritesOnly: false
     property int wpSelectedIndex: 0
     readonly property string wpViewMode: Prefs.wallpaperViewMode === "grid" ? "grid" : "carousel"
     readonly property var wpFiltered: {
         const list = WallpaperService.wallpapers || [];
+        const favs = Prefs.favoriteWallpapers || [];
         const q = root.wpQuery.trim().toLowerCase();
-        if (!q)
-            return list;
-        return list.filter((w) => String(w.name || "").toLowerCase().indexOf(q) !== -1);
+        return list.filter((w) => {
+            if (!w) return false;
+            if (root.wpFavoritesOnly && favs.indexOf(w.path) === -1)
+                return false;
+            if (q && String(w.name || "").toLowerCase().indexOf(q) === -1)
+                return false;
+            return true;
+        });
     }
     readonly property var wpCurrentItem: (root.wpFiltered.length > 0)
         ? root.wpFiltered[Math.max(0, Math.min(root.wpFiltered.length - 1, root.wpSelectedIndex))]
         : null
+
+    onWpFavoritesOnlyChanged: {
+        root.wpSelectedIndex = 0;
+        Qt.callLater(function() {
+            if (root.wpFiltered.length > 0) {
+                if (root.wpViewMode === "carousel")
+                    wpCarousel.positionViewAtIndex(0, ListView.Center);
+                else
+                    wpGrid.positionViewAtIndex(0, GridView.Contain);
+            }
+        });
+    }
+
+    onWpFilteredChanged: {
+        if (root.wpFiltered.length <= 0)
+            root.wpSelectedIndex = 0;
+        else if (root.wpSelectedIndex >= root.wpFiltered.length)
+            root.wpSelectedIndex = root.wpFiltered.length - 1;
+    }
+
+    function toggleSelectedFavorite() {
+        const it = root.wpCurrentItem;
+        if (it && it.path)
+            WallpaperService.toggleFavorite(it.path);
+    }
 
     // Hover tooltip state for collapsed dock pill
     property bool tooltipVisible: false
@@ -1756,14 +1788,14 @@ PanelWindow {
                     anchors.topMargin: 14
                     anchors.bottomMargin: 10
 
-                    // Narrow left vertical mode rail (Carousel | Grid + Random & Refresh)
+                    // Narrow left vertical mode rail (Carousel | Grid + Favs, Live, Random & Refresh)
                     Column {
                         id: wpLeftRail
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         width: 112
-                        spacing: 10
+                        spacing: 7
 
                         // Vertical rounded pill selector with gliding active highlight
                         Rectangle {
@@ -1846,13 +1878,24 @@ PanelWindow {
                             }
                         }
 
-                        // Compact Live-Reload, Random & Refresh actions
+                        // Compact Favorites, Live-Reload, Random & Refresh actions
+                        Chip {
+                            width: parent.width
+                            icon: "󰓎"
+                            label: "Favs · " + WallpaperService.favoriteCount
+                            active: root.wpFavoritesOnly
+                            chipHeight: 28
+                            fontSize: 11
+                            padX: 10
+                            onClicked: root.wpFavoritesOnly = !root.wpFavoritesOnly
+                        }
+
                         Chip {
                             width: parent.width
                             icon: Prefs.wallpaperLiveReload ? "󱐋" : "󰏤"
                             label: Prefs.wallpaperLiveReload ? "Live: On" : "Live: Off"
                             active: Prefs.wallpaperLiveReload
-                            chipHeight: 30
+                            chipHeight: 28
                             fontSize: 11
                             padX: 10
                             onClicked: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
@@ -1862,7 +1905,7 @@ PanelWindow {
                             width: parent.width
                             icon: "󰒟"
                             label: "Random"
-                            chipHeight: 30
+                            chipHeight: 28
                             fontSize: 11
                             padX: 10
                             onClicked: root.applyRandomWallpaper()
@@ -1872,7 +1915,7 @@ PanelWindow {
                             width: parent.width
                             icon: "󰑐"
                             label: WallpaperService.scanning ? "Scanning" : "Refresh"
-                            chipHeight: 30
+                            chipHeight: 28
                             fontSize: 11
                             padX: 10
                             onClicked: WallpaperService.refresh()
@@ -1892,7 +1935,11 @@ PanelWindow {
                         Text {
                             visible: root.wpFiltered.length === 0
                             anchors.centerIn: parent
-                            text: WallpaperService.scanning ? "Scanning wallpapers..." : "No wallpapers found in " + Prefs.wallpaperDir
+                            text: WallpaperService.scanning
+                                ? "Scanning wallpapers..."
+                                : (root.wpFavoritesOnly
+                                    ? "No favorite wallpapers yet · click ★ or press F to favorite"
+                                    : ("No wallpapers found in " + Prefs.wallpaperDir))
                             font.family: Theme.fontSans
                             font.pixelSize: 12
                             color: Theme.subtext
@@ -2003,7 +2050,7 @@ PanelWindow {
                                             iconSize: 24
                                             maxSourceWidth: 520
                                             maxSourceHeight: 300
-                                            source: "file://" + carItem.modelData.path
+                                            source: "file://" + (carItem.modelData.thumb || carItem.modelData.path)
                                         }
 
                                         MouseArea {
@@ -2016,6 +2063,45 @@ PanelWindow {
                                                     root.jumpWpSelection(carItem.index, false);
                                                 }
                                                 WallpaperService.apply(carItem.modelData.path);
+                                            }
+                                        }
+
+                                        // Discreet 1-click favorite star (isolated MouseArea so it never triggers apply)
+                                        Rectangle {
+                                            readonly property bool isFav: WallpaperService.isFavorite(carItem.modelData.path)
+                                            anchors.top: parent.top
+                                            anchors.left: parent.left
+                                            anchors.margins: 8
+                                            width: 24
+                                            height: 24
+                                            radius: 12
+                                            z: 6
+                                            visible: isFav || carItem.isSelected || carItemMa.containsMouse || carFavMa.containsMouse
+                                            color: isFav ? Theme.alpha(Theme.surface, 0.88) : Theme.alpha(Theme.surface, 0.72)
+                                            border.width: 1
+                                            border.color: isFav ? Theme.warning : (carFavMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+                                            scale: carFavMa.pressed ? 0.88 : (carFavMa.containsMouse ? 1.10 : 1.0)
+
+                                            Behavior on scale {
+                                                NumberAnimation {
+                                                    duration: Prefs.animSpeed === "off" ? 0 : Math.round(120 * Theme.animScale)
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                            }
+
+                                            Icon {
+                                                anchors.centerIn: parent
+                                                text: parent.isFav ? "󰓎" : "󰓒"
+                                                size: 13
+                                                color: parent.isFav ? Theme.warning : Theme.text
+                                            }
+
+                                            MouseArea {
+                                                id: carFavMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: WallpaperService.toggleFavorite(carItem.modelData.path)
                                             }
                                         }
                                     }
@@ -2143,7 +2229,38 @@ PanelWindow {
                                         iconSize: 20
                                         maxSourceWidth: 320
                                         maxSourceHeight: 200
-                                        source: "file://" + wpGridTile.modelData.path
+                                        source: "file://" + (wpGridTile.modelData.thumb || wpGridTile.modelData.path)
+                                    }
+
+                                    // Grid star toggle (placed above grid MouseArea via z)
+                                    Rectangle {
+                                        readonly property bool isFav: WallpaperService.isFavorite(wpGridTile.modelData.path)
+                                        anchors.top: parent.top
+                                        anchors.left: parent.left
+                                        anchors.margins: 6
+                                        width: 22
+                                        height: 22
+                                        radius: 11
+                                        z: 8
+                                        visible: isFav || wpGridTile.isFocused || wpGridFavMa.containsMouse
+                                        color: isFav ? Theme.alpha(Theme.surface, 0.90) : Theme.alpha(Theme.surface, 0.72)
+                                        border.width: 1
+                                        border.color: isFav ? Theme.warning : (wpGridFavMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            text: parent.isFav ? "󰓎" : "󰓒"
+                                            size: 12
+                                            color: parent.isFav ? Theme.warning : Theme.text
+                                        }
+
+                                        MouseArea {
+                                            id: wpGridFavMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: WallpaperService.toggleFavorite(wpGridTile.modelData.path)
+                                        }
                                     }
 
                                     Rectangle {
@@ -2296,6 +2413,9 @@ PanelWindow {
                                 } else if (ev.key === Qt.Key_End) {
                                     root.jumpWpSelection(root.wpFiltered.length - 1, true);
                                     ev.accepted = true;
+                                } else if ((emptyQuery && ev.key === Qt.Key_F) || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_F)) {
+                                    root.toggleSelectedFavorite();
+                                    ev.accepted = true;
                                 } else if ((emptyQuery && ev.key === Qt.Key_R) || ev.key === Qt.Key_F5 || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_R)) {
                                     WallpaperService.refresh();
                                     ev.accepted = true;
@@ -2312,7 +2432,7 @@ PanelWindow {
                                 visible: wpSearchInput.text === ""
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width
-                                text: "Filter wallpapers... (←/→ or h/l browse · Home/End · r refresh · Enter apply)"
+                                text: "Filter wallpapers... (←/→ or h/l · f fav · r refresh · Enter apply)"
                                 font.family: Theme.fontSans
                                 font.pixelSize: 12
                                 color: Theme.inkFaint

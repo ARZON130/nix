@@ -13,6 +13,7 @@ Item {
 
     property bool active: true
     property string query: ""
+    property bool favoritesOnly: false
     property string viewMode: Prefs.wallpaperViewMode
     property int selectedIndex: 0
 
@@ -20,10 +21,16 @@ Item {
 
     readonly property var filteredWallpapers: {
         const list = WallpaperService.wallpapers || [];
+        const favs = Prefs.favoriteWallpapers || [];
         const q = root.query.trim().toLowerCase();
-        if (!q)
-            return list;
-        return list.filter((w) => String(w.name || "").toLowerCase().indexOf(q) !== -1);
+        return list.filter((w) => {
+            if (!w) return false;
+            if (root.favoritesOnly && favs.indexOf(w.path) === -1)
+                return false;
+            if (q && String(w.name || "").toLowerCase().indexOf(q) === -1)
+                return false;
+            return true;
+        });
     }
 
     readonly property int gridCols: Math.max(3, Math.floor(Math.max(1, root.width) / 228))
@@ -33,6 +40,19 @@ Item {
         : null
 
     onQueryChanged: root.selectedIndex = 0
+    onFavoritesOnlyChanged: root.selectedIndex = 0
+    onFilteredWallpapersChanged: {
+        if (root.filteredWallpapers.length <= 0)
+            root.selectedIndex = 0;
+        else if (root.selectedIndex >= root.filteredWallpapers.length)
+            root.selectedIndex = root.filteredWallpapers.length - 1;
+    }
+
+    function toggleSelectedFavorite() {
+        const it = root.currentItem;
+        if (it && it.path)
+            WallpaperService.toggleFavorite(it.path);
+    }
 
     function syncActiveSelection() {
         const list = root.filteredWallpapers;
@@ -91,7 +111,11 @@ Item {
     Text {
         visible: root.filteredWallpapers.length === 0
         anchors.centerIn: parent
-        text: WallpaperService.scanning ? "Scanning wallpapers..." : "No wallpapers found in " + Prefs.wallpaperDir
+        text: WallpaperService.scanning
+            ? "Scanning wallpapers..."
+            : (root.favoritesOnly
+                ? "No favorite wallpapers yet · click ★ or press F to favorite"
+                : ("No wallpapers found in " + Prefs.wallpaperDir))
         font.family: Theme.fontFamily
         font.pixelSize: 13
         color: Theme.subtext
@@ -206,7 +230,7 @@ Item {
                         iconSize: 22
                         maxSourceWidth: 500
                         maxSourceHeight: 280
-                        source: "file://" + carDel.modelData.path
+                        source: "file://" + (carDel.modelData.thumb || carDel.modelData.path)
                     }
 
                     Rectangle {
@@ -241,6 +265,36 @@ Item {
                             root.jumpTo(carDel.index, false);
                             WallpaperService.apply(carDel.modelData.path);
                             root.applied(carDel.modelData.path);
+                        }
+                    }
+
+                    Rectangle {
+                        readonly property bool isFav: WallpaperService.isFavorite(carDel.modelData.path)
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: 8
+                        width: 24
+                        height: 24
+                        radius: 12
+                        z: 6
+                        visible: isFav || carDel.isSelected || carMa.containsMouse || drawerCarFavMa.containsMouse
+                        color: isFav ? Theme.alpha(Theme.surface, 0.88) : Theme.alpha(Theme.surface, 0.72)
+                        border.width: 1
+                        border.color: isFav ? Theme.warning : (drawerCarFavMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                        Icon {
+                            anchors.centerIn: parent
+                            text: parent.isFav ? "󰓎" : "󰓒"
+                            size: 13
+                            color: parent.isFav ? Theme.warning : Theme.text
+                        }
+
+                        MouseArea {
+                            id: drawerCarFavMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: WallpaperService.toggleFavorite(carDel.modelData.path)
                         }
                     }
                 }
@@ -366,7 +420,37 @@ Item {
                     iconSize: 20
                     maxSourceWidth: 320
                     maxSourceHeight: 220
-                    source: "file://" + gridDel.modelData.path
+                    source: "file://" + (gridDel.modelData.thumb || gridDel.modelData.path)
+                }
+
+                Rectangle {
+                    readonly property bool isFav: WallpaperService.isFavorite(gridDel.modelData.path)
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 7
+                    width: 22
+                    height: 22
+                    radius: 11
+                    z: 8
+                    visible: isFav || gridDel.isFocused || drawerGridFavMa.containsMouse
+                    color: isFav ? Theme.alpha(Theme.surface, 0.90) : Theme.alpha(Theme.surface, 0.72)
+                    border.width: 1
+                    border.color: isFav ? Theme.warning : (drawerGridFavMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                    Icon {
+                        anchors.centerIn: parent
+                        text: parent.isFav ? "󰓎" : "󰓒"
+                        size: 12
+                        color: parent.isFav ? Theme.warning : Theme.text
+                    }
+
+                    MouseArea {
+                        id: drawerGridFavMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: WallpaperService.toggleFavorite(gridDel.modelData.path)
+                    }
                 }
 
                 Rectangle {
@@ -484,12 +568,12 @@ Item {
                     iconSize: 16
                     maxSourceWidth: 160
                     maxSourceHeight: 96
-                    source: "file://" + listDel.modelData.path
+                    source: "file://" + (listDel.modelData.thumb || listDel.modelData.path)
                 }
 
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - (listDel.isActive ? 184 : 106)
+                    width: parent.width - (listDel.isActive ? 222 : 144)
                     spacing: 3
 
                     Text {
@@ -555,6 +639,36 @@ Item {
                 onClicked: {
                     WallpaperService.apply(listDel.modelData.path);
                     root.applied(listDel.modelData.path);
+                }
+            }
+
+            // List view 1-click favorite star button (isolated above listMa)
+            Rectangle {
+                readonly property bool isFav: WallpaperService.isFavorite(listDel.modelData.path)
+                anchors.right: parent.right
+                anchors.rightMargin: listDel.isActive ? 78 : 10
+                anchors.verticalCenter: parent.verticalCenter
+                width: 26
+                height: 26
+                radius: 13
+                z: 6
+                color: isFav ? Theme.alpha(Theme.warning, 0.18) : (listFavMa.containsMouse ? Theme.bgHover : "transparent")
+                border.width: isFav ? 1 : 0
+                border.color: Theme.warning
+
+                Icon {
+                    anchors.centerIn: parent
+                    text: parent.isFav ? "󰓎" : "󰓒"
+                    size: 14
+                    color: parent.isFav ? Theme.warning : Theme.subtext
+                }
+
+                MouseArea {
+                    id: listFavMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: WallpaperService.toggleFavorite(listDel.modelData.path)
                 }
             }
         }

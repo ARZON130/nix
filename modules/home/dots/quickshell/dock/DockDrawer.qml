@@ -17,6 +17,7 @@ PanelWindow {
 
     property bool _shown: false
     property bool _revealed: false
+    property bool favoritesOnly: false
 
     readonly property string viewMode: Prefs.wallpaperViewMode
     readonly property int targetWidth: root.viewMode === "list" ? 740 : (root.viewMode === "grid" ? 960 : 940)
@@ -355,6 +356,17 @@ PanelWindow {
 
                         Chip {
                             anchors.verticalCenter: parent.verticalCenter
+                            icon: "󰓎"
+                            label: String(WallpaperService.favoriteCount)
+                            active: root.favoritesOnly
+                            chipHeight: 32
+                            fontSize: 11
+                            padX: 10
+                            onClicked: root.favoritesOnly = !root.favoritesOnly
+                        }
+
+                        Chip {
+                            anchors.verticalCenter: parent.verticalCenter
                             icon: Prefs.wallpaperLiveReload ? "󱐋" : "󰏤"
                             label: "Live"
                             active: Prefs.wallpaperLiveReload
@@ -443,6 +455,9 @@ PanelWindow {
                                     } else if (ev.key === Qt.Key_End) {
                                         wpView.jumpTo(wpView.filteredWallpapers.length - 1, true);
                                         ev.accepted = true;
+                                    } else if ((emptyQuery && ev.key === Qt.Key_F) || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_F)) {
+                                        wpView.toggleSelectedFavorite();
+                                        ev.accepted = true;
                                     } else if ((emptyQuery && ev.key === Qt.Key_R) || ev.key === Qt.Key_F5 || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_R)) {
                                         WallpaperService.refresh();
                                         ev.accepted = true;
@@ -457,7 +472,7 @@ PanelWindow {
 
                                 Text {
                                     visible: searchInput.text === ""
-                                    text: "Filter wallpapers... (←/→ or h/l · Home/End · r refresh · Enter apply)"
+                                    text: "Filter wallpapers... (←/→ or h/l · f fav · r refresh · Enter apply)"
                                     font.family: Theme.fontSans
                                     font.pixelSize: 12
                                     color: Theme.subtext
@@ -476,6 +491,7 @@ PanelWindow {
                     height: Math.max(120, parent.height - 48)
                     active: root._shown
                     query: searchInput.text
+                    favoritesOnly: root.favoritesOnly
                     viewMode: Prefs.wallpaperViewMode
                     onApplied: {}
                 }

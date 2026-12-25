@@ -5,16 +5,63 @@ import Quickshell
 import Quickshell.Io
 import ".."
 
-// Scans ~/Pictures/Wallpapers (with cached ffprobe dimensions for List view)
-// and applies wallpapers cleanly via awww + ThemeBridge.applyWallpaper().
+// Scans ~/Pictures/Wallpapers via scripts/wp-thumbs.sh (disk-backed 480px WebP thumbnails
+// warmed lazily at nice -n 19 outside Game Mode/fullscreen), tracks favorites in Prefs.qml,
+// and applies wallpapers cleanly via awww + ThemeBridge.
 Singleton {
     id: root
 
+    readonly property string thumbScript: Quickshell.shellPath("scripts/wp-thumbs.sh")
+
     property var wallpapers: []
     property bool scanning: false
+    property bool warmingThumbs: false
+    property bool _needsWarm: false
     property string activePath: Theme.sourceWallpaper
     property string _pendingLiveImg: ""
     property string _pendingLivePalette: ""
+
+    readonly property bool warmAllowed: !HardwareService.gameMode
+        && !HyprService.activeFullscreen
+        && !HyprService.screenLocked
+
+    readonly property int favoriteCount: {
+        const favs = Prefs.favoriteWallpapers || [];
+        const list = root.wallpapers || [];
+        if (favs.length === 0 || list.length === 0)
+            return 0;
+        let c = 0;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && favs.indexOf(list[i].path) !== -1)
+                c++;
+        }
+        return c;
+    }
+
+    function thumbFor(path) {
+        const clean = String(path || "").trim();
+        if (!clean)
+            return "";
+        const list = root.wallpapers || [];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].path === clean)
+                return (list[i].thumb && list[i].thumb !== "") ? list[i].thumb : clean;
+        }
+        return clean;
+    }
+
+    function isFavorite(path) {
+        return Prefs.isFavoriteWallpaper(path);
+    }
+
+    function toggleFavorite(path) {
+        return Prefs.toggleFavoriteWallpaper(path);
+    }
+
+    onWarmAllowedChanged: {
+        if (root.warmAllowed && root._needsWarm)
+            root.warmMissingThumbs();
+    }
 
     Connections {
         target: Theme
@@ -54,28 +101,21 @@ Singleton {
         if (scanProc.running)
             return;
         root.scanning = true;
-        scanProc.command = [
-            "sh", "-c",
-            "dir=\"$1\"; cache='/tmp/arzon-qs-wp-dims.tsv'; " +
-            "[ -d \"$dir\" ] || { printf '[]\\n'; exit 0; }; " +
-            "touch \"$cache\" 2>/dev/null || true; " +
-            "has_ffp=0; command -v ffprobe >/dev/null 2>&1 && has_ffp=1; " +
-            "tmp_new=\"${cache}.tmp.$$\"; : > \"$tmp_new\"; " +
-            "find \"$dir\" -maxdepth 2 -type f \\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.bmp' \\) | LC_ALL=C sort | " +
-            "while IFS= read -r p; do " +
-            "  dims=''; " +
-            "  dims=$(awk -F'\\t' -v k=\"$p\" '$1==k {print $2; exit}' \"$cache\" 2>/dev/null || true); " +
-            "  if [ -z \"$dims\" ] && [ \"$has_ffp\" = '1' ]; then " +
-            "    dims=$(timeout 1 ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 \"$p\" 2>/dev/null | head -n 1 || true); " +
-            "    case \"$dims\" in [0-9]*x[0-9]*) ;; *) dims='' ;; esac; " +
-            "  fi; " +
-            "  [ -n \"$dims\" ] && printf '%s\\t%s\\n' \"$p\" \"$dims\" >> \"$tmp_new\"; " +
-            "  printf '%s\\t%s\\n' \"$p\" \"$dims\"; " +
-            "done | jq -R -s 'split(\"\\n\") | map(select(length > 0)) | map(split(\"\\t\") | {path: .[0], name: (.[0] | split(\"/\") | last | sub(\"\\\\.[^.]+$\"; \"\")), ext: (.[0] | split(\".\") | last | ascii_upcase), dims: ((.[1] // \"\") | gsub(\"x\"; \"×\"))})'; " +
-            "mv -f \"$tmp_new\" \"$cache\" 2>/dev/null || rm -f \"$tmp_new\"",
-            "arzon-wp-scan", Prefs.wallpaperDir
-        ];
+        scanProc.command = [root.thumbScript, "scan", Prefs.wallpaperDir];
         scanProc.running = true;
+    }
+
+    function warmMissingThumbs() {
+        if (warmProc.running)
+            return;
+        if (!root.warmAllowed) {
+            root._needsWarm = true;
+            return;
+        }
+        root._needsWarm = false;
+        root.warmingThumbs = true;
+        warmProc.command = [root.thumbScript, "warm", Prefs.wallpaperDir];
+        warmProc.running = true;
     }
 
     function applyImageOnly(imgPath) {
@@ -153,10 +193,33 @@ Singleton {
                     return;
                 try {
                     const arr = JSON.parse(raw);
-                    if (Array.isArray(arr))
+                    if (Array.isArray(arr)) {
                         root.wallpapers = arr;
+                        let missing = false;
+                        for (let i = 0; i < arr.length; i++) {
+                            if (arr[i] && (!arr[i].thumb || arr[i].thumb === "")) {
+                                missing = true;
+                                break;
+                            }
+                        }
+                        if (missing)
+                            root.warmMissingThumbs();
+                    }
                 } catch (e) {
                 }
+            }
+        }
+    }
+
+    Process {
+        id: warmProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.warmingThumbs = false;
+                const m = text.match(/GENERATED=(\d+)/);
+                const gen = m ? parseInt(m[1], 10) : 0;
+                if (gen > 0)
+                    root.refresh();
             }
         }
     }

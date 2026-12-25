@@ -231,6 +231,7 @@ Singleton {
     property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
     property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
     property bool wallpaperLiveReload: true         // Live-apply wallpapers while browsing the picker
+    property var favoriteWallpapers: []             // Persisted list of favorited wallpaper absolute paths
 
     // Dynamic Nautilus folder icon tinting
     property bool dynamicFolders: true
@@ -505,6 +506,46 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function _normalizeFavoriteWallpapers(raw) {
+        const out = [];
+        const seen = {};
+        if (!Array.isArray(raw))
+            return out;
+        for (let i = 0; i < raw.length; i++) {
+            const p = typeof raw[i] === "string" ? raw[i].trim() : "";
+            if (p !== "" && !seen[p]) {
+                seen[p] = true;
+                out.push(p);
+            }
+        }
+        return out;
+    }
+
+    function isFavoriteWallpaper(path) {
+        const p = String(path || "").trim();
+        if (!p || !Array.isArray(root.favoriteWallpapers))
+            return false;
+        return root.favoriteWallpapers.indexOf(p) !== -1;
+    }
+
+    function toggleFavoriteWallpaper(path) {
+        const p = String(path || "").trim();
+        if (!p)
+            return false;
+        const cur = root._normalizeFavoriteWallpapers(root.favoriteWallpapers);
+        const idx = cur.indexOf(p);
+        let added = false;
+        if (idx >= 0) {
+            cur.splice(idx, 1);
+        } else {
+            cur.push(p);
+            added = true;
+        }
+        root.favoriteWallpapers = cur;
+        saveDebounce.restart();
+        return added;
+    }
+
     function setAppBoost(appKey, enabled) {
         const k = String(appKey || "").trim().toLowerCase();
         if (!k)
@@ -583,6 +624,7 @@ Singleton {
         root.appBoostMap = ({});
         root.resetCcTiles();
         root.resetDockSlots();
+        root.favoriteWallpapers = [];
         root.resetWidgetPositions();
         root._applyHyprVisualKeywords();
         saveDebounce.restart();
@@ -656,6 +698,7 @@ Singleton {
             wallpaperViewMode: root.wallpaperViewMode,
             wallpaperTransition: root.wallpaperTransition,
             wallpaperLiveReload: root.wallpaperLiveReload,
+            favoriteWallpapers: root.favoriteWallpapers,
             dynamicFolders: root.dynamicFolders,
             notifMode: root.notifMode,
             notifSound: root.notifSound,
@@ -832,6 +875,8 @@ Singleton {
             root.wallpaperTransition = obj.wallpaperTransition;
         if (typeof obj.wallpaperLiveReload === "boolean")
             root.wallpaperLiveReload = obj.wallpaperLiveReload;
+        if (Array.isArray(obj.favoriteWallpapers))
+            root.favoriteWallpapers = root._normalizeFavoriteWallpapers(obj.favoriteWallpapers);
         if (typeof obj.dynamicFolders === "boolean")
             root.dynamicFolders = obj.dynamicFolders;
         if (obj.notifMode === "popups" || obj.notifMode === "panel" || obj.notifMode === "dnd")
