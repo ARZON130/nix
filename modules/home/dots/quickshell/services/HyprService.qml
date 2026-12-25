@@ -86,11 +86,13 @@ Singleton {
             return false;
         root._hyprspaceOpenedAtMs = Date.now();
         root.hyprspaceOpen = true;
+        hyprspaceGuardTimer.restart();
         Hyprland.dispatch("overview:open");
         return true;
     }
 
     function closeHyprspace() {
+        hyprspaceGuardTimer.stop();
         root.hyprspaceOpen = false;
         if (root.hyprspaceLoaded)
             Hyprland.dispatch("overview:close");
@@ -110,6 +112,7 @@ Singleton {
         // Brief 260ms open-grace prevents Hyprspace's own focus release on open from clearing state
         if ((Date.now() - root._hyprspaceOpenedAtMs) < 260)
             return;
+        hyprspaceGuardTimer.stop();
         root.hyprspaceOpen = false;
     }
 
@@ -396,6 +399,18 @@ Singleton {
         interval: 120
         repeat: false
         onTriggered: root.syncHyprspaceTheme()
+    }
+
+    // One-shot fail-safe (zero idle cost when closed): guarantees WidgetLayer never stays
+    // hidden if Hyprspace is dismissed on an empty workspace via Esc without an IPC focus event.
+    Timer {
+        id: hyprspaceGuardTimer
+        interval: 12000
+        repeat: false
+        onTriggered: {
+            if (root.hyprspaceOpen)
+                root.hyprspaceOpen = false;
+        }
     }
 
     Connections {

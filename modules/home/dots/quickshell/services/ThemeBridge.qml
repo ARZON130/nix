@@ -136,7 +136,7 @@ Singleton {
             "if [ -z \"$w\" ] && command -v swww >/dev/null 2>&1; then w=$(timeout 1.5 swww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n1 | tr -d '\\r' || true); fi; " +
             "if [ -z \"$w\" ] && [ -s \"$HOME/.local/state/arzon/settings.json\" ]; then w=$(jq -r '.wallpaper_source // \"\"' \"$HOME/.local/state/arzon/settings.json\" 2>/dev/null || true); fi; " +
             "rofi_stale=0; " +
-            "rc=\"$HOME/.config/rofi/colors.rasi\"; mj=\"$HOME/.cache/arzon/matugen.json\"; " +
+            "rc=\"$HOME/.local/state/arzon/rofi-colors.rasi\"; mj=\"$HOME/.cache/arzon/matugen.json\"; " +
             "if [ ! -s \"$rc\" ] || ! grep -q 'apply-palette.sh' \"$rc\" 2>/dev/null || ( [ -s \"$mj\" ] && [ \"$mj\" -nt \"$rc\" ] ); then rofi_stale=1; fi; " +
             "printf '%s\\t%s' \"$w\" \"$rofi_stale\""
         ]

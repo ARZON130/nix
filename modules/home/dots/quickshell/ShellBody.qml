@@ -179,6 +179,8 @@ Scope {
     }
 
     function toggleOverview() {
+        if (HardwareService.gameMode || HyprService.screenLocked)
+            return;
         if (Prefs.overviewBackend === "hyprspace" && HyprService.hyprspaceLoaded) {
             root.toggleHyprspace();
             return;
@@ -189,6 +191,8 @@ Scope {
     }
 
     function openOverview() {
+        if (HardwareService.gameMode || HyprService.screenLocked)
+            return;
         if (Prefs.overviewBackend === "hyprspace" && HyprService.hyprspaceLoaded) {
             root.openHyprspace();
             return;
@@ -224,6 +228,8 @@ Scope {
     function requestShot(action) {
         if (action === "begin")
             root.closeAllPanels();
+        else if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
         if (shotLoader.item) {
             shotHold.restart();
             if (action === "instant")
@@ -373,7 +379,7 @@ Scope {
         BarWindow {
             required property var modelData
             targetScreen: modelData
-            barVisible: root.barEnabled && !HyprService.hyprspaceOpen
+            barVisible: root.barEnabled
             activePanel: root.activePanel
             pinCount: pinManager.count
             pinTracing: pinManager.anyTracing

@@ -17,7 +17,7 @@ configuration {
     me-accept-entry: "MousePrimary";
 }
 
-@import "/home/arzon130/.config/rofi/colors.rasi"
+@import "/home/arzon130/.local/state/arzon/rofi-colors.rasi"
 
 * {
     background-color: transparent;

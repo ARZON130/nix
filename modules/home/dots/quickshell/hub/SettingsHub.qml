@@ -649,6 +649,8 @@ PanelWindow {
             }
         } else {
             openTimer.stop();
+            dockSlotsEditor.cancelDrag();
+            ccLayoutEditor.cancelDrag();
             win._revealed = false;
             if (win._shown) {
                 if (Prefs.animSpeed === "off")
@@ -680,6 +682,8 @@ PanelWindow {
     onOpenChanged: win._syncOpenState()
 
     onPageChanged: {
+        dockSlotsEditor.cancelDrag();
+        ccLayoutEditor.cancelDrag();
         if (!win.open)
             return;
         contentFlick.contentY = 0;
@@ -1564,8 +1568,22 @@ PanelWindow {
                                     text: win.searchQuery
                                     onTextChanged: {
                                         win.searchQuery = text;
+                                        const q = text.trim().toLowerCase();
                                         if (win.filteredNav.length > 0 && win.filteredNav.every((x) => x.id !== win.page))
                                             win.page = win.filteredNav[0].id;
+                                        if (q !== "") {
+                                            if (q.indexOf("font") !== -1 || q.indexOf("mono") !== -1 || q.indexOf("typeface") !== -1 || q.indexOf("typography") !== -1)
+                                                win.fontsExpanded = true;
+                                            if (q.indexOf("morph") !== -1 || q.indexOf("playground") !== -1 || q.indexOf("test") !== -1 || q.indexOf("motion") !== -1)
+                                                win.motionLabExpanded = true;
+                                            if (q.indexOf("sound") !== -1 || q.indexOf("caps") !== -1 || q.indexOf("mic") !== -1 || q.indexOf("shot") !== -1 || q.indexOf("bluetooth") !== -1 || q.indexOf("tone") !== -1 || q.indexOf("chime") !== -1)
+                                                win.soundEventsExpanded = true;
+                                            if (q.indexOf("health") !== -1 || q.indexOf("doctor") !== -1 || q.indexOf("check") !== -1 || q.indexOf("daemon") !== -1) {
+                                                win.healthCheckExpanded = true;
+                                                if (!win.healthChecks || win.healthChecks.length === 0)
+                                                    win.runHealthCheck();
+                                            }
+                                        }
                                     }
                                     Keys.onPressed: (ev) => {
                                         if (ev.key === Qt.Key_Escape) {

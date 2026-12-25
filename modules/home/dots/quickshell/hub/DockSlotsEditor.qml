@@ -18,6 +18,11 @@ Item {
 
     readonly property bool dragging: root.dragSourceIdx >= 0
 
+    onVisibleChanged: {
+        if (!visible && root.dragging)
+            root.cancelDrag();
+    }
+
     implicitHeight: editorCol.implicitHeight
     height: implicitHeight
 
@@ -83,6 +88,15 @@ Item {
             return;
         root.dragX = ptX;
         root.dragY = ptY;
+        // Cancel swap target if pointer leaves horizontally or far outside the slot list
+        const first = slotRepeater.itemAt(0);
+        const last = slotRepeater.itemAt(slotRepeater.count - 1);
+        const minY = first ? (first.mapToItem(root, 0, 0).y - 24) : 0;
+        const maxY = last ? (last.mapToItem(root, 0, last.height).y + 24) : root.height;
+        if (ptX < -24 || ptX > root.width + 24 || ptY < minY || ptY > maxY) {
+            root.dragTargetIdx = -1;
+            return;
+        }
         root.dragTargetIdx = root.hitTestSlot(ptY);
     }
 

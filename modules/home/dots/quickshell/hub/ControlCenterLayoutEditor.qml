@@ -23,6 +23,11 @@ Item {
 
     readonly property bool dragging: root.dragTileId !== ""
 
+    onVisibleChanged: {
+        if (!visible && root.dragging)
+            root.cancelDrag();
+    }
+
     readonly property var activeTileIds: Prefs.enabledCcTiles()
     readonly property var inactiveTileIds: {
         const list = Prefs.ccTiles || [];

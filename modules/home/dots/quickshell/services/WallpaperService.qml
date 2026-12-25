@@ -216,6 +216,9 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 root.warmingThumbs = false;
+                const aborted = text.indexOf("ABORTED=gamemode") !== -1;
+                if (aborted)
+                    root._needsWarm = true;
                 const m = text.match(/GENERATED=(\d+)/);
                 const gen = m ? parseInt(m[1], 10) : 0;
                 if (gen > 0)

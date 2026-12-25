@@ -141,7 +141,7 @@ case "$CMD" in
 
     # Respect Game Mode immediately
     if [ -f "$GAMEMODE_FLAG" ]; then
-      printf 'GENERATED=0\n'
+      printf 'GENERATED=0\nABORTED=gamemode\n'
       exit 0
     fi
 
@@ -190,6 +190,9 @@ case "$CMD" in
     fi
 
     printf 'GENERATED=%d\n' "$generated"
+    if [ "$aborted" = true ]; then
+      printf 'ABORTED=gamemode\n'
+    fi
     ;;
 
   *)
