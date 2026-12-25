@@ -16,6 +16,7 @@ Item {
     property bool favoritesOnly: false
     property string viewMode: Prefs.wallpaperViewMode
     property int selectedIndex: 0
+    readonly property bool slicesMode: Prefs.wallpaperCarouselStyle !== "cards"
 
     signal applied(string path)
 
@@ -54,6 +55,21 @@ Item {
             WallpaperService.toggleFavorite(it.path);
     }
 
+    function centerCarousel(idx) {
+        if (root.slicesMode)
+            skewedStrip.centerOn(idx);
+        else
+            carouselView.positionViewAtIndex(idx, ListView.Center);
+    }
+
+    onSlicesModeChanged: {
+        if (root.active && root.viewMode === "carousel") {
+            Qt.callLater(function() {
+                root.centerCarousel(root.selectedIndex);
+            });
+        }
+    }
+
     function syncActiveSelection() {
         const list = root.filteredWallpapers;
         for (let i = 0; i < list.length; i++) {
@@ -61,7 +77,7 @@ Item {
                 root.selectedIndex = i;
                 Qt.callLater(function() {
                     if (root.viewMode === "carousel")
-                        carouselView.positionViewAtIndex(root.selectedIndex, ListView.Center);
+                        root.centerCarousel(root.selectedIndex);
                     else if (root.viewMode === "grid")
                         gridView.positionViewAtIndex(root.selectedIndex, GridView.Contain);
                     else
@@ -81,7 +97,7 @@ Item {
         const idx = Math.max(0, Math.min(n - 1, targetIdx));
         root.selectedIndex = idx;
         if (root.viewMode === "carousel")
-            carouselView.positionViewAtIndex(idx, ListView.Center);
+            root.centerCarousel(idx);
         else if (root.viewMode === "grid")
             gridView.positionViewAtIndex(idx, GridView.Contain);
         else
@@ -135,8 +151,28 @@ Item {
             }
         }
 
+        SkewedWallpaperStrip {
+            id: skewedStrip
+            anchors.fill: parent
+            visible: root.slicesMode
+            enabled: root.slicesMode
+            active: root.active && root.viewMode === "carousel" && root.slicesMode && root.filteredWallpapers.length > 0
+            items: root.filteredWallpapers
+            selectedIndex: root.selectedIndex
+            activeBadgeText: "󰄬 Active"
+            footerHeight: 24
+            onWheelStep: (delta) => root.moveSelection(delta)
+            onItemActivated: (idx, path) => {
+                root.jumpTo(idx, false);
+                WallpaperService.apply(path);
+                root.applied(path);
+            }
+        }
+
         ListView {
             id: carouselView
+            visible: !root.slicesMode
+            enabled: !root.slicesMode
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -152,7 +188,7 @@ Item {
             highlightMoveDuration: Prefs.animSpeed === "off" ? 0 : Math.max(140, Math.round(240 * Theme.animScale))
             boundsBehavior: Flickable.StopAtBounds
             cacheBuffer: 620
-            model: (root.active && root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+            model: (root.active && root.viewMode === "carousel" && !root.slicesMode && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
 
             MouseArea {
                 anchors.fill: parent
@@ -304,6 +340,7 @@ Item {
         // Discreet footer bar: filename + X / N counter + Active pill
         Item {
             id: carFooter
+            visible: !root.slicesMode
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom

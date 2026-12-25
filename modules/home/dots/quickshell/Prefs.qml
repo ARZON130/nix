@@ -77,6 +77,7 @@ Singleton {
         colorMode: "wallpaper",
         colorPreset: "tokyo-night",
         wallpaperViewMode: "carousel",
+        wallpaperCarouselStyle: "slices",
         wallpaperTransition: "grow",
         wallpaperLiveReload: true,
         dynamicFolders: true,
@@ -231,6 +232,7 @@ Singleton {
     property string colorPreset: "tokyo-night"        // "tokyo-night" | "catppuccin-mocha" | "kanagawa" | "rose-pine" | "gruvbox-dark" | "nord" | "oled-mono"
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
     property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
+    property string wallpaperCarouselStyle: "slices" // "slices" | "cards"
     property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
     property bool wallpaperLiveReload: true         // Live-apply wallpapers while browsing the picker
     property var favoriteWallpapers: []             // Persisted list of favorited wallpaper absolute paths
@@ -726,6 +728,7 @@ Singleton {
             colorPreset: root.colorPreset,
             wallpaperDir: root.wallpaperDir,
             wallpaperViewMode: root.wallpaperViewMode,
+            wallpaperCarouselStyle: root.wallpaperCarouselStyle,
             wallpaperTransition: root.wallpaperTransition,
             wallpaperLiveReload: root.wallpaperLiveReload,
             favoriteWallpapers: root.favoriteWallpapers,
@@ -903,6 +906,8 @@ Singleton {
             root.wallpaperDir = obj.wallpaperDir.trim();
         if (obj.wallpaperViewMode === "carousel" || obj.wallpaperViewMode === "grid" || obj.wallpaperViewMode === "list")
             root.wallpaperViewMode = obj.wallpaperViewMode;
+        if (obj.wallpaperCarouselStyle === "slices" || obj.wallpaperCarouselStyle === "cards")
+            root.wallpaperCarouselStyle = obj.wallpaperCarouselStyle;
         if (obj.wallpaperTransition === "wipe" || obj.wallpaperTransition === "grow" || obj.wallpaperTransition === "fade" || obj.wallpaperTransition === "center")
             root.wallpaperTransition = obj.wallpaperTransition;
         if (typeof obj.wallpaperLiveReload === "boolean")

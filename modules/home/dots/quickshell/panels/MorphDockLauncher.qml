@@ -5,6 +5,7 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import ".."
 import "../ui"
+import "../dock"
 import "../launcher"
 import "../services"
 
@@ -38,6 +39,7 @@ PanelWindow {
     property bool wpFavoritesOnly: false
     property int wpSelectedIndex: 0
     readonly property string wpViewMode: Prefs.wallpaperViewMode === "grid" ? "grid" : "carousel"
+    readonly property bool wpSlicesMode: Prefs.wallpaperCarouselStyle !== "cards"
     readonly property var wpFiltered: {
         const list = WallpaperService.wallpapers || [];
         const favs = Prefs.favoriteWallpapers || [];
@@ -60,11 +62,19 @@ PanelWindow {
         Qt.callLater(function() {
             if (root.wpFiltered.length > 0) {
                 if (root.wpViewMode === "carousel")
-                    wpCarousel.positionViewAtIndex(0, ListView.Center);
+                    root.centerWpCarousel(0);
                 else
                     wpGrid.positionViewAtIndex(0, GridView.Contain);
             }
         });
+    }
+
+    onWpSlicesModeChanged: {
+        if (root.wallpaperActive && root.wpViewMode === "carousel") {
+            Qt.callLater(function() {
+                root.centerWpCarousel(root.wpSelectedIndex);
+            });
+        }
     }
 
     onWpFilteredChanged: {
@@ -467,6 +477,13 @@ PanelWindow {
         return "↵ Open";
     }
 
+    function centerWpCarousel(idx) {
+        if (root.wpSlicesMode)
+            wpSkewedStrip.centerOn(idx);
+        else
+            wpCarousel.positionViewAtIndex(idx, ListView.Center);
+    }
+
     function jumpWpSelection(targetIdx, triggerLive) {
         const list = root.wpFiltered;
         const n = list.length;
@@ -475,7 +492,7 @@ PanelWindow {
         const clamped = Math.max(0, Math.min(n - 1, targetIdx));
         root.wpSelectedIndex = clamped;
         if (root.wpViewMode === "carousel")
-            wpCarousel.positionViewAtIndex(clamped, ListView.Center);
+            root.centerWpCarousel(clamped);
         else
             wpGrid.positionViewAtIndex(clamped, GridView.Contain);
         if (triggerLive && Prefs.wallpaperLiveReload && list[clamped] && list[clamped].path)
@@ -505,7 +522,7 @@ PanelWindow {
             idx = (idx + 1) % list.length;
         root.wpSelectedIndex = idx;
         if (root.wpViewMode === "carousel")
-            wpCarousel.positionViewAtIndex(idx, ListView.Center);
+            root.centerWpCarousel(idx);
         else
             wpGrid.positionViewAtIndex(idx, GridView.Contain);
         WallpaperService.apply(list[idx].path);
@@ -522,7 +539,7 @@ PanelWindow {
                 root.wpSelectedIndex = i;
                 Qt.callLater(function() {
                     if (root.wpViewMode === "carousel")
-                        wpCarousel.positionViewAtIndex(root.wpSelectedIndex, ListView.Center);
+                        root.centerWpCarousel(root.wpSelectedIndex);
                     else
                         wpGrid.positionViewAtIndex(root.wpSelectedIndex, GridView.Contain);
                 });
@@ -1955,8 +1972,27 @@ PanelWindow {
 
                             Behavior on opacity { Anim { type: Anim.FastEffects } }
 
+                            SkewedWallpaperStrip {
+                                id: wpSkewedStrip
+                                anchors.fill: parent
+                                visible: root.wpSlicesMode
+                                enabled: root.wpSlicesMode
+                                active: root.wallpaperActive && root.wpViewMode === "carousel" && root.wpSlicesMode
+                                items: root.wpFiltered
+                                selectedIndex: root.wpSelectedIndex
+                                activeBadgeText: "󰄬 On this desktop"
+                                onWheelStep: (delta) => root.moveWpSelection(delta)
+                                onItemActivated: (idx, path) => {
+                                    if (idx !== root.wpSelectedIndex)
+                                        root.jumpWpSelection(idx, false);
+                                    WallpaperService.apply(path);
+                                }
+                            }
+
                             ListView {
                                 id: wpCarousel
+                                visible: !root.wpSlicesMode
+                                enabled: !root.wpSlicesMode
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -1972,7 +2008,7 @@ PanelWindow {
                                 highlightMoveDuration: Prefs.animSpeed === "off" ? 0 : Math.max(140, Math.round(240 * Theme.animScale))
                                 boundsBehavior: Flickable.StopAtBounds
                                 cacheBuffer: 660
-                                model: (root.wallpaperActive && root.wpViewMode === "carousel") ? root.wpFiltered : []
+                                model: (root.wallpaperActive && root.wpViewMode === "carousel" && !root.wpSlicesMode) ? root.wpFiltered : []
 
                                 MouseArea {
                                     anchors.fill: parent
@@ -2111,6 +2147,7 @@ PanelWindow {
                             // Carousel Footer Metadata: Filename + Counter (12 / 43) + On this desktop badge
                             Item {
                                 id: wpMetaBar
+                                visible: !root.wpSlicesMode
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom

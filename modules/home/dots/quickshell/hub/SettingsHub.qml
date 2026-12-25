@@ -92,7 +92,7 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰏘",
             label: "Appearance & Theme",
-            keywords: "color colors palette preset scheme fixed tokyo night catppuccin mocha kanagawa rose pine gruvbox nord oled mono wallpaper live reload transition wipe grow fade center carousel grid glass blur transparency radius corner gaps inner outer border nautilus folders icon matugen theme font fonts typography typeface mono monospace size scale"
+            keywords: "color colors palette preset scheme fixed tokyo night catppuccin mocha kanagawa rose pine gruvbox nord oled mono wallpaper live reload transition wipe grow fade center carousel slices skewed cards grid glass blur transparency radius corner gaps inner outer border nautilus folders icon matugen theme font fonts typography typeface mono monospace size scale"
         },
         {
             id: "motion",
@@ -2158,6 +2158,46 @@ PanelWindow {
                                                     ]
                                                 onSelected: (vm) => Prefs.set("wallpaperViewMode", vm)
                                             }
+                                        }
+                                    }
+
+                                    // Carousel visual style: Skewed Slices vs Classic Cards
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Row {
+                                            width: parent.width
+                                            spacing: 8
+
+                                            Text {
+                                                text: "Carousel Style"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: Prefs.wallpaperCarouselStyle === "slices"
+                                                    ? "Expanding parallelogram slices"
+                                                    : "Classic rounded cards"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 11
+                                                color: Theme.subtext
+                                            }
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: Prefs.wallpaperCarouselStyle
+                                            tabs: [
+                                                { id: "slices", label: "Skewed Slices" },
+                                                { id: "cards",  label: "Classic Cards" }
+                                            ]
+                                            onSelected: (cs) => Prefs.set("wallpaperCarouselStyle", cs)
                                         }
                                     }
 
