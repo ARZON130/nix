@@ -5,6 +5,7 @@
   imports = [
     ./packages.nix
     ./quickshell.nix
+    ./hypr-plugins.nix
   ];
 
   home.username = "arzon130";
