@@ -113,7 +113,191 @@ Singleton {
     readonly property var curveEmphasized: [0.05, 0.7, 0.1, 1, 1, 1]
     readonly property var curveFastEffects: [0.31, 0.94, 0.34, 1, 1, 1]
 
+    // Curated high-contrast Fixed Color Presets (shared with SettingsHub swatches & scripts/apply-palette.sh)
+    readonly property var colorPresets: [
+        {
+            id: "tokyo-night",
+            label: "Tokyo Night",
+            surface: "#1a1b26",
+            surfaceLow: "#1f2335",
+            surfaceContainer: "#24283b",
+            surfaceHigh: "#2f3549",
+            surfaceHighest: "#3b4261",
+            text: "#c0caf5",
+            subtext: "#9aa5ce",
+            primary: "#7aa2f7",
+            fgPrimary: "#15161e",
+            primaryContainer: "#2e3c64",
+            fgPrimaryContainer: "#dce6ff",
+            secondary: "#bb9af7",
+            tertiary: "#7dcfff",
+            error: "#f7768e",
+            fgError: "#1a1b26",
+            outline: "#565f89",
+            outlineVariant: "#3b4261"
+        },
+        {
+            id: "catppuccin-mocha",
+            label: "Catppuccin Mocha",
+            surface: "#1e1e2e",
+            surfaceLow: "#181825",
+            surfaceContainer: "#242437",
+            surfaceHigh: "#313244",
+            surfaceHighest: "#45475a",
+            text: "#cdd6f4",
+            subtext: "#a6adc8",
+            primary: "#cba6f7",
+            fgPrimary: "#11111b",
+            primaryContainer: "#42355e",
+            fgPrimaryContainer: "#f2e8ff",
+            secondary: "#89b4fa",
+            tertiary: "#94e2d5",
+            error: "#f38ba8",
+            fgError: "#11111b",
+            outline: "#6c7086",
+            outlineVariant: "#45475a"
+        },
+        {
+            id: "kanagawa",
+            label: "Kanagawa",
+            surface: "#1f1f28",
+            surfaceLow: "#16161d",
+            surfaceContainer: "#2a2a37",
+            surfaceHigh: "#363646",
+            surfaceHighest: "#434357",
+            text: "#dcd7ba",
+            subtext: "#a6a69c",
+            primary: "#7e9cd8",
+            fgPrimary: "#16161d",
+            primaryContainer: "#2d4f67",
+            fgPrimaryContainer: "#e6eefc",
+            secondary: "#957fb8",
+            tertiary: "#7aa89f",
+            error: "#e82424",
+            fgError: "#fff4f2",
+            outline: "#727169",
+            outlineVariant: "#363646"
+        },
+        {
+            id: "rose-pine",
+            label: "Rosé Pine",
+            surface: "#191724",
+            surfaceLow: "#1f1d2e",
+            surfaceContainer: "#26233a",
+            surfaceHigh: "#312d47",
+            surfaceHighest: "#403d52",
+            text: "#e0def4",
+            subtext: "#908caa",
+            primary: "#c4a7e7",
+            fgPrimary: "#191724",
+            primaryContainer: "#463960",
+            fgPrimaryContainer: "#f1e8ff",
+            secondary: "#9ccfd8",
+            tertiary: "#ebbcba",
+            error: "#eb6f92",
+            fgError: "#191724",
+            outline: "#6e6a86",
+            outlineVariant: "#403d52"
+        },
+        {
+            id: "gruvbox-dark",
+            label: "Gruvbox Dark",
+            surface: "#1d2021",
+            surfaceLow: "#282828",
+            surfaceContainer: "#32302f",
+            surfaceHigh: "#3c3836",
+            surfaceHighest: "#504945",
+            text: "#ebdbb2",
+            subtext: "#bdae93",
+            primary: "#fabd2f",
+            fgPrimary: "#1d2021",
+            primaryContainer: "#5c4616",
+            fgPrimaryContainer: "#fff2cc",
+            secondary: "#83a598",
+            tertiary: "#8ec07c",
+            error: "#fb4934",
+            fgError: "#1d2021",
+            outline: "#7c6f64",
+            outlineVariant: "#504945"
+        },
+        {
+            id: "nord",
+            label: "Nord",
+            surface: "#242933",
+            surfaceLow: "#2e3440",
+            surfaceContainer: "#353c4a",
+            surfaceHigh: "#3b4252",
+            surfaceHighest: "#434c5e",
+            text: "#eceff4",
+            subtext: "#d8dee9",
+            primary: "#88c0d0",
+            fgPrimary: "#1d222b",
+            primaryContainer: "#375364",
+            fgPrimaryContainer: "#e5f6fb",
+            secondary: "#81a1c1",
+            tertiary: "#a3be8c",
+            error: "#bf616a",
+            fgError: "#eceff4",
+            outline: "#616e88",
+            outlineVariant: "#4c566a"
+        },
+        {
+            id: "oled-mono",
+            label: "OLED Mono",
+            surface: "#000000",
+            surfaceLow: "#0a0a0a",
+            surfaceContainer: "#121212",
+            surfaceHigh: "#1c1c1c",
+            surfaceHighest: "#282828",
+            text: "#f5f5f5",
+            subtext: "#a3a3a3",
+            primary: "#ffffff",
+            fgPrimary: "#000000",
+            primaryContainer: "#2e2e2e",
+            fgPrimaryContainer: "#ffffff",
+            secondary: "#d4d4d4",
+            tertiary: "#9e9e9e",
+            error: "#ff5c5c",
+            fgError: "#000000",
+            outline: "#525252",
+            outlineVariant: "#262626"
+        }
+    ]
+
     signal recoloured()
+
+    function findPreset(presetId) {
+        for (let i = 0; i < root.colorPresets.length; i++) {
+            if (root.colorPresets[i].id === presetId)
+                return root.colorPresets[i];
+        }
+        return root.colorPresets[0];
+    }
+
+    function applyPreset(presetId) {
+        const p = root.findPreset(presetId);
+        if (!p)
+            return;
+        root.surface = p.surface;
+        root.surfaceLow = p.surfaceLow;
+        root.surfaceContainer = p.surfaceContainer;
+        root.surfaceHigh = p.surfaceHigh;
+        root.surfaceHighest = p.surfaceHighest;
+        root.text = p.text;
+        root.subtext = p.subtext;
+        root.primary = p.primary;
+        root.fgPrimary = p.fgPrimary;
+        root.primaryContainer = p.primaryContainer;
+        root.fgPrimaryContainer = p.fgPrimaryContainer;
+        root.secondary = p.secondary;
+        root.tertiary = p.tertiary;
+        root.error = p.error;
+        root.fgError = p.fgError;
+        root.outline = p.outline;
+        root.outlineVariant = p.outlineVariant;
+        root.paletteLoaded = true;
+        root.recoloured();
+    }
 
     function alpha(col, a) {
         return Qt.rgba(col.r, col.g, col.b, Math.max(0, Math.min(1, a)));
@@ -162,7 +346,12 @@ Singleton {
     function applyMatugenJson(text) {
         try {
             const parsed = JSON.parse(text);
-            root.sourceWallpaper = (typeof parsed._source_wallpaper === "string") ? parsed._source_wallpaper : "";
+            if (typeof parsed._source_wallpaper === "string" && parsed._source_wallpaper !== "")
+                root.sourceWallpaper = parsed._source_wallpaper;
+            if (Prefs.colorMode === "preset") {
+                root.applyPreset(Prefs.colorPreset);
+                return;
+            }
             const colors = (parsed.colors && parsed.colors.dark) ? parsed.colors.dark
                          : (parsed.colors ? parsed.colors : parsed);
             root.surface = root.pickHex(colors, "surface", root.surface);
@@ -186,6 +375,24 @@ Singleton {
             root.paletteLoaded = true;
             root.recoloured();
         } catch (e) {
+        }
+    }
+
+    Connections {
+        target: Prefs
+        function onLoadedChanged() {
+            if (Prefs.loaded && Prefs.colorMode === "preset")
+                root.applyPreset(Prefs.colorPreset);
+        }
+        function onColorModeChanged() {
+            if (Prefs.colorMode === "preset")
+                root.applyPreset(Prefs.colorPreset);
+            else
+                paletteFile.reload();
+        }
+        function onColorPresetChanged() {
+            if (Prefs.colorMode === "preset")
+                root.applyPreset(Prefs.colorPreset);
         }
     }
 

@@ -26,20 +26,107 @@ GTK_THEME_NAME="adw-gtk3-dark"
 mkdir -p "$CACHE_DIR" "$STATE_DIR" "$GTK3_DIR" "$GTK4_DIR"
 
 WALLPAPER=""
+PRESET=""
+FORCE_WALLPAPER=false
 USE_EXISTING_JSON=false
 DO_FOLDERS=true
 DRY_RUN=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --wallpaper) WALLPAPER="${2:-}"; shift 2 ;;
-    --json)      USE_EXISTING_JSON=true; shift ;;
-    --no-folders) DO_FOLDERS=false; shift ;;
-    --dry-run)   DRY_RUN=true; shift ;;
-    -*)          shift ;;
-    *)           [ -z "$WALLPAPER" ] && WALLPAPER="$1"; shift ;;
+    --wallpaper)       WALLPAPER="${2:-}"; shift 2 ;;
+    --preset)          PRESET="${2:-}"; shift 2 ;;
+    --force-wallpaper) FORCE_WALLPAPER=true; shift ;;
+    --json)            USE_EXISTING_JSON=true; shift ;;
+    --no-folders)      DO_FOLDERS=false; shift ;;
+    --dry-run)         DRY_RUN=true; shift ;;
+    -*)                shift ;;
+    *)                 [ -z "$WALLPAPER" ] && WALLPAPER="$1"; shift ;;
   esac
 done
+
+# Auto-respect Fixed Scheme mode from qs-prefs.json unless explicitly forced to wallpaper mode
+if [ -z "$PRESET" ] && [ "$FORCE_WALLPAPER" != true ] && [ "$USE_EXISTING_JSON" != true ] && [ -s "$QS_PREFS" ]; then
+  pref_mode="$(jq -r '.colorMode // "wallpaper"' "$QS_PREFS" 2>/dev/null || echo "wallpaper")"
+  if [ "$pref_mode" = "preset" ]; then
+    PRESET="$(jq -r '.colorPreset // "tokyo-night"' "$QS_PREFS" 2>/dev/null || echo "tokyo-night")"
+  fi
+fi
+
+emit_preset_json() {
+  local pid="$1" src_wp="$2"
+  local s sl sc sh shh fg sub pri onp pc onpc sec ter err one out outv
+  case "$pid" in
+    catppuccin-mocha)
+      s="#1e1e2e"; sl="#181825"; sc="#242437"; sh="#313244"; shh="#45475a"
+      fg="#cdd6f4"; sub="#a6adc8"; pri="#cba6f7"; onp="#11111b"
+      pc="#42355e"; onpc="#f2e8ff"; sec="#89b4fa"; ter="#94e2d5"
+      err="#f38ba8"; one="#11111b"; out="#6c7086"; outv="#45475a" ;;
+    kanagawa)
+      s="#1f1f28"; sl="#16161d"; sc="#2a2a37"; sh="#363646"; shh="#434357"
+      fg="#dcd7ba"; sub="#a6a69c"; pri="#7e9cd8"; onp="#16161d"
+      pc="#2d4f67"; onpc="#e6eefc"; sec="#957fb8"; ter="#7aa89f"
+      err="#e82424"; one="#fff4f2"; out="#727169"; outv="#363646" ;;
+    rose-pine)
+      s="#191724"; sl="#1f1d2e"; sc="#26233a"; sh="#312d47"; shh="#403d52"
+      fg="#e0def4"; sub="#908caa"; pri="#c4a7e7"; onp="#191724"
+      pc="#463960"; onpc="#f1e8ff"; sec="#9ccfd8"; ter="#ebbcba"
+      err="#eb6f92"; one="#191724"; out="#6e6a86"; outv="#403d52" ;;
+    gruvbox-dark)
+      s="#1d2021"; sl="#282828"; sc="#32302f"; sh="#3c3836"; shh="#504945"
+      fg="#ebdbb2"; sub="#bdae93"; pri="#fabd2f"; onp="#1d2021"
+      pc="#5c4616"; onpc="#fff2cc"; sec="#83a598"; ter="#8ec07c"
+      err="#fb4934"; one="#1d2021"; out="#7c6f64"; outv="#504945" ;;
+    nord)
+      s="#242933"; sl="#2e3440"; sc="#353c4a"; sh="#3b4252"; shh="#434c5e"
+      fg="#eceff4"; sub="#d8dee9"; pri="#88c0d0"; onp="#1d222b"
+      pc="#375364"; onpc="#e5f6fb"; sec="#81a1c1"; ter="#a3be8c"
+      err="#bf616a"; one="#eceff4"; out="#616e88"; outv="#4c566a" ;;
+    oled-mono)
+      s="#000000"; sl="#0a0a0a"; sc="#121212"; sh="#1c1c1c"; shh="#282828"
+      fg="#f5f5f5"; sub="#a3a3a3"; pri="#ffffff"; onp="#000000"
+      pc="#2e2e2e"; onpc="#ffffff"; sec="#d4d4d4"; ter="#9e9e9e"
+      err="#ff5c5c"; one="#000000"; out="#525252"; outv="#262626" ;;
+    tokyo-night|*)
+      pid="tokyo-night"
+      s="#1a1b26"; sl="#1f2335"; sc="#24283b"; sh="#2f3549"; shh="#3b4261"
+      fg="#c0caf5"; sub="#9aa5ce"; pri="#7aa2f7"; onp="#15161e"
+      pc="#2e3c64"; onpc="#dce6ff"; sec="#bb9af7"; ter="#7dcfff"
+      err="#f7768e"; one="#1a1b26"; out="#565f89"; outv="#3b4261" ;;
+  esac
+
+  jq -n \
+    --arg wp "$src_wp" --arg pid "$pid" \
+    --arg s "$s" --arg sl "$sl" --arg sc "$sc" --arg sh "$sh" --arg shh "$shh" \
+    --arg fg "$fg" --arg sub "$sub" --arg pri "$pri" --arg onp "$onp" \
+    --arg pc "$pc" --arg onpc "$onpc" --arg sec "$sec" --arg ter "$ter" \
+    --arg err "$err" --arg one "$one" --arg out "$out" --arg outv "$outv" \
+    '{
+      _source_wallpaper: $wp,
+      _preset: $pid,
+      colors: {
+        dark: {
+          surface: $s,
+          surface_container_low: $sl,
+          surface_container: $sc,
+          surface_container_high: $sh,
+          surface_container_highest: $shh,
+          on_surface: $fg,
+          on_surface_variant: $sub,
+          primary: $pri,
+          on_primary: $onp,
+          primary_container: $pc,
+          on_primary_container: $onpc,
+          secondary: $sec,
+          tertiary: $ter,
+          error: $err,
+          on_error: $one,
+          outline: $out,
+          outline_variant: $outv
+        }
+      }
+    }'
+}
 
 ensure_gsettings_env() {
   local extra="" d
@@ -91,8 +178,23 @@ detect_active_wallpaper() {
   printf '%s' "$w"
 }
 
-# Step 1: Resolve wallpaper & generate ~/.cache/arzon/matugen.json
-if [ "$USE_EXISTING_JSON" != true ]; then
+# Step 1: Resolve active palette (Fixed Preset OR Wallpaper via matugen)
+SOURCE_JSON="$MATUGEN_JSON"
+DRY_TMP_JSON=""
+if [ -n "$PRESET" ]; then
+  existing_wp=""
+  if [ -s "$MATUGEN_JSON" ]; then
+    existing_wp="$(jq -r '._source_wallpaper // ""' "$MATUGEN_JSON" 2>/dev/null || true)"
+  fi
+  [ -z "$existing_wp" ] && existing_wp="$(detect_active_wallpaper)"
+  if [ "$DRY_RUN" = true ]; then
+    DRY_TMP_JSON="$(mktemp "${CACHE_DIR}/.preset-dry.XXXXXX")"
+    emit_preset_json "$PRESET" "$existing_wp" > "$DRY_TMP_JSON"
+    SOURCE_JSON="$DRY_TMP_JSON"
+  else
+    emit_preset_json "$PRESET" "$existing_wp" | write_file_atomic "$MATUGEN_JSON" || true
+  fi
+elif [ "$USE_EXISTING_JSON" != true ] && [ "$DRY_RUN" != true ]; then
   [ -z "$WALLPAPER" ] && WALLPAPER="$(detect_active_wallpaper)"
   if [ -n "$WALLPAPER" ] && [ -f "$WALLPAPER" ] && command -v matugen >/dev/null 2>&1; then
     tmp_json="$(mktemp "${MATUGEN_JSON}.tmp.XXXXXX")"
@@ -200,7 +302,8 @@ eval_lines="$(jq -r '
   "ALERT_HEX=" + (pick("error"; "#e2574c") | @sh),
   "ALERT_FG=" + (pick("on_error"; "#fff4f2") | @sh),
   "BORDER_HEX=" + (pick("outline"; "#908a94") | @sh)
-' "$MATUGEN_JSON" 2>/dev/null || true)"
+' "$SOURCE_JSON" 2>/dev/null || true)"
+[ -n "$DRY_TMP_JSON" ] && rm -f "$DRY_TMP_JSON"
 eval "$eval_lines"
 
 BG_RGB="$(hex_to_rgb_csv "$BG_HEX")"
@@ -245,8 +348,10 @@ fi
 if [ "$DRY_RUN" = true ]; then
   vesktop_status="disabled"
   [ -n "$VESKTOP_DIR" ] && vesktop_status="enabled"
-  printf 'DRY_RUN ok: bg=%s surf=%s accent=%s fg=%s icon_theme=%s vesktop=%s osc=enabled\n' \
-    "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$ICON_THEME" "$vesktop_status"
+  mode_lbl="wallpaper"
+  [ -n "$PRESET" ] && mode_lbl="preset:${PRESET}"
+  printf 'DRY_RUN ok: mode=%s bg=%s surf=%s accent=%s fg=%s icon_theme=%s vesktop=%s osc=enabled\n' \
+    "$mode_lbl" "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$ICON_THEME" "$vesktop_status"
   exit 0
 fi
 

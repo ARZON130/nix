@@ -71,8 +71,11 @@ Singleton {
         dockPillMode: "smart",
         dropZoneX: -1,
         dropZoneY: -1,
+        colorMode: "wallpaper",
+        colorPreset: "tokyo-night",
         wallpaperViewMode: "carousel",
         wallpaperTransition: "grow",
+        wallpaperLiveReload: true,
         dynamicFolders: true,
         notifMode: "popups",
         notifSound: "default",
@@ -191,9 +194,13 @@ Singleton {
     property string dockPillMode: "smart"             // "smart" | "always"
     property int dropZoneX: -1                        // -1 = centered
     property int dropZoneY: -1                        // -1 = centered
+    // Color scheme mode & Wallpaper Picker
+    property string colorMode: "wallpaper"            // "wallpaper" | "preset"
+    property string colorPreset: "tokyo-night"        // "tokyo-night" | "catppuccin-mocha" | "kanagawa" | "rose-pine" | "gruvbox-dark" | "nord" | "oled-mono"
     property string wallpaperDir: homeDir + "/Pictures/Wallpapers"
     property string wallpaperViewMode: "carousel"   // "carousel" | "grid" | "list"
     property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
+    property bool wallpaperLiveReload: true         // Live-apply wallpapers while browsing the picker
 
     // Dynamic Nautilus folder icon tinting
     property bool dynamicFolders: true
@@ -560,9 +567,12 @@ Singleton {
             dockPillMode: root.dockPillMode,
             dropZoneX: root.dropZoneX,
             dropZoneY: root.dropZoneY,
+            colorMode: root.colorMode,
+            colorPreset: root.colorPreset,
             wallpaperDir: root.wallpaperDir,
             wallpaperViewMode: root.wallpaperViewMode,
             wallpaperTransition: root.wallpaperTransition,
+            wallpaperLiveReload: root.wallpaperLiveReload,
             dynamicFolders: root.dynamicFolders,
             notifMode: root.notifMode,
             notifSound: root.notifSound,
@@ -716,12 +726,21 @@ Singleton {
             root.dropZoneX = Math.round(obj.dropZoneX);
         if (typeof obj.dropZoneY === "number")
             root.dropZoneY = Math.round(obj.dropZoneY);
+        if (obj.colorMode === "wallpaper" || obj.colorMode === "preset")
+            root.colorMode = obj.colorMode;
+        if (obj.colorPreset === "tokyo-night" || obj.colorPreset === "catppuccin-mocha"
+            || obj.colorPreset === "kanagawa" || obj.colorPreset === "rose-pine"
+            || obj.colorPreset === "gruvbox-dark" || obj.colorPreset === "nord"
+            || obj.colorPreset === "oled-mono")
+            root.colorPreset = obj.colorPreset;
         if (typeof obj.wallpaperDir === "string" && obj.wallpaperDir.trim() !== "")
             root.wallpaperDir = obj.wallpaperDir.trim();
         if (obj.wallpaperViewMode === "carousel" || obj.wallpaperViewMode === "grid" || obj.wallpaperViewMode === "list")
             root.wallpaperViewMode = obj.wallpaperViewMode;
         if (obj.wallpaperTransition === "wipe" || obj.wallpaperTransition === "grow" || obj.wallpaperTransition === "fade" || obj.wallpaperTransition === "center")
             root.wallpaperTransition = obj.wallpaperTransition;
+        if (typeof obj.wallpaperLiveReload === "boolean")
+            root.wallpaperLiveReload = obj.wallpaperLiveReload;
         if (typeof obj.dynamicFolders === "boolean")
             root.dynamicFolders = obj.dynamicFolders;
         if (obj.notifMode === "popups" || obj.notifMode === "panel" || obj.notifMode === "dnd")

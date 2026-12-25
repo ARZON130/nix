@@ -28,20 +28,53 @@ Item {
 
     readonly property int gridCols: Math.max(3, Math.floor(Math.max(1, root.width) / 228))
     readonly property int rowStep: root.viewMode === "grid" ? root.gridCols : 1
+    readonly property var currentItem: (root.filteredWallpapers.length > 0)
+        ? root.filteredWallpapers[Math.max(0, Math.min(root.filteredWallpapers.length - 1, root.selectedIndex))]
+        : null
 
     onQueryChanged: root.selectedIndex = 0
+
+    function syncActiveSelection() {
+        const list = root.filteredWallpapers;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].path === WallpaperService.activePath) {
+                root.selectedIndex = i;
+                Qt.callLater(function() {
+                    if (root.viewMode === "carousel")
+                        carouselView.positionViewAtIndex(root.selectedIndex, ListView.Center);
+                    else if (root.viewMode === "grid")
+                        gridView.positionViewAtIndex(root.selectedIndex, GridView.Contain);
+                    else
+                        listView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
+                });
+                return;
+            }
+        }
+        root.selectedIndex = Math.max(0, Math.min(Math.max(0, list.length - 1), root.selectedIndex));
+    }
+
+    function jumpTo(targetIdx, triggerLive) {
+        const list = root.filteredWallpapers;
+        const n = list.length;
+        if (n <= 0)
+            return;
+        const idx = Math.max(0, Math.min(n - 1, targetIdx));
+        root.selectedIndex = idx;
+        if (root.viewMode === "carousel")
+            carouselView.positionViewAtIndex(idx, ListView.Center);
+        else if (root.viewMode === "grid")
+            gridView.positionViewAtIndex(idx, GridView.Contain);
+        else
+            listView.positionViewAtIndex(idx, ListView.Contain);
+        if (triggerLive && Prefs.wallpaperLiveReload && list[idx] && list[idx].path)
+            WallpaperService.previewLive(list[idx].path);
+    }
 
     function moveSelection(delta) {
         const n = root.filteredWallpapers.length;
         if (n <= 0)
             return;
-        root.selectedIndex = (root.selectedIndex + delta + n) % n;
-        if (root.viewMode === "carousel")
-            carouselView.positionViewAtIndex(root.selectedIndex, ListView.Center);
-        else if (root.viewMode === "grid")
-            gridView.positionViewAtIndex(root.selectedIndex, GridView.Contain);
-        else
-            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
+        root.jumpTo((root.selectedIndex + delta + n) % n, true);
     }
 
     function applySelected() {
@@ -64,129 +97,219 @@ Item {
         color: Theme.subtext
     }
 
-    // === MODE 1: HORIZONTAL CAROUSEL ===
-    ListView {
-        id: carouselView
+    // === MODE 1: CENTERED 180Hz CAROUSEL (skwd-shell inspired strong center focus) ===
+    Item {
+        id: carouselWrap
         opacity: (root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? 1.0 : 0.0
         visible: opacity > 0.01
         anchors.fill: parent
-        orientation: ListView.Horizontal
-        spacing: 12
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        cacheBuffer: 540
-        model: (root.active && root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
 
-        Behavior on opacity { Anim { type: Anim.FastEffects } }
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.NoButton
-            onWheel: (wheel) => {
-                const delta = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x;
-                carouselView.contentX = Math.max(0, Math.min(Math.max(0, carouselView.contentWidth - carouselView.width), carouselView.contentX - delta * 1.4));
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Prefs.animSpeed === "off" ? 0 : Math.round(180 * Theme.animScale)
+                easing.type: Easing.OutCubic
             }
         }
 
-        delegate: Item {
-            id: carDel
-            required property var modelData
-            required property int index
+        ListView {
+            id: carouselView
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: carFooter.top
+            anchors.bottomMargin: 6
+            orientation: ListView.Horizontal
+            spacing: 16
+            clip: true
+            currentIndex: root.selectedIndex
+            preferredHighlightBegin: Math.max(0, Math.round((width - 284) / 2))
+            preferredHighlightEnd: Math.max(284, Math.round((width + 284) / 2))
+            highlightRangeMode: ListView.StrictlyEnforceRange
+            highlightMoveDuration: Prefs.animSpeed === "off" ? 0 : Math.max(140, Math.round(240 * Theme.animScale))
+            boundsBehavior: Flickable.StopAtBounds
+            cacheBuffer: 620
+            model: (root.active && root.viewMode === "carousel" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
 
-            width: 248
-            height: carouselView.height
-
-            readonly property bool isActive: carDel.modelData.path === WallpaperService.activePath
-            readonly property bool isHovered: carMa.containsMouse
-            readonly property bool isFocused: carDel.index === root.selectedIndex || isHovered
-
-            Rectangle {
+            MouseArea {
                 anchors.fill: parent
-                anchors.topMargin: 6
-                anchors.bottomMargin: 6
-                radius: Theme.radius
-                color: Theme.surfaceHigh
-                border.width: carDel.isFocused ? 2 : (carDel.isActive ? 2 : 1)
-                border.color: carDel.isFocused ? Theme.accent
-                            : (carDel.isActive ? Theme.secondary : Theme.borderSoft)
-                scale: carDel.isFocused ? 1.02 : 1.0
-                clip: true
+                acceptedButtons: Qt.NoButton
+                onWheel: (wheel) => {
+                    const delta = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x;
+                    if (delta > 0)
+                        root.moveSelection(-1);
+                    else if (delta < 0)
+                        root.moveSelection(1);
+                }
+            }
 
-                Behavior on scale { Anim { type: Anim.FastEffects } }
-                Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+            delegate: Item {
+                id: carDel
+                required property var modelData
+                required property int index
 
-                RoundedArt {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    radius: Math.max(0, parent.radius - 2)
-                    borderWidth: 0
-                    color: Theme.surfaceHigh
-                    fallbackIcon: "󰸉"
-                    iconSize: 22
-                    maxSourceWidth: 420
-                    maxSourceHeight: 240
-                    source: "file://" + carDel.modelData.path
+                width: 284
+                height: carouselView.height
+                z: carDel.isSelected ? 4 : (carMa.containsMouse ? 2 : 1)
+
+                readonly property bool isActive: carDel.modelData.path === WallpaperService.activePath
+                readonly property bool isSelected: carDel.index === root.selectedIndex
+
+                // Accent halo around focused center card
+                Rectangle {
+                    anchors.centerIn: carCard
+                    width: carCard.width + 6
+                    height: carCard.height + 6
+                    radius: carCard.radius + 3
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Theme.alpha(Theme.accent, carDel.isSelected ? 0.34 : 0.0)
+                    scale: carCard.scale
+
+                    Behavior on border.color { ColorAnimation { duration: 150 } }
                 }
 
                 Rectangle {
-                    visible: carDel.isActive
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    anchors.margins: 8
-                    height: 22
-                    width: carActLbl.implicitWidth + 14
+                    id: carCard
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: Math.max(110, parent.height - 12)
+                    radius: Theme.radius + 2
+                    color: Theme.surfaceHigh
+                    border.width: carDel.isSelected ? 2 : (carDel.isActive ? 2 : 1)
+                    border.color: carDel.isSelected ? Theme.accent
+                                : (carDel.isActive ? Theme.secondary : Theme.borderSoft)
+                    scale: carDel.isSelected ? (carMa.pressed ? 0.97 : 1.0) : (carMa.containsMouse ? 0.90 : 0.83)
+                    opacity: carDel.isSelected ? 1.0 : (carMa.containsMouse ? 0.86 : 0.56)
+                    clip: true
+
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: Prefs.animSpeed === "off" ? 0 : Math.round(220 * Theme.animScale)
+                            easing.type: Easing.OutQuint
+                        }
+                    }
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Prefs.animSpeed === "off" ? 0 : Math.round(180 * Theme.animScale)
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+                    RoundedArt {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        radius: Math.max(0, parent.radius - 2)
+                        borderWidth: 0
+                        color: Theme.surfaceHigh
+                        fallbackIcon: "󰸉"
+                        iconSize: 22
+                        maxSourceWidth: 500
+                        maxSourceHeight: 280
+                        source: "file://" + carDel.modelData.path
+                    }
+
+                    Rectangle {
+                        visible: carDel.isActive
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 8
+                        height: 22
+                        width: carActLbl.implicitWidth + 14
+                        radius: Theme.radiusPill
+                        color: Theme.alpha(Theme.surface, 0.88)
+                        border.width: 1
+                        border.color: Theme.secondary
+
+                        Text {
+                            id: carActLbl
+                            anchors.centerIn: parent
+                            text: "󰄬 Active"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: Theme.secondary
+                        }
+                    }
+
+                    MouseArea {
+                        id: carMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.jumpTo(carDel.index, false);
+                            WallpaperService.apply(carDel.modelData.path);
+                            root.applied(carDel.modelData.path);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Discreet footer bar: filename + X / N counter + Active pill
+        Item {
+            id: carFooter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 24
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 10
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.currentItem ? (root.currentItem.name || "") : ""
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fs(12)
+                    font.weight: Font.Bold
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, Math.max(120, carFooter.width - 220))
+                }
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 20
+                    width: drawerCounterTxt.implicitWidth + 12
                     radius: Theme.radiusPill
-                    color: Theme.alpha(Theme.surface, 0.88)
+                    color: Theme.alpha(Theme.surfaceHighest, 0.72)
                     border.width: 1
-                    border.color: Theme.secondary
+                    border.color: Theme.borderSoft
 
                     Text {
-                        id: carActLbl
+                        id: drawerCounterTxt
+                        anchors.centerIn: parent
+                        text: root.filteredWallpapers.length > 0
+                            ? ((root.selectedIndex + 1) + " / " + root.filteredWallpapers.length)
+                            : "0 / 0"
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        color: Theme.subtext
+                    }
+                }
+
+                Rectangle {
+                    visible: root.currentItem !== null && root.currentItem.path === WallpaperService.activePath
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 20
+                    width: drawerActBadge.implicitWidth + 14
+                    radius: Theme.radiusPill
+                    color: Theme.accentTint
+                    border.width: 1
+                    border.color: Theme.accentBorder
+
+                    Text {
+                        id: drawerActBadge
                         anchors.centerIn: parent
                         text: "󰄬 Active"
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
                         font.weight: Font.Bold
-                        color: Theme.secondary
-                    }
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.leftMargin: 2
-                    anchors.rightMargin: 2
-                    anchors.bottomMargin: 2
-                    height: 30
-                    bottomLeftRadius: Math.max(0, parent.radius - 2)
-                    bottomRightRadius: Math.max(0, parent.radius - 2)
-                    color: Theme.alpha(Theme.surface, 0.82)
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        text: carDel.modelData.name || ""
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 11
-                        font.weight: carDel.isFocused ? Font.Bold : Font.Medium
-                        color: carDel.isFocused ? Theme.accent : Theme.text
-                        elide: Text.ElideRight
-                    }
-                }
-
-                MouseArea {
-                    id: carMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: root.selectedIndex = carDel.index
-                    onClicked: {
-                        WallpaperService.apply(carDel.modelData.path);
-                        root.applied(carDel.modelData.path);
+                        color: Theme.accent
                     }
                 }
             }

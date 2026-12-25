@@ -34,6 +34,7 @@ PanelWindow {
             closeTimer.stop();
             searchInput.text = "";
             WallpaperService.refresh();
+            wpView.syncActiveSelection();
             if (Prefs.animSpeed === "off") {
                 openTimer.stop();
                 root._shown = true;
@@ -47,6 +48,7 @@ PanelWindow {
             }
             focusTimer.restart();
         } else {
+            WallpaperService.commitLive();
             openTimer.stop();
             focusTimer.stop();
             root._revealed = false;
@@ -353,6 +355,17 @@ PanelWindow {
 
                         Chip {
                             anchors.verticalCenter: parent.verticalCenter
+                            icon: Prefs.wallpaperLiveReload ? "󱐋" : "󰏤"
+                            label: "Live"
+                            active: Prefs.wallpaperLiveReload
+                            chipHeight: 32
+                            fontSize: 11
+                            padX: 10
+                            onClicked: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
+                        }
+
+                        Chip {
+                            anchors.verticalCenter: parent.verticalCenter
                             icon: "󰑐"
                             chipHeight: 32
                             padX: 9
@@ -406,17 +419,32 @@ PanelWindow {
                                 clip: true
 
                                 Keys.onPressed: (ev) => {
+                                    const emptyQuery = searchInput.text === "";
                                     if (ev.key === Qt.Key_Escape) {
-                                        root.closeRequested();
+                                        if (!emptyQuery) {
+                                            searchInput.text = "";
+                                        } else {
+                                            WallpaperService.commitLive();
+                                            root.closeRequested();
+                                        }
                                         ev.accepted = true;
                                     } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
                                         wpView.applySelected();
                                         ev.accepted = true;
-                                    } else if (ev.key === Qt.Key_Left) {
+                                    } else if (ev.key === Qt.Key_Left || (emptyQuery && ev.key === Qt.Key_H)) {
                                         wpView.moveSelection(-1);
                                         ev.accepted = true;
-                                    } else if (ev.key === Qt.Key_Right) {
+                                    } else if (ev.key === Qt.Key_Right || (emptyQuery && ev.key === Qt.Key_L)) {
                                         wpView.moveSelection(1);
+                                        ev.accepted = true;
+                                    } else if (ev.key === Qt.Key_Home) {
+                                        wpView.jumpTo(0, true);
+                                        ev.accepted = true;
+                                    } else if (ev.key === Qt.Key_End) {
+                                        wpView.jumpTo(wpView.filteredWallpapers.length - 1, true);
+                                        ev.accepted = true;
+                                    } else if ((emptyQuery && ev.key === Qt.Key_R) || ev.key === Qt.Key_F5 || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_R)) {
+                                        WallpaperService.refresh();
                                         ev.accepted = true;
                                     } else if (ev.key === Qt.Key_Down) {
                                         wpView.moveSelection(wpView.rowStep);
@@ -429,7 +457,7 @@ PanelWindow {
 
                                 Text {
                                     visible: searchInput.text === ""
-                                    text: "Filter wallpapers... (Enter: Apply)"
+                                    text: "Filter wallpapers... (←/→ or h/l · Home/End · r refresh · Enter apply)"
                                     font.family: Theme.fontSans
                                     font.pixelSize: 12
                                     color: Theme.subtext

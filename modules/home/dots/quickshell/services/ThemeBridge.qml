@@ -18,14 +18,52 @@ Singleton {
     property bool busy: false
     property string lastWallpaper: ""
     property string _pendingWallpaper: ""
+    property string _pendingPreset: ""
 
-    function applyWallpaper(wallPath) {
+    function applyPreset(presetId) {
+        const pid = String(presetId || Prefs.colorPreset || "tokyo-night").trim();
+        if (!pid)
+            return;
+        Theme.applyPreset(pid);
+        if (syncProc.running) {
+            root._pendingPreset = pid;
+            root._pendingWallpaper = "";
+            return;
+        }
+        const args = [root.applyScript, "--preset", pid];
+        if (!Prefs.dynamicFolders)
+            args.push("--no-folders");
+        syncProc.command = args;
+        root.busy = true;
+        syncProc.running = true;
+    }
+
+    function selectPreset(presetId) {
+        const pid = String(presetId || "tokyo-night").trim();
+        Prefs.set("colorPreset", pid);
+        Prefs.set("colorMode", "preset");
+        root.applyPreset(pid);
+    }
+
+    function setColorMode(mode) {
+        const next = (mode === "preset") ? "preset" : "wallpaper";
+        Prefs.set("colorMode", next);
+        if (next === "preset") {
+            root.applyPreset(Prefs.colorPreset);
+        } else {
+            const wp = WallpaperService.activePath || root.lastWallpaper || Theme.sourceWallpaper || "";
+            root._runWallpaperSync(wp);
+        }
+    }
+
+    function _runWallpaperSync(wallPath) {
         const clean = (wallPath && String(wallPath).trim() !== "") ? String(wallPath).trim() : "";
         if (syncProc.running) {
             root._pendingWallpaper = clean;
+            root._pendingPreset = "";
             return;
         }
-        const args = [root.applyScript];
+        const args = [root.applyScript, "--force-wallpaper"];
         if (clean !== "") {
             root.lastWallpaper = clean;
             args.push("--wallpaper", clean);
@@ -37,8 +75,22 @@ Singleton {
         syncProc.running = true;
     }
 
+    function applyWallpaper(wallPath) {
+        const clean = (wallPath && String(wallPath).trim() !== "") ? String(wallPath).trim() : "";
+        if (clean !== "")
+            root.lastWallpaper = clean;
+        // In Fixed Scheme mode, changing wallpaper NEVER overwrites the active color preset
+        if (Prefs.colorMode === "preset")
+            return;
+        root._runWallpaperSync(clean);
+    }
+
     function syncCurrent() {
-        root.applyWallpaper("");
+        if (Prefs.colorMode === "preset") {
+            root.applyPreset(Prefs.colorPreset);
+            return;
+        }
+        root._runWallpaperSync(WallpaperService.activePath || root.lastWallpaper || "");
     }
 
     function syncFromJson() {
@@ -61,7 +113,11 @@ Singleton {
         running: false
         onExited: {
             root.busy = false;
-            if (root._pendingWallpaper !== "") {
+            if (root._pendingPreset !== "") {
+                const np = root._pendingPreset;
+                root._pendingPreset = "";
+                root.applyPreset(np);
+            } else if (root._pendingWallpaper !== "") {
                 const next = root._pendingWallpaper;
                 root._pendingWallpaper = "";
                 root.applyWallpaper(next);
@@ -90,8 +146,20 @@ Singleton {
                 const detected = (parts[0] || "").trim();
                 const rofiStale = (parts[1] || "0").trim() === "1";
                 if (!detected) {
-                    if (rofiStale)
+                    if (Prefs.colorMode === "preset") {
+                        if (rofiStale)
+                            root.applyPreset(Prefs.colorPreset);
+                    } else if (rofiStale) {
                         root.syncFromJson();
+                    }
+                    return;
+                }
+                if (Prefs.colorMode === "preset") {
+                    root.lastWallpaper = detected;
+                    if (WallpaperService.activePath === "")
+                        WallpaperService.activePath = detected;
+                    if (rofiStale || detectProc.forceOnMatch)
+                        root.applyPreset(Prefs.colorPreset);
                     return;
                 }
                 const stale = (Theme.sourceWallpaper !== detected) || (root.lastWallpaper !== detected);

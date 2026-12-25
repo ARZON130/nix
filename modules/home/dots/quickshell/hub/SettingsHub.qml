@@ -85,7 +85,7 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰏘",
             label: "Appearance & Theme",
-            keywords: "color palette wallpaper transition wipe grow fade center carousel grid glass blur transparency radius corner gaps inner outer border nautilus folders icon matugen theme font fonts typography typeface mono monospace size scale"
+            keywords: "color colors palette preset scheme fixed tokyo night catppuccin mocha kanagawa rose pine gruvbox nord oled mono wallpaper live reload transition wipe grow fade center carousel grid glass blur transparency radius corner gaps inner outer border nautilus folders icon matugen theme font fonts typography typeface mono monospace size scale"
         },
         {
             id: "motion",
@@ -1642,7 +1642,152 @@ PanelWindow {
                                     width: parent.width
                                     spacing: 12
 
-                                    SectionTitle { icon: "󰸉"; title: "WALLPAPER & MATERIAL 3 PALETTE" }
+                                    SectionTitle { icon: "󰸉"; title: "WALLPAPER & COLOR SCHEME" }
+
+                                    // Color Scheme Mode: Wallpaper Dynamic vs Fixed Scheme
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Item {
+                                            width: parent.width
+                                            height: 18
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Color Scheme Mode"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fs(12)
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
+                                            }
+
+                                            Text {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: Prefs.colorMode === "preset"
+                                                    ? ("Locked preset · " + Theme.findPreset(Prefs.colorPreset).label)
+                                                    : "Dynamic Material 3 from active wallpaper"
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: Theme.fs(10)
+                                                color: Theme.accent
+                                            }
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 32
+                                            currentId: Prefs.colorMode
+                                            tabs: [
+                                                { id: "wallpaper", label: "Wallpaper Dynamic", icon: "󰸉" },
+                                                { id: "preset",    label: "Fixed Scheme",      icon: "󰏘" }
+                                            ]
+                                            onSelected: (m) => ThemeBridge.setColorMode(m)
+                                        }
+                                    }
+
+                                    // Curated Fixed Color Presets (compact swatch cards; 1-click activates Fixed Scheme)
+                                    Flow {
+                                        width: parent.width
+                                        spacing: 8
+                                        opacity: Prefs.colorMode === "preset" ? 1.0 : 0.82
+
+                                        readonly property int cardW: Math.floor((width - 24) / 4)
+
+                                        Repeater {
+                                            model: Theme.colorPresets
+
+                                            Rectangle {
+                                                id: presetCard
+                                                required property var modelData
+                                                readonly property bool isActive: Prefs.colorMode === "preset" && Prefs.colorPreset === modelData.id
+
+                                                width: Math.max(120, parent.cardW)
+                                                height: 58
+                                                radius: Theme.radiusSm
+                                                color: modelData.surfaceContainer
+                                                border.width: presetCard.isActive ? 2 : 1
+                                                border.color: presetCard.isActive
+                                                    ? modelData.primary
+                                                    : (presetMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+                                                scale: presetMa.pressed ? 0.96 : (presetMa.containsMouse ? 1.02 : 1.0)
+
+                                                Behavior on scale {
+                                                    NumberAnimation {
+                                                        duration: Prefs.animSpeed === "off" ? 0 : Math.round(140 * Theme.animScale)
+                                                        easing.type: Easing.OutCubic
+                                                    }
+                                                }
+                                                Behavior on border.color { ColorAnimation { duration: 140 } }
+
+                                                Column {
+                                                    anchors.fill: parent
+                                                    anchors.margins: 8
+                                                    spacing: 7
+
+                                                    Item {
+                                                        width: parent.width
+                                                        height: 15
+
+                                                        Text {
+                                                            anchors.left: parent.left
+                                                            anchors.right: presetCheck.visible ? presetCheck.left : parent.right
+                                                            anchors.rightMargin: presetCheck.visible ? 4 : 0
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: presetCard.modelData.label
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: Theme.fs(11)
+                                                            font.weight: presetCard.isActive ? Font.Bold : Font.DemiBold
+                                                            color: presetCard.modelData.text
+                                                            elide: Text.ElideRight
+                                                        }
+
+                                                        Icon {
+                                                            id: presetCheck
+                                                            visible: presetCard.isActive
+                                                            anchors.right: parent.right
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "󰄬"
+                                                            size: 12
+                                                            color: presetCard.modelData.primary
+                                                        }
+                                                    }
+
+                                                    Row {
+                                                        spacing: 5
+
+                                                        Repeater {
+                                                            model: [
+                                                                presetCard.modelData.surface,
+                                                                presetCard.modelData.primary,
+                                                                presetCard.modelData.secondary,
+                                                                presetCard.modelData.tertiary,
+                                                                presetCard.modelData.error
+                                                            ]
+                                                            Rectangle {
+                                                                required property color modelData
+                                                                width: 14
+                                                                height: 14
+                                                                radius: 7
+                                                                color: modelData
+                                                                border.width: 1
+                                                                border.color: Theme.alpha(presetCard.modelData.text, 0.24)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                MouseArea {
+                                                    id: presetMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: ThemeBridge.selectPreset(presetCard.modelData.id)
+                                                }
+                                            }
+                                        }
+                                    }
 
                                     Row {
                                         width: parent.width
@@ -1784,6 +1929,14 @@ PanelWindow {
                                                 onSelected: (vm) => Prefs.set("wallpaperViewMode", vm)
                                             }
                                         }
+                                    }
+
+                                    ToggleRow {
+                                        title: "Live-Apply on Wallpaper Browse"
+                                        desc: "Previews wallpapers automatically while navigating the picker (200ms debounce)"
+                                        prefKey: "wallpaperLiveReload"
+                                        checked: Prefs.wallpaperLiveReload
+                                        onToggled: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
                                     }
                                 }
                             }

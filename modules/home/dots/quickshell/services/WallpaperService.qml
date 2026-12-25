@@ -13,12 +13,40 @@ Singleton {
     property var wallpapers: []
     property bool scanning: false
     property string activePath: Theme.sourceWallpaper
+    property string _pendingLiveImg: ""
+    property string _pendingLivePalette: ""
 
     Connections {
         target: Theme
         function onRecoloured() {
             if (Theme.sourceWallpaper !== "")
                 root.activePath = Theme.sourceWallpaper;
+        }
+    }
+
+    // 200ms debounce for live wallpaper image switching while browsing
+    Timer {
+        id: liveImgDebounce
+        interval: 200
+        repeat: false
+        onTriggered: {
+            const p = root._pendingLiveImg;
+            root._pendingLiveImg = "";
+            if (p !== "")
+                root.applyImageOnly(p);
+        }
+    }
+
+    // 600ms debounce for matugen palette extraction (prevents burst re-extraction on fast scroll)
+    Timer {
+        id: livePaletteDebounce
+        interval: 600
+        repeat: false
+        onTriggered: {
+            const p = root._pendingLivePalette;
+            root._pendingLivePalette = "";
+            if (p !== "" && Prefs.colorMode === "wallpaper")
+                ThemeBridge.applyWallpaper(p);
         }
     }
 
@@ -50,7 +78,7 @@ Singleton {
         scanProc.running = true;
     }
 
-    function apply(imgPath) {
+    function applyImageOnly(imgPath) {
         const clean = (imgPath || "").trim();
         if (!clean)
             return;
@@ -60,11 +88,59 @@ Singleton {
         root.activePath = clean;
         Quickshell.execDetached([
             "sh", "-c",
-            "if command -v awww >/dev/null 2>&1; then awww img \"$1\" --transition-type \"$2\" --transition-duration 0.6; " +
-            "elif command -v swww >/dev/null 2>&1; then swww img \"$1\" --transition-type \"$2\" --transition-duration 0.6; fi",
+            "if command -v awww >/dev/null 2>&1; then awww img \"$1\" --transition-type \"$2\" --transition-duration 0.45; " +
+            "elif command -v swww >/dev/null 2>&1; then swww img \"$1\" --transition-type \"$2\" --transition-duration 0.45; fi",
             "arzon-wp-apply", clean, tr
         ]);
+    }
+
+    function previewLive(imgPath) {
+        const clean = (imgPath || "").trim();
+        if (!clean || clean === root.activePath)
+            return;
+        root._pendingLiveImg = clean;
+        liveImgDebounce.restart();
+        if (Prefs.colorMode === "wallpaper") {
+            root._pendingLivePalette = clean;
+            livePaletteDebounce.restart();
+        } else {
+            livePaletteDebounce.stop();
+            root._pendingLivePalette = "";
+        }
+    }
+
+    function commitLive() {
+        if (liveImgDebounce.running) {
+            liveImgDebounce.stop();
+            const p = root._pendingLiveImg;
+            root._pendingLiveImg = "";
+            if (p !== "")
+                root.applyImageOnly(p);
+        }
+        if (livePaletteDebounce.running) {
+            livePaletteDebounce.stop();
+            const pp = root._pendingLivePalette;
+            root._pendingLivePalette = "";
+            if (pp !== "" && Prefs.colorMode === "wallpaper")
+                ThemeBridge.applyWallpaper(pp);
+        }
+    }
+
+    function apply(imgPath) {
+        const clean = (imgPath || "").trim();
+        if (!clean)
+            return;
+        liveImgDebounce.stop();
+        livePaletteDebounce.stop();
+        root._pendingLiveImg = "";
+        root._pendingLivePalette = "";
+        root.applyImageOnly(clean);
         ThemeBridge.applyWallpaper(clean);
+    }
+
+    Component.onDestruction: {
+        liveImgDebounce.stop();
+        livePaletteDebounce.stop();
     }
 
     Process {

@@ -394,15 +394,27 @@ PanelWindow {
         return "↵ Open";
     }
 
+    function jumpWpSelection(targetIdx, triggerLive) {
+        const list = root.wpFiltered;
+        const n = list.length;
+        if (n <= 0)
+            return;
+        const clamped = Math.max(0, Math.min(n - 1, targetIdx));
+        root.wpSelectedIndex = clamped;
+        if (root.wpViewMode === "carousel")
+            wpCarousel.positionViewAtIndex(clamped, ListView.Center);
+        else
+            wpGrid.positionViewAtIndex(clamped, GridView.Contain);
+        if (triggerLive && Prefs.wallpaperLiveReload && list[clamped] && list[clamped].path)
+            WallpaperService.previewLive(list[clamped].path);
+    }
+
     function moveWpSelection(delta) {
         const n = root.wpFiltered.length;
         if (n <= 0)
             return;
-        root.wpSelectedIndex = (root.wpSelectedIndex + delta + n) % n;
-        if (root.wpViewMode === "carousel")
-            wpCarousel.positionViewAtIndex(root.wpSelectedIndex, ListView.Center);
-        else
-            wpGrid.positionViewAtIndex(root.wpSelectedIndex, GridView.Contain);
+        const next = (root.wpSelectedIndex + delta + n) % n;
+        root.jumpWpSelection(next, true);
     }
 
     function applySelectedWallpaper() {
@@ -469,6 +481,7 @@ PanelWindow {
             root.syncActiveWallpaperSelection();
             focusTimer.restart();
         } else {
+            WallpaperService.commitLive();
             focusTimer.stop();
             root.armedConfirmId = "";
             root.toastText = "";
@@ -1765,7 +1778,18 @@ PanelWindow {
                             }
                         }
 
-                        // Compact Random & Refresh actions
+                        // Compact Live-Reload, Random & Refresh actions
+                        Chip {
+                            width: parent.width
+                            icon: Prefs.wallpaperLiveReload ? "󱐋" : "󰏤"
+                            label: Prefs.wallpaperLiveReload ? "Live: On" : "Live: Off"
+                            active: Prefs.wallpaperLiveReload
+                            chipHeight: 30
+                            fontSize: 11
+                            padX: 10
+                            onClicked: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
+                        }
+
                         Chip {
                             width: parent.width
                             icon: "󰒟"
@@ -1824,15 +1848,15 @@ PanelWindow {
                                 anchors.bottom: wpMetaBar.top
                                 anchors.bottomMargin: 8
                                 orientation: ListView.Horizontal
-                                spacing: 14
+                                spacing: 16
                                 clip: true
                                 currentIndex: root.wpSelectedIndex
-                                preferredHighlightBegin: Math.max(0, Math.round((width - 276) / 2))
-                                preferredHighlightEnd: Math.max(276, Math.round((width + 276) / 2))
+                                preferredHighlightBegin: Math.max(0, Math.round((width - 296) / 2))
+                                preferredHighlightEnd: Math.max(296, Math.round((width + 296) / 2))
                                 highlightRangeMode: ListView.StrictlyEnforceRange
-                                highlightMoveDuration: Math.max(120, Theme.durSpatialSpring)
+                                highlightMoveDuration: Prefs.animSpeed === "off" ? 0 : Math.max(140, Math.round(240 * Theme.animScale))
                                 boundsBehavior: Flickable.StopAtBounds
-                                cacheBuffer: 600
+                                cacheBuffer: 660
                                 model: (root.wallpaperActive && root.wpViewMode === "carousel") ? root.wpFiltered : []
 
                                 MouseArea {
@@ -1855,24 +1879,50 @@ PanelWindow {
                                     readonly property bool isSelected: carItem.index === root.wpSelectedIndex
                                     readonly property bool isDesktop: carItem.modelData.path === WallpaperService.activePath
 
-                                    width: 276
+                                    width: 296
                                     height: wpCarousel.height
+                                    z: carItem.isSelected ? 4 : (carItemMa.containsMouse ? 2 : 1)
+
+                                    // Crisp subtle accent halo around centered selected card
+                                    Rectangle {
+                                        anchors.centerIn: cardRect
+                                        width: cardRect.width + 6
+                                        height: cardRect.height + 6
+                                        radius: cardRect.radius + 3
+                                        color: "transparent"
+                                        border.width: 2
+                                        border.color: Theme.alpha(Theme.accent, carItem.isSelected ? 0.34 : 0.0)
+                                        scale: cardRect.scale
+
+                                        Behavior on border.color { ColorAnimation { duration: 150 } }
+                                    }
 
                                     Rectangle {
+                                        id: cardRect
                                         anchors.centerIn: parent
                                         width: parent.width
-                                        height: Math.max(110, parent.height - 12)
+                                        height: Math.max(114, parent.height - 14)
                                         radius: Theme.radius + 2
                                         color: Theme.surfaceHigh
                                         border.width: carItem.isSelected ? 2 : (carItem.isDesktop ? 2 : 1)
                                         border.color: carItem.isSelected ? Theme.accent
                                             : (carItem.isDesktop ? Theme.secondary : Theme.borderSoft)
-                                        scale: carItem.isSelected ? (carItemMa.pressed ? 0.97 : 1.0) : (carItemMa.containsMouse ? 0.91 : 0.85)
-                                        opacity: carItem.isSelected ? 1.0 : (carItemMa.containsMouse ? 0.86 : 0.62)
+                                        scale: carItem.isSelected ? (carItemMa.pressed ? 0.97 : 1.0) : (carItemMa.containsMouse ? 0.90 : 0.83)
+                                        opacity: carItem.isSelected ? 1.0 : (carItemMa.containsMouse ? 0.86 : 0.56)
                                         clip: true
 
-                                        Behavior on scale { Anim { type: Anim.SpatialSpring } }
-                                        Behavior on opacity { Anim { type: Anim.FastEffects } }
+                                        Behavior on scale {
+                                            NumberAnimation {
+                                                duration: Prefs.animSpeed === "off" ? 0 : Math.round(220 * Theme.animScale)
+                                                easing.type: Easing.OutQuint
+                                            }
+                                        }
+                                        Behavior on opacity {
+                                            NumberAnimation {
+                                                duration: Prefs.animSpeed === "off" ? 0 : Math.round(180 * Theme.animScale)
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
                                         Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                                         RoundedArt {
@@ -1883,8 +1933,8 @@ PanelWindow {
                                             color: Theme.surfaceHigh
                                             fallbackIcon: "󰸉"
                                             iconSize: 24
-                                            maxSourceWidth: 480
-                                            maxSourceHeight: 270
+                                            maxSourceWidth: 520
+                                            maxSourceHeight: 300
                                             source: "file://" + carItem.modelData.path
                                         }
 
@@ -1895,8 +1945,7 @@ PanelWindow {
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 if (carItem.index !== root.wpSelectedIndex) {
-                                                    root.wpSelectedIndex = carItem.index;
-                                                    wpCarousel.positionViewAtIndex(carItem.index, ListView.Center);
+                                                    root.jumpWpSelection(carItem.index, false);
                                                 }
                                                 WallpaperService.apply(carItem.modelData.path);
                                             }
@@ -2155,21 +2204,32 @@ PanelWindow {
                             onTextChanged: root.wpQuery = text
 
                             Keys.onPressed: (ev) => {
+                                const emptyQuery = wpSearchInput.text === "";
                                 if (ev.key === Qt.Key_Escape) {
-                                    if (wpSearchInput.text !== "") {
+                                    if (!emptyQuery) {
                                         wpSearchInput.text = "";
                                     } else {
+                                        WallpaperService.commitLive();
                                         root.closeRequested();
                                     }
                                     ev.accepted = true;
                                 } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
                                     root.applySelectedWallpaper();
                                     ev.accepted = true;
-                                } else if (ev.key === Qt.Key_Left) {
+                                } else if (ev.key === Qt.Key_Left || (emptyQuery && ev.key === Qt.Key_H)) {
                                     root.moveWpSelection(-1);
                                     ev.accepted = true;
-                                } else if (ev.key === Qt.Key_Right) {
+                                } else if (ev.key === Qt.Key_Right || (emptyQuery && ev.key === Qt.Key_L)) {
                                     root.moveWpSelection(1);
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_Home) {
+                                    root.jumpWpSelection(0, true);
+                                    ev.accepted = true;
+                                } else if (ev.key === Qt.Key_End) {
+                                    root.jumpWpSelection(root.wpFiltered.length - 1, true);
+                                    ev.accepted = true;
+                                } else if ((emptyQuery && ev.key === Qt.Key_R) || ev.key === Qt.Key_F5 || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_R)) {
+                                    WallpaperService.refresh();
                                     ev.accepted = true;
                                 } else if (ev.key === Qt.Key_Down) {
                                     root.moveWpSelection(root.wpViewMode === "grid" ? wpGrid.cols : 1);
@@ -2184,9 +2244,9 @@ PanelWindow {
                                 visible: wpSearchInput.text === ""
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width
-                                text: "Filter wallpapers... (Left/Right browse · Enter apply)"
+                                text: "Filter wallpapers... (←/→ or h/l browse · Home/End · r refresh · Enter apply)"
                                 font.family: Theme.fontSans
-                                font.pixelSize: 13
+                                font.pixelSize: 12
                                 color: Theme.inkFaint
                                 elide: Text.ElideRight
                             }
