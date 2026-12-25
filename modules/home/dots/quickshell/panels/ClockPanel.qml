@@ -222,7 +222,7 @@ PopupSurface {
         // Header + 24h/12h toggle
         Item {
             width: parent.width
-            height: 28
+            height: 30
 
             Row {
                 anchors.left: parent.left
@@ -249,7 +249,7 @@ PopupSurface {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 6
+                spacing: 8
 
                 Chip {
                     visible: ChronoService.pomoOwnedDnd
@@ -257,10 +257,10 @@ PopupSurface {
                     icon: "󰂛"
                     label: "Auto-DND"
                     active: true
-                    fontSize: 10
-                    iconSize: 11
-                    chipHeight: 22
-                    padX: 7
+                    fontSize: 11
+                    iconSize: 12
+                    chipHeight: 26
+                    padX: 9
                     onClicked: root.activeTab = "pomodoro"
                 }
 
@@ -268,8 +268,8 @@ PopupSurface {
                     anchors.verticalCenter: parent.verticalCenter
                     label: Prefs.clock24h ? "24h" : "12h"
                     fontSize: 11
-                    chipHeight: 24
-                    padX: 8
+                    chipHeight: 26
+                    padX: 10
                     onClicked: Prefs.set("clock24h", !Prefs.clock24h)
                 }
             }
@@ -279,20 +279,23 @@ PopupSurface {
         Rectangle {
             id: tabStrip
             width: parent.width
-            height: 34
+            height: 36
             radius: Theme.radiusPill
             color: Theme.alpha(Theme.surfaceLow, 0.85)
             border.width: root.kbNavActive ? 2 : 1
             border.color: root.kbNavActive ? Theme.accent : Theme.borderSoft
 
-            readonly property int tabSpacing: 2
-            readonly property int innerW: Math.max(60, tabStrip.width - 6)
+            readonly property int tabSpacing: 4
+            readonly property int innerW: Math.max(60, tabStrip.width - 8)
             readonly property int cellW: Math.max(40, Math.floor((tabStrip.innerW - (root.tabList.length - 1) * tabStrip.tabSpacing) / root.tabList.length))
+            readonly property int totalTrackW: cellW * root.tabList.length + (root.tabList.length - 1) * tabSpacing
 
             Item {
                 id: tabTrack
-                anchors.fill: parent
-                anchors.margins: 3
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: tabStrip.totalTrackW
+                height: tabStrip.height - 8
 
                 Rectangle {
                     x: root.activeTabIndex * (tabStrip.cellW + tabStrip.tabSpacing)
@@ -329,7 +332,7 @@ PopupSurface {
 
                             Row {
                                 anchors.centerIn: parent
-                                spacing: 3
+                                spacing: 4
 
                                 Icon {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -364,7 +367,7 @@ PopupSurface {
         // === TAB VIEWPORT ===
         Item {
             width: parent.width
-            height: parent.height - 82
+            height: parent.height - 86
             clip: true
 
             // === TAB 1: TODAY (Hero Clock + Quantized Solar Arc + Open-Meteo Weather + Reminders) ===
@@ -966,42 +969,56 @@ PopupSurface {
                     width: parent.width
                     spacing: 10
 
-                    Row {
+                    Item {
                         width: parent.width
-                        height: 30
-                        spacing: 6
-
-                        Chip {
-                            icon: "󰅁"
-                            chipHeight: 28
-                            padX: 8
-                            onClicked: root.shiftMonth(-1)
-                        }
+                        height: 32
 
                         Text {
+                            anchors.left: parent.left
+                            anchors.right: calNavRow.left
+                            anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 134
-                            horizontalAlignment: Text.AlignHCenter
                             text: root.monthNames[root.viewMonth] + " " + root.viewYear
                             font.family: Theme.fontFamily
-                            font.pixelSize: 14
+                            font.pixelSize: Theme.fs(15)
                             font.weight: Font.Bold
                             color: Theme.text
+                            elide: Text.ElideRight
                         }
 
-                        Chip {
-                            label: "Today"
-                            fontSize: 11
-                            chipHeight: 28
-                            padX: 8
-                            onClicked: root.jumpToday()
-                        }
+                        Row {
+                            id: calNavRow
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
 
-                        Chip {
-                            icon: "󰅂"
-                            chipHeight: 28
-                            padX: 8
-                            onClicked: root.shiftMonth(1)
+                            Chip {
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰅁"
+                                iconSize: 13
+                                chipHeight: 28
+                                padX: 9
+                                onClicked: root.shiftMonth(-1)
+                            }
+
+                            Chip {
+                                anchors.verticalCenter: parent.verticalCenter
+                                label: "Today"
+                                fontSize: 11
+                                chipHeight: 28
+                                padX: 11
+                                active: root.viewYear === root.now.getFullYear() && root.viewMonth === root.now.getMonth()
+                                onClicked: root.jumpToday()
+                            }
+
+                            Chip {
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰅂"
+                                iconSize: 13
+                                chipHeight: 28
+                                padX: 9
+                                onClicked: root.shiftMonth(1)
+                            }
                         }
                     }
 

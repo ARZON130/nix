@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
+import ".."
 
 // Event-driven Hyprland state bridge.
 // Uses an async, non-overlapping `hyprctl clients -j` Process triggered strictly by
@@ -25,6 +26,11 @@ Singleton {
     property bool _pendingClientsRefresh: false
     property int _fsRev: 0
 
+    // Hyprspace plugin state (detected once at startup & on configreloaded; zero idle polling)
+    property bool hyprspaceLoaded: false
+    property bool hyprspaceOpen: false
+    property double _hyprspaceOpenedAtMs: 0
+
     function normalizeAddress(addr) {
         const s = String(addr || "").trim().toLowerCase();
         if (!s || s === "0x0")
@@ -42,10 +48,69 @@ Singleton {
             clientsDebounce.restart();
             monWsDebounce.restart();
         } else {
+            if (root.hyprspaceOpen)
+                root.closeHyprspace();
             clientsDebounce.stop();
             monWsDebounce.stop();
             root._pendingClientsRefresh = false;
         }
+    }
+
+    function _colorToHyprRgba(col, alphaHex) {
+        const c = Qt.color(col);
+        const r = Math.max(0, Math.min(255, Math.round(c.r * 255))).toString(16).padStart(2, "0");
+        const g = Math.max(0, Math.min(255, Math.round(c.g * 255))).toString(16).padStart(2, "0");
+        const b = Math.max(0, Math.min(255, Math.round(c.b * 255))).toString(16).padStart(2, "0");
+        return "rgba(" + r + g + b + alphaHex + ")";
+    }
+
+    function syncHyprspaceTheme() {
+        if (!root.hyprspaceLoaded)
+            return;
+        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:panelColor", root._colorToHyprRgba(Theme.bg, "e8")]);
+        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:panelBorderColor", root._colorToHyprRgba(Theme.outline, "55")]);
+        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceActiveBackground", root._colorToHyprRgba(Theme.surfaceHigh, "cc")]);
+        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceActiveBorder", root._colorToHyprRgba(Theme.accent, "ff")]);
+        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceInactiveBackground", root._colorToHyprRgba(Theme.surface, "99")]);
+        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceInactiveBorder", root._colorToHyprRgba(Theme.surfaceHighest, "99")]);
+    }
+
+    function refreshPlugins() {
+        if (pluginsProc.running)
+            return;
+        pluginsProc.running = true;
+    }
+
+    function openHyprspace() {
+        if (!root.hyprspaceLoaded || root.screenLocked || HardwareService.gameMode)
+            return false;
+        root._hyprspaceOpenedAtMs = Date.now();
+        root.hyprspaceOpen = true;
+        Hyprland.dispatch("overview:open");
+        return true;
+    }
+
+    function closeHyprspace() {
+        root.hyprspaceOpen = false;
+        if (root.hyprspaceLoaded)
+            Hyprland.dispatch("overview:close");
+    }
+
+    function toggleHyprspace() {
+        if (root.hyprspaceOpen) {
+            root.closeHyprspace();
+            return true;
+        }
+        return root.openHyprspace();
+    }
+
+    function _maybeClearHyprspaceFromEvent() {
+        if (!root.hyprspaceOpen)
+            return;
+        // Brief 260ms open-grace prevents Hyprspace's own focus release on open from clearing state
+        if ((Date.now() - root._hyprspaceOpenedAtMs) < 260)
+            return;
+        root.hyprspaceOpen = false;
     }
 
     function refreshClients() {
@@ -61,6 +126,7 @@ Singleton {
 
     Component.onCompleted: {
         root.refreshClients();
+        root.refreshPlugins();
     }
 
     readonly property string focusedMonitorName: {
@@ -233,6 +299,13 @@ Singleton {
             const name = String(event.name || "");
             const data = String(event.data || "");
 
+            if (name === "configreloaded") {
+                if (root.hyprspaceOpen)
+                    root.hyprspaceOpen = false;
+                pluginsRefreshDebounce.restart();
+                return;
+            }
+
             if (name === "activewindowv2") {
                 root._hasLiveFocusEvent = true;
                 root.activeAddress = root.normalizeAddress(data);
@@ -240,6 +313,7 @@ Singleton {
                     root._eventActiveClass = "";
                     root._eventActiveTitle = "";
                 }
+                root._maybeClearHyprspaceFromEvent();
                 clientsDebounce.restart();
                 return;
             }
@@ -253,6 +327,7 @@ Singleton {
                     root._eventActiveClass = "";
                     root._eventActiveTitle = "";
                 }
+                root._maybeClearHyprspaceFromEvent();
                 clientsDebounce.restart();
                 return;
             }
@@ -260,6 +335,9 @@ Singleton {
             switch (name) {
             case "openwindow":
             case "closewindow":
+                root._maybeClearHyprspaceFromEvent();
+                clientsDebounce.restart();
+                break;
             case "movewindow":
             case "movewindowv2":
             case "windowtitle":
@@ -279,6 +357,7 @@ Singleton {
             case "moveworkspacev2":
             case "activespecial":
             case "activespecialv2":
+                root._maybeClearHyprspaceFromEvent();
                 clientsDebounce.restart();
                 monWsDebounce.restart();
                 break;
@@ -302,6 +381,50 @@ Singleton {
                 return;
             Hyprland.refreshMonitors();
             Hyprland.refreshWorkspaces();
+        }
+    }
+
+    Timer {
+        id: pluginsRefreshDebounce
+        interval: 220
+        repeat: false
+        onTriggered: root.refreshPlugins()
+    }
+
+    Timer {
+        id: hyprspaceThemeDebounce
+        interval: 120
+        repeat: false
+        onTriggered: root.syncHyprspaceTheme()
+    }
+
+    Connections {
+        target: Theme
+        function onAccentChanged() { hyprspaceThemeDebounce.restart(); }
+        function onBgChanged() { hyprspaceThemeDebounce.restart(); }
+        function onPaletteLoadedChanged() { hyprspaceThemeDebounce.restart(); }
+    }
+
+    Connections {
+        target: HardwareService
+        function onGameModeChanged() {
+            if (HardwareService.gameMode && root.hyprspaceOpen)
+                root.closeHyprspace();
+        }
+    }
+
+    Process {
+        id: pluginsProc
+        command: ["hyprctl", "plugins", "list"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const loaded = text.toLowerCase().indexOf("hyprspace") !== -1;
+                root.hyprspaceLoaded = loaded;
+                if (!loaded && root.hyprspaceOpen)
+                    root.hyprspaceOpen = false;
+                if (loaded)
+                    hyprspaceThemeDebounce.restart();
+            }
         }
     }
 

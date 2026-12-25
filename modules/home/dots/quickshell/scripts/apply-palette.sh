@@ -348,10 +348,14 @@ fi
 if [ "$DRY_RUN" = true ]; then
   vesktop_status="disabled"
   [ -n "$VESKTOP_DIR" ] && vesktop_status="enabled"
+  hyprspace_status="disabled"
+  if command -v hyprctl >/dev/null 2>&1 && timeout 2 hyprctl plugins list 2>/dev/null | grep -qi 'Hyprspace'; then
+    hyprspace_status="enabled"
+  fi
   mode_lbl="wallpaper"
   [ -n "$PRESET" ] && mode_lbl="preset:${PRESET}"
-  printf 'DRY_RUN ok: mode=%s bg=%s surf=%s accent=%s fg=%s icon_theme=%s vesktop=%s osc=enabled\n' \
-    "$mode_lbl" "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$ICON_THEME" "$vesktop_status"
+  printf 'DRY_RUN ok: mode=%s bg=%s surf=%s accent=%s fg=%s icon_theme=%s vesktop=%s hyprspace=%s osc=enabled\n' \
+    "$mode_lbl" "$BG_HEX" "$SURF_HEX" "$ACCENT_HEX" "$FG_HEX" "$ICON_THEME" "$vesktop_status" "$hyprspace_status"
   exit 0
 fi
 
@@ -623,6 +627,17 @@ if command -v hyprctl >/dev/null 2>&1; then
     keyword decoration:rounding ${BORDER_RADIUS};\
     keyword general:col.active_border rgba(${ACCENT_HEX#\#}ff);\
     keyword general:col.inactive_border rgba(${SURF_HOV_HEX#\#}aa)" >/dev/null 2>&1 || true
+
+  # Sync Hyprspace overview palette only when the Hyprspace plugin is loaded (0 errors if disabled)
+  if timeout 2 hyprctl plugins list 2>/dev/null | grep -qi 'Hyprspace'; then
+    timeout 2 hyprctl --batch "\
+      keyword plugin:overview:panelColor rgba(${BG_HEX#\#}e8);\
+      keyword plugin:overview:panelBorderColor rgba(${BORDER_HEX#\#}55);\
+      keyword plugin:overview:workspaceActiveBackground rgba(${SURF_HIGH_HEX#\#}cc);\
+      keyword plugin:overview:workspaceActiveBorder rgba(${ACCENT_HEX#\#}ff);\
+      keyword plugin:overview:workspaceInactiveBackground rgba(${SURF_HEX#\#}99);\
+      keyword plugin:overview:workspaceInactiveBorder rgba(${SURF_HOV_HEX#\#}99)" >/dev/null 2>&1 || true
+  fi
 fi
 
 if command -v gsettings >/dev/null 2>&1; then

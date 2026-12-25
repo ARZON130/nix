@@ -134,6 +134,15 @@ case "$cmd" in
     qs_call workspaces toggle || true
     ;;
 
+  hyprspace)
+    if qs_call workspaces toggleHyprspace; then
+      exit 0
+    fi
+    if command -v hyprctl >/dev/null 2>&1; then
+      hyprctl dispatch overview:toggle >/dev/null 2>&1 || true
+    fi
+    ;;
+
   bar-style)
     qs_call bar cycleStyle || true
     ;;

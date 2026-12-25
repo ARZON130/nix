@@ -22,6 +22,7 @@ PanelWindow {
 
     readonly property bool showAny: (Prefs.widgetsEnabled || root.editMode)
         && !HyprService.activeFullscreen
+        && !HyprService.hyprspaceOpen
         && root.anyWidgetEnabled
 
     screen: root.targetScreen

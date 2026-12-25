@@ -93,6 +93,8 @@ Scope {
     onHubOpenChanged: {
         if (root.hubOpen) {
             hubHold.stop();
+            if (HyprService.hyprspaceOpen)
+                HyprService.closeHyprspace();
             if (root.activePanel !== "")
                 root.closeAllPanels();
         } else if (hubLoader.active) {
@@ -144,6 +146,8 @@ Scope {
     }
 
     function togglePanel(name, anchor) {
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
         if (root.activePanel === name) {
             root.activePanel = "";
             return;
@@ -154,6 +158,8 @@ Scope {
     }
 
     function openPanel(name, anchor) {
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
         root.hubOpen = false;
         root.applyAnchor(name, anchor);
         root.activePanel = name;
@@ -168,6 +174,51 @@ Scope {
         root.activePanel = "";
         if (shotLoader.item && shotLoader.item.open)
             shotLoader.item.closeOverlay();
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
+    }
+
+    function toggleOverview() {
+        if (Prefs.overviewBackend === "hyprspace" && HyprService.hyprspaceLoaded) {
+            root.toggleHyprspace();
+            return;
+        }
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
+        root.togglePanel("overview");
+    }
+
+    function openOverview() {
+        if (Prefs.overviewBackend === "hyprspace" && HyprService.hyprspaceLoaded) {
+            root.openHyprspace();
+            return;
+        }
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
+        root.openPanel("overview");
+    }
+
+    function toggleHyprspace() {
+        if (HyprService.hyprspaceOpen) {
+            HyprService.closeHyprspace();
+            return;
+        }
+        root.openHyprspace();
+    }
+
+    function openHyprspace() {
+        if (HardwareService.gameMode || HyprService.screenLocked)
+            return;
+        if (!HyprService.hyprspaceLoaded) {
+            // Graceful automatic fallback when Hyprspace plugin is not loaded
+            root.togglePanel("overview");
+            return;
+        }
+        root.hubOpen = false;
+        root.activePanel = "";
+        if (shotLoader.item && shotLoader.item.open)
+            shotLoader.item.closeOverlay();
+        HyprService.openHyprspace();
     }
 
     function requestShot(action) {
@@ -194,6 +245,8 @@ Scope {
     }
 
     function openWallpaperPicker(toggle) {
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
         if (root.useMorphExperience) {
             if (toggle && root.activePanel === "wallpaper") {
                 root.activePanel = "";
@@ -320,14 +373,14 @@ Scope {
         BarWindow {
             required property var modelData
             targetScreen: modelData
-            barVisible: root.barEnabled
+            barVisible: root.barEnabled && !HyprService.hyprspaceOpen
             activePanel: root.activePanel
             pinCount: pinManager.count
             pinTracing: pinManager.anyTracing
             pinsHidden: pinManager.hidden
 
             onLauncherRequested: root.triggerLauncher()
-            onOverviewRequested: root.togglePanel("overview")
+            onOverviewRequested: root.toggleOverview()
             onClockRequested: (anchor) => root.togglePanel("clock", anchor)
             onChronoTabRequested: (tabId, anchor) => {
                 clockPanel.activeTab = tabId;
@@ -567,7 +620,7 @@ Scope {
                 root.hubOpen = false;
                 root.openDrawerMode(m);
             }
-            onOpenOverview: root.openPanel("overview")
+            onOpenOverview: root.openOverview()
             onOpenEditMode: root.openPanel("edit")
             onOpenShotOverlay: root.requestShot("begin")
             onRunInstantShot: root.requestShot("instant")
@@ -748,9 +801,17 @@ Scope {
     IpcHandler {
         target: "workspaces"
 
-        function toggle(): void { root.togglePanel("overview"); }
-        function open(): void { root.openPanel("overview"); }
-        function close(): void { if (root.activePanel === "overview") root.closeAllPanels(); }
+        function toggle(): void { root.toggleOverview(); }
+        function open(): void { root.openOverview(); }
+        function close(): void {
+            if (root.activePanel === "overview")
+                root.closeAllPanels();
+            if (HyprService.hyprspaceOpen)
+                HyprService.closeHyprspace();
+        }
+        function toggleHyprspace(): void { root.toggleHyprspace(); }
+        function openHyprspace(): void { root.openHyprspace(); }
+        function closeHyprspace(): void { HyprService.closeHyprspace(); }
     }
 
     IpcHandler {

@@ -31,6 +31,7 @@ Singleton {
         barLogoIcon: "",
         barLogoImagePath: "",
         workspaceCount: 6,
+        overviewBackend: "quickshell",
         showBarActiveWindow: true,
         showBarMedia: true,
         showBarNotif: true,
@@ -165,6 +166,7 @@ Singleton {
     property string barLogoIcon: ""
     property string barLogoImagePath: ""
     property int workspaceCount: 6            // 1..10 fixed workspaces shown on bar
+    property string overviewBackend: "quickshell" // "quickshell" | "hyprspace"
     property bool showBarActiveWindow: true
     property bool showBarMedia: true
     property bool showBarNotif: true
@@ -448,6 +450,33 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function applyCcTileOrder(activeIds) {
+        const cur = root._normalizeCcTiles(root.ccTiles);
+        const known = {};
+        for (let i = 0; i < cur.length; i++)
+            known[cur[i].id] = true;
+        const seen = {};
+        const next = [];
+        if (Array.isArray(activeIds)) {
+            for (let j = 0; j < activeIds.length; j++) {
+                const id = String(activeIds[j] || "").trim();
+                if (id && known[id] && !seen[id]) {
+                    seen[id] = true;
+                    next.push({ id: id, enabled: true });
+                }
+            }
+        }
+        for (let k = 0; k < cur.length; k++) {
+            const it = cur[k];
+            if (!seen[it.id]) {
+                seen[it.id] = true;
+                next.push({ id: it.id, enabled: false });
+            }
+        }
+        root.ccTiles = next;
+        saveDebounce.restart();
+    }
+
     function resetCcTiles() {
         root.ccTiles = root._normalizeCcTiles([]);
         saveDebounce.restart();
@@ -649,6 +678,7 @@ Singleton {
             barLogoIcon: root.barLogoIcon,
             barLogoImagePath: root.barLogoImagePath,
             workspaceCount: root.workspaceCount,
+            overviewBackend: root.overviewBackend,
             showBarActiveWindow: root.showBarActiveWindow,
             showBarMedia: root.showBarMedia,
             showBarNotif: root.showBarNotif,
@@ -768,6 +798,8 @@ Singleton {
             root.barLogoImagePath = obj.barLogoImagePath.trim();
         if (typeof obj.workspaceCount === "number")
             root.workspaceCount = Math.max(1, Math.min(10, Math.round(obj.workspaceCount)));
+        if (obj.overviewBackend === "quickshell" || obj.overviewBackend === "hyprspace")
+            root.overviewBackend = obj.overviewBackend;
         if (typeof obj.showBarActiveWindow === "boolean")
             root.showBarActiveWindow = obj.showBarActiveWindow;
         if (typeof obj.showBarMedia === "boolean")

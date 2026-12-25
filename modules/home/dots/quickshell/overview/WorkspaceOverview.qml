@@ -68,6 +68,9 @@ PanelWindow {
 
     function _syncOpenState() {
         if (root.open) {
+            // Mutual exclusion: ensure Hyprspace is closed before showing Quickshell overview
+            if (HyprService.hyprspaceOpen || HyprService.hyprspaceLoaded)
+                HyprService.closeHyprspace();
             closeTimer.stop();
             root.clearDragState();
             root.hoveredApp = "";
@@ -150,6 +153,8 @@ PanelWindow {
     WlrLayershell.namespace: "arzon-qs-overview"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    WlrLayershell.exclusionMode: ExclusionMode.Ignore
+    exclusiveZone: 0
 
     anchors {
         top: true
@@ -170,7 +175,14 @@ PanelWindow {
     }
     readonly property int screenW: (root.targetScreenObj && root.targetScreenObj.width > 0)
         ? Math.round(root.targetScreenObj.width) : 1920
+    readonly property int screenH: (root.targetScreenObj && root.targetScreenObj.height > 0)
+        ? Math.round(root.targetScreenObj.height) : 1080
     readonly property int frameW: Math.min(1140, Math.max(760, root.screenW - 36))
+    readonly property int cardW: Math.floor((root.frameW - 32 - 40) / 5)
+    readonly property int previewW: Math.max(80, root.cardW - 12)
+    readonly property int previewH: Math.max(72, Math.round(root.previewW * root.screenH / Math.max(1, root.screenW)))
+    readonly property int cardH: 28 + root.previewH + 6
+    readonly property int frameH: 16 + 30 + 12 + (root.cardH * 2 + 10) + 12 + 118 + 16
 
     Binding {
         target: root
@@ -180,7 +192,7 @@ PanelWindow {
     }
 
     implicitWidth: root.frameW + 24
-    implicitHeight: 564
+    implicitHeight: root.frameH + 24
 
     HyprlandFocusGrab {
         active: root.open && root._shown
@@ -377,7 +389,7 @@ PanelWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         y: root._revealed ? 6 : -14
         width: root.frameW
-        height: 534
+        height: root.frameH
         radius: Theme.radius + 6
         color: Theme.bg
         border.width: 1
@@ -481,8 +493,8 @@ PanelWindow {
                 columnSpacing: 10
                 rowSpacing: 10
 
-                readonly property int cardW: Math.floor((width - 40) / 5)
-                readonly property int cardH: 160
+                readonly property int cardW: root.cardW
+                readonly property int cardH: root.cardH
 
                 Repeater {
                     id: wsRepeater
@@ -694,13 +706,24 @@ PanelWindow {
                                         }
                                     }
 
-                                    // Safe live preview via Wayland foreign-toplevel (active only while Overview is open)
+                                    // Safe live preview via Wayland foreign-toplevel (aspect-ratio preserved, active only while open)
                                     ScreencopyView {
                                         id: scView
-                                        anchors.fill: parent
-                                        anchors.margins: 1
-                                        constraintSize.width: Math.max(32, Math.round(winTile.width))
-                                        constraintSize.height: Math.max(24, Math.round(winTile.height))
+                                        anchors.centerIn: parent
+                                        readonly property int availW: Math.max(16, Math.round(winTile.width) - 2)
+                                        readonly property int availH: Math.max(16, Math.round(winTile.height) - 2)
+                                        readonly property real winAspect: {
+                                            if (hasContent && sourceSize.width > 0 && sourceSize.height > 0)
+                                                return sourceSize.width / sourceSize.height;
+                                            if (winTile.modelData && Array.isArray(winTile.modelData.size) && winTile.modelData.size.length >= 2 && winTile.modelData.size[0] > 0 && winTile.modelData.size[1] > 0)
+                                                return winTile.modelData.size[0] / winTile.modelData.size[1];
+                                            return availW / Math.max(1, availH);
+                                        }
+                                        readonly property bool fitByWidth: (availW / Math.max(1, availH)) <= winAspect
+                                        width: Math.max(16, fitByWidth ? availW : Math.round(availH * winAspect))
+                                        height: Math.max(16, fitByWidth ? Math.round(availW / Math.max(0.05, winAspect)) : availH)
+                                        constraintSize.width: width
+                                        constraintSize.height: height
                                         captureSource: (root.open && winTile.wlHandle) ? winTile.wlHandle : null
                                         live: root.open && !HardwareService.gameMode
                                         visible: root.open && winTile.wlHandle !== null
@@ -966,10 +989,21 @@ PanelWindow {
 
                                 ScreencopyView {
                                     id: spScView
-                                    anchors.fill: parent
-                                    anchors.margins: 1
-                                    constraintSize.width: spCard.width
-                                    constraintSize.height: spCard.height
+                                    anchors.centerIn: parent
+                                    readonly property int availW: Math.max(16, spCard.width - 2)
+                                    readonly property int availH: Math.max(16, spCard.height - 2)
+                                    readonly property real spAspect: {
+                                        if (hasContent && sourceSize.width > 0 && sourceSize.height > 0)
+                                            return sourceSize.width / sourceSize.height;
+                                        if (spCard.modelData && Array.isArray(spCard.modelData.size) && spCard.modelData.size.length >= 2 && spCard.modelData.size[0] > 0 && spCard.modelData.size[1] > 0)
+                                            return spCard.modelData.size[0] / spCard.modelData.size[1];
+                                        return 16.0 / 9.0;
+                                    }
+                                    readonly property bool fitByWidth: (availW / Math.max(1, availH)) <= spAspect
+                                    width: Math.max(16, fitByWidth ? availW : Math.round(availH * spAspect))
+                                    height: Math.max(16, fitByWidth ? Math.round(availW / Math.max(0.05, spAspect)) : availH)
+                                    constraintSize.width: width
+                                    constraintSize.height: height
                                     captureSource: (root.open && spCard.spWlHandle) ? spCard.spWlHandle : null
                                     live: root.open && !HardwareService.gameMode
                                     visible: root.open && spCard.spWlHandle !== null
@@ -1109,8 +1143,17 @@ PanelWindow {
 
                 ScreencopyView {
                     id: ghostSc
-                    anchors.fill: parent
-                    anchors.margins: 1
+                    anchors.centerIn: parent
+                    readonly property int availW: Math.max(16, root.dragGhostW - 2)
+                    readonly property int availH: Math.max(16, root.dragGhostH - 2)
+                    readonly property real ghostAspect: (hasContent && sourceSize.width > 0 && sourceSize.height > 0)
+                        ? (sourceSize.width / sourceSize.height)
+                        : (availW / Math.max(1, availH))
+                    readonly property bool fitByWidth: (availW / Math.max(1, availH)) <= ghostAspect
+                    width: Math.max(16, fitByWidth ? availW : Math.round(availH * ghostAspect))
+                    height: Math.max(16, fitByWidth ? Math.round(availW / Math.max(0.05, ghostAspect)) : availH)
+                    constraintSize.width: width
+                    constraintSize.height: height
                     captureSource: (root.draggingWin && root.dragWlHandle) ? root.dragWlHandle : null
                     live: false
                     visible: root.draggingWin && root.dragWlHandle !== null

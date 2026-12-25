@@ -35,35 +35,12 @@ PanelWindow {
     property bool _shown: false
     property bool _revealed: false
     property bool kbNavActive: false
-    property int editingDockSlot: -1
 
-    readonly property var dockSlotAppOptions: [
-        { id: "",                       label: "Empty (Reserved)", icon: "󰇘" },
-        { id: "steam",                  label: "Steam",            icon: "󰓓" },
-        { id: "vesktop",                label: "Vesktop",          icon: "󰙯" },
-        { id: "firefox",                label: "Firefox",          icon: "󰈹" },
-        { id: "alacritty",              label: "Alacritty",        icon: "" },
-        { id: "org.gnome.nautilus",     label: "Files (Nautilus)", icon: "󰉋" },
-        { id: "org.kde.kdeconnect.app", label: "KDE Connect",      icon: "󰄜" }
-    ]
-
-    function dockSlotMeta(rawVal) {
-        const s = String(rawVal || "").trim();
-        if (!s)
-            return { icon: "󰇘", label: "Empty (Reserved)", isEmpty: true, isCustom: false, customText: "" };
-        for (let i = 0; i < win.dockSlotAppOptions.length; i++) {
-            if (win.dockSlotAppOptions[i].id === s)
-                return { icon: win.dockSlotAppOptions[i].icon, label: win.dockSlotAppOptions[i].label, isEmpty: false, isCustom: false, customText: "" };
-        }
-        if (s.indexOf("custom:") === 0) {
-            const payload = s.slice(7);
-            const sep = payload.indexOf("|");
-            const cls = (sep >= 0 ? payload.slice(0, sep) : payload).trim();
-            const cmd = (sep >= 0 ? payload.slice(sep + 1) : payload).trim();
-            return { icon: "󰏫", label: "Custom · " + (cls || cmd), isEmpty: false, isCustom: true, customText: cls + " | " + cmd };
-        }
-        return { icon: "󰣆", label: s, isEmpty: false, isCustom: true, customText: s + " | " + s };
-    }
+    // Collapsible sections (collapsed by default to keep the Hub calm and scannable)
+    property bool fontsExpanded: false
+    property bool motionLabExpanded: false
+    property bool soundEventsExpanded: false
+    property bool healthCheckExpanded: false
 
     signal openDrawer(string mode)
     signal openOverview()
@@ -122,14 +99,14 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󱐋",
             label: "Motion & Launcher",
-            keywords: "motion animation speed duration jiggle bounce overshoot spring snappy expressive slow test launcher experience bottom morph centered palette rofi dock pill visibility smart hover edge auto hide always visible slots workspace steam vesktop firefox alacritty nautilus kdeconnect huion custom keyboard shortcut badges lock screen blur media pill overview"
+            keywords: "motion animation speed duration jiggle bounce overshoot spring snappy expressive slow test launcher experience bottom morph centered palette rofi dock pill visibility smart hover edge auto hide always visible slots workspace steam vesktop firefox alacritty nautilus kdeconnect huion custom keyboard shortcut badges lock screen blur media pill overview hyprspace backend"
         },
         {
             id: "bar",
             group: "LOOK & FEEL",
             icon: "󰕮",
             label: "Top Bar",
-            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth tailscale vpn taildrop night light dnd huion awake game mode"
+            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces overview hyprspace backend logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth tailscale vpn taildrop night light dnd huion awake game mode"
         },
         {
             id: "widgets",
@@ -348,21 +325,6 @@ PanelWindow {
         Quickshell.execDetached(["xdg-open", path]);
     }
 
-    function ccTileMeta(tileId) {
-        switch (tileId) {
-        case "network":    return { icon: "󰤨", label: "Wi-Fi / Network", desc: "Connection status and Network subpage" };
-        case "bluetooth":  return { icon: "󰂯", label: "Bluetooth", desc: "Adapter toggle and device pairing subpage" };
-        case "rec":        return { icon: "󰑋", label: "Screen Recording", desc: "Start or stop AMD GPU screen recording" };
-        case "nightlight": return { icon: "󰖔", label: "Night Light", desc: "Warm color temperature filter (hyprsunset)" };
-        case "dnd":        return { icon: "󰂛", label: "Do Not Disturb", desc: "Silence notification popups and tones" };
-        case "huion":      return { icon: "󰏫", label: "Huion / Drawing Mode", desc: "Toggle Drawing Mode and tablet settings" };
-        case "tailscale":  return { icon: "󰖂", label: "Tailscale VPN", desc: "Toggle Tailscale VPN and open Taildrop peers subpage" };
-        case "awake":      return { icon: "󰅶", label: "Keep Awake", desc: "Inhibit idle screen lock and DPMS" };
-        case "gamemode":   return { icon: "󰊗", label: "Game Mode", desc: "Pause animations and visual effects for 180Hz" };
-        default:           return { icon: "󰕮", label: String(tileId || ""), desc: "" };
-        }
-    }
-
     function reloadKeybinds() {
         hyprConfFile.reload();
         if (hyprConfFile.text() === "")
@@ -425,7 +387,8 @@ PanelWindow {
             if (low.indexOf("shellipc themes") !== -1) return { cat: "Quickshell & UI", desc: "Open Theme Settings" };
             if (low.indexOf("shellipc power") !== -1) return { cat: "Lock & System", desc: "Toggle Power & Session Menu" };
             if (low.indexOf("shellipc lock") !== -1) return { cat: "Lock & System", desc: "Lock Screen (Quickshell PAM)" };
-            if (low.indexOf("shellipc overview") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Workspace Overview" };
+            if (low.indexOf("shellipc overview") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Workspace Overview (Selected Backend)" };
+            if (low.indexOf("shellipc hyprspace") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Hyprspace Overview (Direct)" };
             if (low.indexOf("shellipc edit") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Desktop Widget Editor" };
             if (low.indexOf("shellipc close") !== -1) return { cat: "Quickshell & UI", desc: "Close Active Shell Popup" };
             if (low.indexOf("shellipc reload") !== -1) return { cat: "Lock & System", desc: "Restart Shell Daemon" };
@@ -1149,78 +1112,192 @@ PanelWindow {
         }
     }
 
+    component RowDivider: Rectangle {
+        width: parent.width
+        height: 1
+        color: Theme.alpha(Theme.borderSoft, 0.36)
+    }
+
+    component CollapsibleHeader: Item {
+        id: chead
+        property string icon: ""
+        property string title: ""
+        property string summary: ""
+        property bool expanded: false
+        property bool topDivider: true
+        signal toggled()
+
+        width: parent.width
+        height: topDivider ? 42 : 34
+
+        Rectangle {
+            visible: chead.topDivider
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Theme.alpha(Theme.borderSoft, 0.38)
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: chead.topDivider ? 6 : 0
+            anchors.bottom: parent.bottom
+            radius: Theme.radiusSm
+            color: cheadMa.containsMouse ? Theme.alpha(Theme.surfaceHigh, 0.55) : "transparent"
+
+            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Icon {
+                    visible: chead.icon !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: chead.icon
+                    size: 13
+                    color: chead.expanded ? Theme.accent : Theme.subtext
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: chead.title
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fs(12)
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                }
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Text {
+                    visible: chead.summary !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: chead.summary
+                    font.family: Theme.fontMono
+                    font.pixelSize: Theme.fs(10)
+                    color: chead.expanded ? Theme.accent : Theme.subtext
+                    elide: Text.ElideRight
+                }
+
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: chead.expanded ? "󰅃" : "󰅀"
+                    size: 14
+                    color: chead.expanded ? Theme.accent : Theme.subtext
+                }
+            }
+
+            MouseArea {
+                id: cheadMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: chead.toggled()
+            }
+        }
+    }
+
     component ToggleRow: Item {
         id: trow
         property string title: ""
         property string desc: ""
         property string prefKey: ""
         property bool checked: false
+        property bool divider: false
         signal toggled()
 
         width: parent.width
-        height: Math.max(30, labelCol.implicitHeight)
+        height: Math.max(32, labelCol.implicitHeight) + (trow.divider ? 10 : 0)
 
-        Column {
-            id: labelCol
+        Rectangle {
+            visible: trow.divider
+            anchors.top: parent.top
             anchors.left: parent.left
-            anchors.right: resetSlot.left
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
-
-            Text {
-                width: parent.width
-                text: trow.title
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fs(13)
-                font.weight: Font.DemiBold
-                color: Theme.text
-                elide: Text.ElideRight
-            }
-
-            Text {
-                visible: trow.desc !== ""
-                width: parent.width
-                text: trow.desc
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fs(11)
-                color: Theme.subtext
-                wrapMode: Text.WordWrap
-            }
-        }
-
-        // Fixed reset column aligned identically across every row in the Hub
-        Item {
-            id: resetSlot
-            anchors.right: ctrlSlot.left
-            anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            width: 26
-            height: 24
-
-            Chip {
-                anchors.centerIn: parent
-                visible: trow.prefKey !== "" && !Prefs.isDefault(trow.prefKey)
-                icon: "󰑐"
-                iconSize: 12
-                chipHeight: 24
-                padX: 6
-                onClicked: Prefs.resetKey(trow.prefKey)
-            }
-        }
-
-        Item {
-            id: ctrlSlot
             anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: 54
-            height: 26
+            height: 1
+            color: Theme.alpha(Theme.borderSoft, 0.36)
+        }
 
-            Switch {
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: trow.divider ? 10 : 0
+            anchors.bottom: parent.bottom
+
+            Column {
+                id: labelCol
+                anchors.left: parent.left
+                anchors.right: resetSlot.left
+                anchors.rightMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+
+                Text {
+                    width: parent.width
+                    text: trow.title
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fs(13)
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: trow.desc !== ""
+                    width: parent.width
+                    text: trow.desc
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fs(11)
+                    color: Theme.subtext
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            // Fixed reset column aligned identically across every row in the Hub
+            Item {
+                id: resetSlot
+                anchors.right: ctrlSlot.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 26
+                height: 24
+
+                Chip {
+                    anchors.centerIn: parent
+                    visible: trow.prefKey !== "" && !Prefs.isDefault(trow.prefKey)
+                    icon: "󰑐"
+                    iconSize: 12
+                    chipHeight: 24
+                    padX: 6
+                    onClicked: Prefs.resetKey(trow.prefKey)
+                }
+            }
+
+            Item {
+                id: ctrlSlot
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                checked: trow.checked
-                onToggled: trow.toggled()
+                width: 54
+                height: 26
+
+                Switch {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: trow.checked
+                    onToggled: trow.toggled()
+                }
             }
         }
     }
@@ -1702,6 +1779,7 @@ PanelWindow {
                     height: parent.height
                     contentWidth: width
                     contentHeight: contentWrap.implicitHeight + 36
+                    interactive: !dockSlotsEditor.dragging && !ccLayoutEditor.dragging
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
 
@@ -2245,15 +2323,13 @@ PanelWindow {
                                         }
                                     }
 
-                                    // Live Preview Card (Heading, Body, Monospace Telemetry & Protected Icons)
+                                    // Live Preview Strip (clean soft surface without heavy inner border)
                                     Rectangle {
                                         width: parent.width
-                                        implicitHeight: typoPreviewCol.implicitHeight + 22
+                                        implicitHeight: typoPreviewCol.implicitHeight + 20
                                         height: implicitHeight
                                         radius: Theme.radiusSm
-                                        color: Theme.alpha(Theme.surfaceLow, 0.82)
-                                        border.width: 1
-                                        border.color: Theme.borderSoft
+                                        color: Theme.alpha(Theme.surfaceLow, 0.65)
 
                                         Column {
                                             id: typoPreviewCol
@@ -2262,31 +2338,6 @@ PanelWindow {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.margins: 12
                                             spacing: 6
-
-                                            Row {
-                                                width: parent.width
-                                                spacing: 8
-
-                                                Text {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: "LIVE PREVIEW"
-                                                    font.family: Theme.fontMono
-                                                    font.pixelSize: Theme.fs(10)
-                                                    font.weight: Font.Bold
-                                                    color: Theme.accent
-                                                }
-
-                                                Text {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    width: Math.max(80, parent.width - 96)
-                                                    text: "UI: " + Theme.fontFamily + "  ·  Mono: " + Theme.fontMono + "  ·  Offset: " + (Prefs.fontSizeOffset > 0 ? ("+" + Prefs.fontSizeOffset) : String(Prefs.fontSizeOffset)) + "px"
-                                                    font.family: Theme.fontMono
-                                                    font.pixelSize: Theme.fs(10)
-                                                    color: Theme.subtext
-                                                    elide: Text.ElideRight
-                                                    horizontalAlignment: Text.AlignRight
-                                                }
-                                            }
 
                                             Text {
                                                 width: parent.width
@@ -2298,18 +2349,9 @@ PanelWindow {
                                                 elide: Text.ElideRight
                                             }
 
-                                            Text {
-                                                width: parent.width
-                                                text: "Crisp shell typography across top bar pills, popups, notifications, and settings."
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: Theme.fs(12)
-                                                color: Theme.inkMuted
-                                                wrapMode: Text.WordWrap
-                                            }
-
                                             Item {
                                                 width: parent.width
-                                                height: Math.max(22, monoSampleTxt.implicitHeight)
+                                                height: Math.max(20, monoSampleTxt.implicitHeight)
 
                                                 Text {
                                                     id: monoSampleTxt
@@ -2332,8 +2374,6 @@ PanelWindow {
                                                     Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰕾"; size: 14; color: Theme.tertiary }
                                                     Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰤨"; size: 14; color: Theme.success }
                                                     Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰂯"; size: 14; color: Theme.secondary }
-                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰹑"; size: 14; color: Theme.warning }
-                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰌾"; size: 14; color: Theme.subtext }
                                                 }
                                             }
                                         }
@@ -2346,51 +2386,27 @@ PanelWindow {
 
                                         Item {
                                             width: parent.width
-                                            height: Math.max(24, offsetLblCol.implicitHeight)
+                                            height: 24
 
-                                            Column {
-                                                id: offsetLblCol
+                                            Text {
                                                 anchors.left: parent.left
-                                                anchors.right: offsetResetSlot.left
-                                                anchors.rightMargin: 8
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 1
-
-                                                Text {
-                                                    width: parent.width
-                                                    text: "Font Size Offset"
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: Theme.fs(13)
-                                                    font.weight: Font.DemiBold
-                                                    color: Theme.text
-                                                }
-
-                                                Text {
-                                                    width: parent.width
-                                                    text: "Global strict-integer text adjustment across bar, popups, notifications & Hub"
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: Theme.fs(11)
-                                                    color: Theme.subtext
-                                                    elide: Text.ElideRight
-                                                }
+                                                text: "Font Size Offset"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fs(13)
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
                                             }
 
-                                            Item {
-                                                id: offsetResetSlot
+                                            Chip {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                width: 26
-                                                height: 24
-
-                                                Chip {
-                                                    anchors.centerIn: parent
-                                                    visible: Prefs.fontSizeOffset !== 0
-                                                    icon: "󰑐"
-                                                    iconSize: 12
-                                                    chipHeight: 24
-                                                    padX: 6
-                                                    onClicked: Prefs.set("fontSizeOffset", 0)
-                                                }
+                                                visible: Prefs.fontSizeOffset !== 0
+                                                icon: "󰑐"
+                                                iconSize: 12
+                                                chipHeight: 24
+                                                padX: 6
+                                                onClicked: Prefs.set("fontSizeOffset", 0)
                                             }
                                         }
 
@@ -2409,8 +2425,18 @@ PanelWindow {
                                         }
                                     }
 
+                                    // Collapsible 2-Column Searchable Font Pickers (collapsed by default)
+                                    CollapsibleHeader {
+                                        icon: "󰛖"
+                                        title: "Font Families"
+                                        summary: (Prefs.uiFont !== "" ? Prefs.uiFont : "Default UI") + " · " + (Prefs.monoFont !== "" ? Prefs.monoFont : "Default Mono")
+                                        expanded: win.fontsExpanded
+                                        onToggled: win.fontsExpanded = !win.fontsExpanded
+                                    }
+
                                     // 2-Column Searchable Font Pickers (UI Font | Monospace Font)
                                     Row {
+                                        visible: win.fontsExpanded
                                         width: parent.width
                                         spacing: 12
 
@@ -2873,9 +2899,21 @@ PanelWindow {
                                         }
                                     }
 
+                                    // Collapsible Interactive Motion Playground ("Click to Morph")
+                                    CollapsibleHeader {
+                                        icon: "󱐋"
+                                        title: "Motion Playground (Click to Morph)"
+                                        summary: Prefs.animSpeed === "off"
+                                            ? "Animations Off"
+                                            : (Prefs.animDurationScale.toFixed(2) + "x · Bounce " + Math.round(Prefs.animBounce * 100) + "%")
+                                        expanded: win.motionLabExpanded
+                                        onToggled: win.motionLabExpanded = !win.motionLabExpanded
+                                    }
+
                                     // Interactive Live Motion Tester ("Test Motion" — pill-to-card morph + jiggle)
                                     Rectangle {
                                         id: animPreviewStage
+                                        visible: win.motionLabExpanded
                                         width: parent.width
                                         height: 126
                                         radius: Theme.radiusSm
@@ -3112,314 +3150,33 @@ PanelWindow {
                                         }
 
                                         ToggleRow {
+                                            divider: true
                                             title: "Dock Shortcut Badges (1–9)"
-                                            desc: "Show discreet 1–9 key badges on pinned dock icons for Super + Alt + 1..9"
                                             prefKey: "dockShortcutBadges"
                                             checked: Prefs.dockShortcutBadges
                                             onToggled: Prefs.set("dockShortcutBadges", !Prefs.dockShortcutBadges)
                                         }
                                     }
 
-                                    // Workspace-aligned Dock App Slots (1-9)
+                                    // Workspace-aligned Dock App Slots (1-9) with pointer Drag-and-Drop
                                     Column {
                                         width: parent.width
-                                        spacing: 8
+                                        spacing: 10
 
                                         ToggleRow {
+                                            divider: true
                                             title: "Open App on Matching Workspace"
-                                            desc: "Switch to workspace N before launching an unopened app from slot N"
+                                            desc: "Switch to workspace N before launching an unopened app"
                                             prefKey: "dockLaunchOnWorkspace"
                                             checked: Prefs.dockLaunchOnWorkspace
                                             onToggled: Prefs.set("dockLaunchOnWorkspace", !Prefs.dockLaunchOnWorkspace)
                                         }
 
-                                        Item {
+                                        RowDivider {}
+
+                                        DockSlotsEditor {
+                                            id: dockSlotsEditor
                                             width: parent.width
-                                            height: 26
-
-                                            Text {
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "Workspace & Dock App Slots (1–9)"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: Theme.fs(12)
-                                                font.weight: Font.Bold
-                                                color: Theme.text
-                                            }
-
-                                            Chip {
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                icon: "󰑐"
-                                                label: "Reset Default Slots"
-                                                fontSize: 10
-                                                iconSize: 11
-                                                chipHeight: 24
-                                                padX: 8
-                                                onClicked: {
-                                                    Prefs.resetDockSlots();
-                                                    win.editingDockSlot = -1;
-                                                }
-                                            }
-                                        }
-
-                                        Column {
-                                            width: parent.width
-                                            spacing: 5
-
-                                            Repeater {
-                                                model: 9
-
-                                                Rectangle {
-                                                    id: slotBox
-                                                    required property int index
-                                                    readonly property string slotVal: (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > index)
-                                                        ? String(Prefs.dockPinnedIds[index] || "") : ""
-                                                    readonly property var meta: win.dockSlotMeta(slotBox.slotVal)
-                                                    readonly property bool expanded: win.editingDockSlot === index
-
-                                                    width: parent.width
-                                                    height: slotCol.implicitHeight + 10
-                                                    radius: Theme.radiusSm
-                                                    color: slotBox.expanded
-                                                        ? Theme.alpha(Theme.surfaceContainer, 0.92)
-                                                        : Theme.alpha(Theme.surfaceLow, 0.72)
-                                                    border.width: 1
-                                                    border.color: slotBox.expanded ? Theme.accentBorder : Theme.borderSoft
-
-                                                    Column {
-                                                        id: slotCol
-                                                        anchors.left: parent.left
-                                                        anchors.right: parent.right
-                                                        anchors.top: parent.top
-                                                        anchors.margins: 5
-                                                        spacing: 8
-
-                                                        Item {
-                                                            width: parent.width
-                                                            height: 28
-
-                                                            // Keybind badge: Super + Alt + N
-                                                            Rectangle {
-                                                                id: keyBadge
-                                                                anchors.left: parent.left
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                                width: 104
-                                                                height: 24
-                                                                radius: Theme.radiusSm
-                                                                color: slotBox.meta.isEmpty ? Theme.alpha(Theme.surfaceHighest, 0.45) : Theme.accentTint
-                                                                border.width: 1
-                                                                border.color: slotBox.meta.isEmpty ? Theme.borderSoft : Theme.accentBorder
-
-                                                                Text {
-                                                                    anchors.centerIn: parent
-                                                                    text: "Super + Alt + " + (slotBox.index + 1)
-                                                                    font.family: Theme.fontMono
-                                                                    font.pixelSize: 10
-                                                                    font.weight: Font.Bold
-                                                                    color: slotBox.meta.isEmpty ? Theme.subtext : Theme.accent
-                                                                }
-                                                            }
-
-                                                            // App selector trigger
-                                                            Rectangle {
-                                                                anchors.left: keyBadge.right
-                                                                anchors.leftMargin: 8
-                                                                anchors.right: slotActions.left
-                                                                anchors.rightMargin: 8
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                                height: 26
-                                                                radius: Theme.radiusSm
-                                                                color: slotSelMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHigh, 0.55)
-                                                                border.width: 1
-                                                                border.color: slotBox.expanded ? Theme.accent : Theme.borderSoft
-
-                                                                Row {
-                                                                    anchors.fill: parent
-                                                                    anchors.leftMargin: 8
-                                                                    anchors.rightMargin: 8
-                                                                    spacing: 7
-
-                                                                    Icon {
-                                                                        anchors.verticalCenter: parent.verticalCenter
-                                                                        text: slotBox.meta.icon
-                                                                        size: 13
-                                                                        color: slotBox.meta.isEmpty ? Theme.subtext : Theme.accent
-                                                                    }
-
-                                                                    Text {
-                                                                        anchors.verticalCenter: parent.verticalCenter
-                                                                        width: parent.width - 36
-                                                                        text: slotBox.meta.label
-                                                                        font.family: Theme.fontFamily
-                                                                        font.pixelSize: Theme.fs(11)
-                                                                        font.weight: slotBox.meta.isEmpty ? Font.Normal : Font.DemiBold
-                                                                        color: slotBox.meta.isEmpty ? Theme.subtext : Theme.text
-                                                                        elide: Text.ElideRight
-                                                                    }
-
-                                                                    Icon {
-                                                                        anchors.verticalCenter: parent.verticalCenter
-                                                                        text: slotBox.expanded ? "󰅃" : "󰅀"
-                                                                        size: 12
-                                                                        color: Theme.subtext
-                                                                    }
-                                                                }
-
-                                                                MouseArea {
-                                                                    id: slotSelMa
-                                                                    anchors.fill: parent
-                                                                    hoverEnabled: true
-                                                                    cursorShape: Qt.PointingHandCursor
-                                                                    onClicked: win.editingDockSlot = slotBox.expanded ? -1 : slotBox.index
-                                                                }
-                                                            }
-
-                                                            // Move Up / Move Down / Clear buttons
-                                                            Row {
-                                                                id: slotActions
-                                                                anchors.right: parent.right
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                                spacing: 4
-
-                                                                Chip {
-                                                                    icon: "󰅃"
-                                                                    iconSize: 11
-                                                                    chipHeight: 24
-                                                                    padX: 6
-                                                                    opacity: slotBox.index > 0 ? 1.0 : 0.35
-                                                                    onClicked: {
-                                                                        if (slotBox.index > 0) {
-                                                                            Prefs.swapDockSlots(slotBox.index, slotBox.index - 1);
-                                                                            if (win.editingDockSlot === slotBox.index)
-                                                                                win.editingDockSlot = slotBox.index - 1;
-                                                                        }
-                                                                    }
-                                                                }
-
-                                                                Chip {
-                                                                    icon: "󰅀"
-                                                                    iconSize: 11
-                                                                    chipHeight: 24
-                                                                    padX: 6
-                                                                    opacity: slotBox.index < 8 ? 1.0 : 0.35
-                                                                    onClicked: {
-                                                                        if (slotBox.index < 8) {
-                                                                            Prefs.swapDockSlots(slotBox.index, slotBox.index + 1);
-                                                                            if (win.editingDockSlot === slotBox.index)
-                                                                                win.editingDockSlot = slotBox.index + 1;
-                                                                        }
-                                                                    }
-                                                                }
-
-                                                                Chip {
-                                                                    icon: "󰅖"
-                                                                    iconSize: 11
-                                                                    chipHeight: 24
-                                                                    padX: 6
-                                                                    danger: !slotBox.meta.isEmpty
-                                                                    opacity: slotBox.meta.isEmpty ? 0.35 : 1.0
-                                                                    onClicked: {
-                                                                        if (!slotBox.meta.isEmpty)
-                                                                            Prefs.clearDockSlot(slotBox.index);
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-
-                                                        // Expandable inline selector: Known apps + Custom (class | command)
-                                                        Column {
-                                                            visible: slotBox.expanded
-                                                            width: parent.width
-                                                            spacing: 7
-                                                            leftPadding: 4
-                                                            rightPadding: 4
-                                                            bottomPadding: 2
-
-                                                            Flow {
-                                                                width: parent.width - 8
-                                                                spacing: 6
-
-                                                                Repeater {
-                                                                    model: win.dockSlotAppOptions
-
-                                                                    Chip {
-                                                                        required property var modelData
-                                                                        icon: modelData.icon
-                                                                        label: modelData.label
-                                                                        active: slotBox.slotVal === modelData.id
-                                                                        fontSize: 10
-                                                                        iconSize: 11
-                                                                        chipHeight: 24
-                                                                        padX: 8
-                                                                        onClicked: {
-                                                                            Prefs.setDockSlot(slotBox.index, modelData.id);
-                                                                            win.editingDockSlot = -1;
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-
-                                                            Row {
-                                                                width: parent.width - 8
-                                                                spacing: 6
-
-                                                                Rectangle {
-                                                                    width: parent.width - 74
-                                                                    height: 28
-                                                                    radius: Theme.radiusSm
-                                                                    color: Theme.surfaceLow
-                                                                    border.width: 1
-                                                                    border.color: customSlotInput.activeFocus ? Theme.accent : Theme.borderSoft
-
-                                                                    TextInput {
-                                                                        id: customSlotInput
-                                                                        anchors.fill: parent
-                                                                        anchors.leftMargin: 8
-                                                                        anchors.rightMargin: 8
-                                                                        verticalAlignment: Text.AlignVCenter
-                                                                        font.family: Theme.fontMono
-                                                                        font.pixelSize: 11
-                                                                        color: Theme.text
-                                                                        clip: true
-                                                                        text: slotBox.meta.isCustom ? slotBox.meta.customText : ""
-
-                                                                        Text {
-                                                                            visible: customSlotInput.text === ""
-                                                                            anchors.verticalCenter: parent.verticalCenter
-                                                                            text: "Custom: class | command (e.g. krita | krita)"
-                                                                            font.family: Theme.fontMono
-                                                                            font.pixelSize: 10
-                                                                            color: Theme.subtext
-                                                                            elide: Text.ElideRight
-                                                                            width: parent.width
-                                                                        }
-                                                                    }
-                                                                }
-
-                                                                Chip {
-                                                                    width: 68
-                                                                    icon: "󰄬"
-                                                                    label: "Set"
-                                                                    active: customSlotInput.text.trim() !== ""
-                                                                    fontSize: 10
-                                                                    iconSize: 11
-                                                                    chipHeight: 28
-                                                                    padX: 8
-                                                                    onClicked: {
-                                                                        const raw = customSlotInput.text.trim();
-                                                                        if (!raw)
-                                                                            return;
-                                                                        const val = raw.indexOf("custom:") === 0 ? raw : ("custom:" + raw);
-                                                                        Prefs.setDockSlot(slotBox.index, val);
-                                                                        win.editingDockSlot = -1;
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
                                         }
                                     }
 
@@ -3710,78 +3467,7 @@ PanelWindow {
                                 }
                             }
 
-                            // Compact Bar Modules Card
-                            Card {
-                                width: parent.width
-                                padX: 14
-                                padY: 14
-
-                                Column {
-                                    width: parent.width
-                                    spacing: 11
-
-                                    SectionTitle { icon: "󰜬"; title: "BAR MODULES" }
-
-                                    ToggleRow {
-                                        title: "Active Window"
-                                        desc: "Show focused application title pill in the left zone"
-                                        prefKey: "showBarActiveWindow"
-                                        checked: Prefs.showBarActiveWindow
-                                        onToggled: Prefs.set("showBarActiveWindow", !Prefs.showBarActiveWindow)
-                                    }
-
-                                    ToggleRow {
-                                        title: "Media Pill"
-                                        desc: "Show Now Playing pill and wheel track controls in the right zone"
-                                        prefKey: "showBarMedia"
-                                        checked: Prefs.showBarMedia
-                                        onToggled: Prefs.set("showBarMedia", !Prefs.showBarMedia)
-                                    }
-
-                                    ToggleRow {
-                                        title: "Notif Pill"
-                                        desc: "Show notification bell, unread counter and DND indicator"
-                                        prefKey: "showBarNotif"
-                                        checked: Prefs.showBarNotif
-                                        onToggled: Prefs.set("showBarNotif", !Prefs.showBarNotif)
-                                    }
-
-                                    ToggleRow {
-                                        title: "System Tray"
-                                        desc: "Show running background app icons with inline Material 3 right-click menus"
-                                        prefKey: "showTray"
-                                        checked: Prefs.showTray
-                                        onToggled: Prefs.set("showTray", !Prefs.showTray)
-                                    }
-
-                                    ToggleRow {
-                                        visible: Prefs.showTray
-                                        title: "Compact Tray Pile"
-                                        desc: "Stack 3+ tray icons into an expandable overlapped pile to keep the bar clean"
-                                        prefKey: "trayCompactPile"
-                                        checked: Prefs.trayCompactPile
-                                        onToggled: Prefs.set("trayCompactPile", !Prefs.trayCompactPile)
-                                    }
-
-                                    ToggleRow {
-                                        title: "Privacy Indicator"
-                                        desc: "Show a live pill whenever an app accesses your microphone, camera or screen"
-                                        prefKey: "showPrivacy"
-                                        checked: Prefs.showPrivacy
-                                        onToggled: Prefs.set("showPrivacy", !Prefs.showPrivacy)
-                                    }
-
-                                    ToggleRow {
-                                        title: "Clock Seconds"
-                                        desc: "Display live seconds inside the center clock pill"
-                                        prefKey: "clockSeconds"
-                                        checked: Prefs.clockSeconds
-                                        onToggled: Prefs.set("clockSeconds", !Prefs.clockSeconds)
-                                    }
-                                }
-                            }
-
-                            // Customizable Control Center Quick Tiles Card
+                            // Compact Bar Modules Card (clean hairline rows, zero redundant copy)
                             Card {
                                 width: parent.width
                                 padX: 14
@@ -3791,142 +3477,77 @@ PanelWindow {
                                     width: parent.width
                                     spacing: 10
 
-                                    Item {
-                                        width: parent.width
-                                        height: 24
+                                    SectionTitle { icon: "󰜬"; title: "BAR MODULES" }
 
-                                        SectionTitle {
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            icon: "󰕮"
-                                            title: "CONTROL CENTER TILES"
-                                        }
-
-                                        Chip {
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            icon: "󰑐"
-                                            label: "Reset Default"
-                                            fontSize: 10
-                                            chipHeight: 24
-                                            padX: 8
-                                            onClicked: Prefs.resetCcTiles()
-                                        }
+                                    ToggleRow {
+                                        title: "Active Window"
+                                        prefKey: "showBarActiveWindow"
+                                        checked: Prefs.showBarActiveWindow
+                                        onToggled: Prefs.set("showBarActiveWindow", !Prefs.showBarActiveWindow)
                                     }
 
-                                    Text {
-                                        width: parent.width
-                                        text: "Show, hide, or reorder quick toggle tiles inside the Control Center grid."
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 11
-                                        color: Theme.subtext
-                                        wrapMode: Text.WordWrap
+                                    ToggleRow {
+                                        divider: true
+                                        title: "Media Pill"
+                                        prefKey: "showBarMedia"
+                                        checked: Prefs.showBarMedia
+                                        onToggled: Prefs.set("showBarMedia", !Prefs.showBarMedia)
                                     }
 
-                                    Column {
-                                        width: parent.width
-                                        spacing: 6
-
-                                        Repeater {
-                                            model: Prefs.ccTiles
-
-                                            Rectangle {
-                                                required property var modelData
-                                                required property int index
-                                                readonly property var meta: win.ccTileMeta(modelData.id)
-
-                                                width: parent.width
-                                                height: 44
-                                                radius: Theme.radiusSm
-                                                color: Theme.alpha(Theme.surfaceLow, modelData.enabled ? 0.80 : 0.42)
-                                                border.width: 1
-                                                border.color: modelData.enabled ? Theme.borderSoft : "transparent"
-
-                                                Item {
-                                                    anchors.fill: parent
-                                                    anchors.leftMargin: 10
-                                                    anchors.rightMargin: 10
-
-                                                    Row {
-                                                        anchors.left: parent.left
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 9
-                                                        width: parent.width - 134
-
-                                                        Icon {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: meta.icon
-                                                            size: 14
-                                                            color: modelData.enabled ? Theme.accent : Theme.inkFaint
-                                                        }
-
-                                                        Column {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            width: parent.width - 26
-                                                            spacing: 1
-
-                                                            Text {
-                                                                width: parent.width
-                                                                text: meta.label
-                                                                font.family: Theme.fontFamily
-                                                                font.pixelSize: 12
-                                                                font.weight: Font.DemiBold
-                                                                color: modelData.enabled ? Theme.text : Theme.subtext
-                                                                elide: Text.ElideRight
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                text: meta.desc
-                                                                font.family: Theme.fontFamily
-                                                                font.pixelSize: 10
-                                                                color: Theme.subtext
-                                                                elide: Text.ElideRight
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Row {
-                                                        anchors.right: parent.right
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 5
-
-                                                        Chip {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            icon: "󰁝"
-                                                            iconSize: 11
-                                                            chipHeight: 24
-                                                            padX: 6
-                                                            opacity: index > 0 ? 1.0 : 0.35
-                                                            onClicked: {
-                                                                if (index > 0)
-                                                                    Prefs.moveCcTile(modelData.id, -1);
-                                                            }
-                                                        }
-
-                                                        Chip {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            icon: "󰁅"
-                                                            iconSize: 11
-                                                            chipHeight: 24
-                                                            padX: 6
-                                                            opacity: index < Prefs.ccTiles.length - 1 ? 1.0 : 0.35
-                                                            onClicked: {
-                                                                if (index < Prefs.ccTiles.length - 1)
-                                                                    Prefs.moveCcTile(modelData.id, 1);
-                                                            }
-                                                        }
-
-                                                        Switch {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            checked: !!modelData.enabled
-                                                            onToggled: Prefs.toggleCcTile(modelData.id)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    ToggleRow {
+                                        divider: true
+                                        title: "Notifications Pill"
+                                        prefKey: "showBarNotif"
+                                        checked: Prefs.showBarNotif
+                                        onToggled: Prefs.set("showBarNotif", !Prefs.showBarNotif)
                                     }
+
+                                    ToggleRow {
+                                        divider: true
+                                        title: "System Tray"
+                                        prefKey: "showTray"
+                                        checked: Prefs.showTray
+                                        onToggled: Prefs.set("showTray", !Prefs.showTray)
+                                    }
+
+                                    ToggleRow {
+                                        visible: Prefs.showTray
+                                        divider: true
+                                        title: "Compact Tray Pile"
+                                        desc: "Stack 3+ tray icons into an expandable pile"
+                                        prefKey: "trayCompactPile"
+                                        checked: Prefs.trayCompactPile
+                                        onToggled: Prefs.set("trayCompactPile", !Prefs.trayCompactPile)
+                                    }
+
+                                    ToggleRow {
+                                        divider: true
+                                        title: "Privacy Indicator"
+                                        desc: "Mic, camera & screen-share activity pill"
+                                        prefKey: "showPrivacy"
+                                        checked: Prefs.showPrivacy
+                                        onToggled: Prefs.set("showPrivacy", !Prefs.showPrivacy)
+                                    }
+
+                                    ToggleRow {
+                                        divider: true
+                                        title: "Clock Seconds"
+                                        prefKey: "clockSeconds"
+                                        checked: Prefs.clockSeconds
+                                        onToggled: Prefs.set("clockSeconds", !Prefs.clockSeconds)
+                                    }
+                                }
+                            }
+
+                            // Interactive Side-by-Side Control Center Layout Editor
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 14
+
+                                ControlCenterLayoutEditor {
+                                    id: ccLayoutEditor
+                                    width: parent.width
                                 }
                             }
 
@@ -3989,6 +3610,84 @@ PanelWindow {
                                                 fontSize: 12
                                                 onClicked: Prefs.set("workspaceCount", num)
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Workspace Overview Backend Card (Quickshell native vs Hyprspace plugin)
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 14
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 10
+
+                                    Item {
+                                        width: parent.width
+                                        height: 24
+
+                                        SectionTitle {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰕰"
+                                            title: "WORKSPACE OVERVIEW BACKEND"
+                                        }
+
+                                        Chip {
+                                            visible: !Prefs.isDefault("overviewBackend")
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰑐"
+                                            chipHeight: 24
+                                            padX: 7
+                                            onClicked: Prefs.resetKey("overviewBackend")
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: "Controls Super + Shift + Tab and the bar Workspaces pill. Super + Alt + Tab always toggles Hyprspace directly."
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        color: Theme.subtext
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Tabs {
+                                        width: parent.width
+                                        height: 32
+                                        currentId: Prefs.overviewBackend
+                                        tabs: [
+                                            { id: "quickshell", label: "Quickshell", icon: "󰕰" },
+                                            { id: "hyprspace",  label: "Hyprspace",  icon: "󰖯" }
+                                        ]
+                                        onSelected: (id) => Prefs.set("overviewBackend", id)
+                                    }
+
+                                    Row {
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: HyprService.hyprspaceLoaded ? "󰄬" : "󰀦"
+                                            size: 13
+                                            color: HyprService.hyprspaceLoaded ? Theme.accent : Theme.subtext
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.max(40, parent.width - 22)
+                                            text: HyprService.hyprspaceLoaded
+                                                ? "Hyprspace active · Theme synced (paused in Game Mode)"
+                                                : "Hyprspace not loaded · Falling back to Quickshell"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            color: HyprService.hyprspaceLoaded ? Theme.inkMuted : Theme.subtext
+                                            elide: Text.ElideRight
                                         }
                                     }
                                 }
@@ -5391,52 +5090,72 @@ PanelWindow {
                                         }
                                     }
 
-                                    ToggleRow {
-                                        title: "Screen Recording Sounds"
-                                        desc: "Plays distinct tones when screen recording starts and stops"
-                                        prefKey: "soundRec"
-                                        checked: Prefs.soundRec
-                                        onToggled: Prefs.set("soundRec", !Prefs.soundRec)
+                                    // Collapsible Granular Per-Event Sound Effects
+                                    CollapsibleHeader {
+                                        icon: "󰕾"
+                                        title: "Event Sound Effects"
+                                        summary: {
+                                            const activeCount = (Prefs.soundRec ? 1 : 0) + (Prefs.soundScreenshot ? 1 : 0)
+                                                + (Prefs.soundMic ? 1 : 0) + (Prefs.soundBluetooth ? 1 : 0) + (Prefs.soundCapsLock ? 1 : 0);
+                                            return activeCount + " / 5 active";
+                                        }
+                                        expanded: win.soundEventsExpanded
+                                        onToggled: win.soundEventsExpanded = !win.soundEventsExpanded
                                     }
 
-                                    ToggleRow {
-                                        title: "Screenshot Capture Sound"
-                                        desc: "Subtle shutter click when saving or copying a screenshot"
-                                        prefKey: "soundScreenshot"
-                                        checked: Prefs.soundScreenshot
-                                        onToggled: Prefs.set("soundScreenshot", !Prefs.soundScreenshot)
-                                    }
+                                    Column {
+                                        visible: win.soundEventsExpanded
+                                        width: parent.width
+                                        spacing: 10
 
-                                    ToggleRow {
-                                        title: "Microphone Mute / Unmute"
-                                        desc: "Subtle feedback tone when toggling microphone mute"
-                                        prefKey: "soundMic"
-                                        checked: Prefs.soundMic
-                                        onToggled: Prefs.set("soundMic", !Prefs.soundMic)
-                                    }
+                                        ToggleRow {
+                                            title: "Screen Recording"
+                                            prefKey: "soundRec"
+                                            checked: Prefs.soundRec
+                                            onToggled: Prefs.set("soundRec", !Prefs.soundRec)
+                                        }
 
-                                    ToggleRow {
-                                        title: "Bluetooth Connect / Disconnect"
-                                        desc: "Subtle chime when a Bluetooth device connects or disconnects"
-                                        prefKey: "soundBluetooth"
-                                        checked: Prefs.soundBluetooth
-                                        onToggled: Prefs.set("soundBluetooth", !Prefs.soundBluetooth)
-                                    }
+                                        ToggleRow {
+                                            divider: true
+                                            title: "Screenshot Capture"
+                                            prefKey: "soundScreenshot"
+                                            checked: Prefs.soundScreenshot
+                                            onToggled: Prefs.set("soundScreenshot", !Prefs.soundScreenshot)
+                                        }
 
-                                    ToggleRow {
-                                        title: "Caps Lock Toggle"
-                                        desc: "Event-driven soft click on Caps Lock key press (zero polling)"
-                                        prefKey: "soundCapsLock"
-                                        checked: Prefs.soundCapsLock
-                                        onToggled: Prefs.set("soundCapsLock", !Prefs.soundCapsLock)
-                                    }
+                                        ToggleRow {
+                                            divider: true
+                                            title: "Microphone Mute / Unmute"
+                                            prefKey: "soundMic"
+                                            checked: Prefs.soundMic
+                                            onToggled: Prefs.set("soundMic", !Prefs.soundMic)
+                                        }
 
-                                    Row {
-                                        spacing: 8
-                                        Chip { icon: "󰂚"; label: "Preview Tone"; onClicked: SoundService.preview("notify") }
-                                        Chip { icon: "󰹑"; label: "Test Shot";    onClicked: SoundService.preview("screenshot") }
-                                        Chip { icon: "󰍬"; label: "Test Mic";     onClicked: SoundService.preview("mic") }
-                                        Chip { icon: "󰑋"; label: "Test Rec";     onClicked: SoundService.preview("rec-start") }
+                                        ToggleRow {
+                                            divider: true
+                                            title: "Bluetooth Connect / Disconnect"
+                                            prefKey: "soundBluetooth"
+                                            checked: Prefs.soundBluetooth
+                                            onToggled: Prefs.set("soundBluetooth", !Prefs.soundBluetooth)
+                                        }
+
+                                        ToggleRow {
+                                            divider: true
+                                            title: "Caps Lock Toggle"
+                                            prefKey: "soundCapsLock"
+                                            checked: Prefs.soundCapsLock
+                                            onToggled: Prefs.set("soundCapsLock", !Prefs.soundCapsLock)
+                                        }
+
+                                        RowDivider {}
+
+                                        Row {
+                                            spacing: 8
+                                            Chip { icon: "󰂚"; label: "Preview Tone"; onClicked: SoundService.preview("notify") }
+                                            Chip { icon: "󰹑"; label: "Test Shot";    onClicked: SoundService.preview("screenshot") }
+                                            Chip { icon: "󰍬"; label: "Test Mic";     onClicked: SoundService.preview("mic") }
+                                            Chip { icon: "󰑋"; label: "Test Rec";     onClicked: SoundService.preview("rec-start") }
+                                        }
                                     }
                                 }
                             }
@@ -5855,97 +5574,134 @@ PanelWindow {
                                 }
                             }
 
-                            // Card 5: System Health Check (on-demand verification of essential daemons & binaries)
+                            // Card 5: Collapsible System Health Check (collapsed by default with live summary)
                             Card {
                                 width: parent.width
                                 padX: 14
-                                padY: 14
+                                padY: 10
 
                                 Column {
                                     width: parent.width
                                     spacing: 10
 
-                                    Item {
-                                        width: parent.width
-                                        height: 24
-
-                                        SectionTitle {
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            icon: "󰓅"
-                                            title: "SYSTEM HEALTH CHECK"
+                                    CollapsibleHeader {
+                                        topDivider: false
+                                        icon: "󰓅"
+                                        title: "System Health Check"
+                                        summary: {
+                                            if (win.healthChecking)
+                                                return "Checking...";
+                                            const list = win.healthChecks || [];
+                                            if (list.length === 0)
+                                                return "Click to inspect";
+                                            let okCount = 0;
+                                            for (let i = 0; i < list.length; i++) {
+                                                if (list[i] && list[i].ok)
+                                                    okCount += 1;
+                                            }
+                                            return okCount === list.length
+                                                ? ("All " + list.length + " healthy")
+                                                : (okCount + " / " + list.length + " healthy");
                                         }
-
-                                        Chip {
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            icon: "󰑐"
-                                            label: win.healthChecking ? "Checking..." : "Re-check"
-                                            active: win.healthChecking
-                                            chipHeight: 24
-                                            padX: 9
-                                            fontSize: 11
-                                            onClicked: win.runHealthCheck()
+                                        expanded: win.healthCheckExpanded
+                                        onToggled: {
+                                            win.healthCheckExpanded = !win.healthCheckExpanded;
+                                            if (win.healthCheckExpanded && (!win.healthChecks || win.healthChecks.length === 0))
+                                                win.runHealthCheck();
                                         }
                                     }
 
-                                    Grid {
+                                    Column {
+                                        visible: win.healthCheckExpanded
                                         width: parent.width
-                                        columns: 4
-                                        columnSpacing: 8
-                                        rowSpacing: 8
+                                        spacing: 10
 
-                                        readonly property int cellW: Math.floor((width - 24) / 4)
+                                        RowDivider {}
 
-                                        Repeater {
-                                            model: win.healthChecks
+                                        Item {
+                                            width: parent.width
+                                            height: 24
 
-                                            Rectangle {
-                                                required property var modelData
-                                                width: parent.cellW
-                                                height: 44
-                                                radius: Theme.radiusSm
-                                                color: Theme.alpha(Theme.surfaceLow, 0.85)
-                                                border.width: 1
-                                                border.color: modelData.ok ? Theme.alpha(Theme.success, 0.45) : Theme.alpha(Theme.error, 0.55)
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Essential daemons & binaries"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fs(11)
+                                                color: Theme.subtext
+                                            }
 
-                                                Column {
-                                                    anchors.centerIn: parent
-                                                    width: parent.width - 14
-                                                    spacing: 2
+                                            Chip {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                icon: "󰑐"
+                                                label: win.healthChecking ? "Checking..." : "Re-check"
+                                                active: win.healthChecking
+                                                chipHeight: 24
+                                                padX: 9
+                                                fontSize: 11
+                                                onClicked: win.runHealthCheck()
+                                            }
+                                        }
 
-                                                    Row {
-                                                        width: parent.width
-                                                        spacing: 5
+                                        Grid {
+                                            width: parent.width
+                                            columns: 4
+                                            columnSpacing: 8
+                                            rowSpacing: 8
 
-                                                        Rectangle {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            width: 7
-                                                            height: 7
-                                                            radius: 4
-                                                            color: modelData.ok ? Theme.success : Theme.error
+                                            readonly property int cellW: Math.floor((width - 24) / 4)
+
+                                            Repeater {
+                                                model: win.healthChecks
+
+                                                Rectangle {
+                                                    required property var modelData
+                                                    width: parent.cellW
+                                                    height: 44
+                                                    radius: Theme.radiusSm
+                                                    color: Theme.alpha(Theme.surfaceLow, 0.72)
+                                                    border.width: 1
+                                                    border.color: modelData.ok ? Theme.alpha(Theme.success, 0.38) : Theme.alpha(Theme.error, 0.50)
+
+                                                    Column {
+                                                        anchors.centerIn: parent
+                                                        width: parent.width - 14
+                                                        spacing: 2
+
+                                                        Row {
+                                                            width: parent.width
+                                                            spacing: 5
+
+                                                            Rectangle {
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: 7
+                                                                height: 7
+                                                                radius: 4
+                                                                color: modelData.ok ? Theme.success : Theme.error
+                                                            }
+
+                                                            Text {
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: parent.width - 12
+                                                                text: modelData.name
+                                                                font.family: Theme.fontFamily
+                                                                font.pixelSize: 11
+                                                                font.weight: Font.Bold
+                                                                color: Theme.text
+                                                                elide: Text.ElideRight
+                                                            }
                                                         }
 
                                                         Text {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            width: parent.width - 12
-                                                            text: modelData.name
+                                                            width: parent.width
+                                                            text: modelData.detail
                                                             font.family: Theme.fontFamily
-                                                            font.pixelSize: 11
-                                                            font.weight: Font.Bold
-                                                            color: Theme.text
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.Medium
+                                                            color: modelData.ok ? Theme.success : Theme.error
                                                             elide: Text.ElideRight
                                                         }
-                                                    }
-
-                                                    Text {
-                                                        width: parent.width
-                                                        text: modelData.detail
-                                                        font.family: Theme.fontFamily
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.Medium
-                                                        color: modelData.ok ? Theme.success : Theme.error
-                                                        elide: Text.ElideRight
                                                     }
                                                 }
                                             }
