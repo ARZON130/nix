@@ -34,6 +34,36 @@ PanelWindow {
 
     property bool _shown: false
     property bool _revealed: false
+    property bool kbNavActive: false
+    property int editingDockSlot: -1
+
+    readonly property var dockSlotAppOptions: [
+        { id: "",                       label: "Empty (Reserved)", icon: "󰇘" },
+        { id: "steam",                  label: "Steam",            icon: "󰓓" },
+        { id: "vesktop",                label: "Vesktop",          icon: "󰙯" },
+        { id: "firefox",                label: "Firefox",          icon: "󰈹" },
+        { id: "alacritty",              label: "Alacritty",        icon: "" },
+        { id: "org.gnome.nautilus",     label: "Files (Nautilus)", icon: "󰉋" },
+        { id: "org.kde.kdeconnect.app", label: "KDE Connect",      icon: "󰄜" }
+    ]
+
+    function dockSlotMeta(rawVal) {
+        const s = String(rawVal || "").trim();
+        if (!s)
+            return { icon: "󰇘", label: "Empty (Reserved)", isEmpty: true, isCustom: false, customText: "" };
+        for (let i = 0; i < win.dockSlotAppOptions.length; i++) {
+            if (win.dockSlotAppOptions[i].id === s)
+                return { icon: win.dockSlotAppOptions[i].icon, label: win.dockSlotAppOptions[i].label, isEmpty: false, isCustom: false, customText: "" };
+        }
+        if (s.indexOf("custom:") === 0) {
+            const payload = s.slice(7);
+            const sep = payload.indexOf("|");
+            const cls = (sep >= 0 ? payload.slice(0, sep) : payload).trim();
+            const cmd = (sep >= 0 ? payload.slice(sep + 1) : payload).trim();
+            return { icon: "󰏫", label: "Custom · " + (cls || cmd), isEmpty: false, isCustom: true, customText: cls + " | " + cmd };
+        }
+        return { icon: "󰣆", label: s, isEmpty: false, isCustom: true, customText: s + " | " + s };
+    }
 
     signal openDrawer(string mode)
     signal openOverview()
@@ -92,14 +122,14 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󱐋",
             label: "Motion & Launcher",
-            keywords: "motion animation speed duration jiggle bounce overshoot spring snappy expressive slow test launcher experience bottom morph centered palette rofi dock pill visibility smart hover edge auto hide always visible lock screen blur media pill overview"
+            keywords: "motion animation speed duration jiggle bounce overshoot spring snappy expressive slow test launcher experience bottom morph centered palette rofi dock pill visibility smart hover edge auto hide always visible slots workspace steam vesktop firefox alacritty nautilus kdeconnect huion custom keyboard shortcut badges lock screen blur media pill overview"
         },
         {
             id: "bar",
             group: "LOOK & FEEL",
             icon: "󰕮",
             label: "Top Bar",
-            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth night light dnd huion awake game mode"
+            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth tailscale vpn taildrop night light dnd huion awake game mode"
         },
         {
             id: "widgets",
@@ -120,7 +150,7 @@ PanelWindow {
             group: "SYSTEM",
             icon: "󰕾",
             label: "Devices & Performance",
-            keywords: "audio boost 150 sinks output mixer music huion kamvas drawing tablet extend mirror rotation pen kde connect drop zone phone clipboard ring silent transfer privacy game mode performance fullscreen auto pause keep awake health check doctor maintenance snapshot restore config folder reset"
+            keywords: "audio boost 150 sinks output mixer music huion kamvas drawing tablet extend mirror rotation pen kde connect tailscale vpn taildrop phone share backend drop zone clipboard ring silent transfer privacy game mode performance fullscreen auto pause keep awake health check doctor maintenance snapshot restore config folder reset"
         },
         {
             id: "keybinds",
@@ -326,6 +356,7 @@ PanelWindow {
         case "nightlight": return { icon: "󰖔", label: "Night Light", desc: "Warm color temperature filter (hyprsunset)" };
         case "dnd":        return { icon: "󰂛", label: "Do Not Disturb", desc: "Silence notification popups and tones" };
         case "huion":      return { icon: "󰏫", label: "Huion / Drawing Mode", desc: "Toggle Drawing Mode and tablet settings" };
+        case "tailscale":  return { icon: "󰖂", label: "Tailscale VPN", desc: "Toggle Tailscale VPN and open Taildrop peers subpage" };
         case "awake":      return { icon: "󰅶", label: "Keep Awake", desc: "Inhibit idle screen lock and DPMS" };
         case "gamemode":   return { icon: "󰊗", label: "Game Mode", desc: "Pause animations and visual effects for 180Hz" };
         default:           return { icon: "󰕮", label: String(tileId || ""), desc: "" };
@@ -418,6 +449,10 @@ PanelWindow {
             if (low.indexOf("cwdlaunch files") !== -1 || low.indexOf("cwd-launch.sh files") !== -1) return { cat: "Applications", desc: "Open Files in Active CWD (Nautilus)" };
             if (low.indexOf("winopacity opaque") !== -1 || low.indexOf("window-opacity-toggle.sh opaque") !== -1) return { cat: "Windows & Layout", desc: "Toggle Forced Solid Opaque Window" };
             if (low.indexOf("winopacity") !== -1 || low.indexOf("window-opacity-toggle") !== -1) return { cat: "Windows & Layout", desc: "Toggle Focused Window Translucency" };
+            if (low.indexOf("docklaunch") !== -1 || low.indexOf("dock-launch") !== -1) {
+                const dm = low.match(/([1-9])\s*$/);
+                return { cat: "Applications", desc: "Dock Pinned App #" + (dm ? dm[1] : "") + " (Launch or Focus)" };
+            }
             if (low.indexOf("launchfocus --new") !== -1 && low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Open New Firefox Window" };
             if (low.indexOf("launchfocus") !== -1 && low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch or Focus Firefox" };
             if (low.indexOf("launchfocus") !== -1 && low.indexOf("nautilus") !== -1) return { cat: "Applications", desc: "Launch or Focus Files (Nautilus)" };
@@ -584,9 +619,48 @@ PanelWindow {
         fontListProc.running = true;
     }
 
+    function stepNavTab(delta) {
+        const list = win.filteredNav || [];
+        if (list.length <= 0)
+            return;
+        let idx = -1;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id === win.page) {
+                idx = i;
+                break;
+            }
+        }
+        const next = idx < 0 ? 0 : ((idx + delta + list.length) % list.length);
+        win.page = list[next].id;
+    }
+
+    function handleHubEscape() {
+        if (hubSearch.activeFocus) {
+            if (hubSearch.text !== "") {
+                hubSearch.text = "";
+                win.searchQuery = "";
+                return;
+            }
+            hubKeyScope.forceActiveFocus();
+            return;
+        }
+        if (win.activeFocusItem && win.activeFocusItem !== hubKeyScope
+            && typeof win.activeFocusItem.selectAll === "function") {
+            hubKeyScope.forceActiveFocus();
+            return;
+        }
+        if (win.searchQuery !== "") {
+            win.searchQuery = "";
+            hubSearch.text = "";
+            return;
+        }
+        win.open = false;
+    }
+
     function _syncOpenState() {
         if (win.open) {
             closeTimer.stop();
+            win.kbNavActive = false;
             if (!win._shown) {
                 win._revealed = false;
                 win._shown = true;
@@ -594,6 +668,10 @@ PanelWindow {
             } else {
                 win._revealed = true;
             }
+            Qt.callLater(function() {
+                if (win.open)
+                    hubKeyScope.forceActiveFocus();
+            });
             if (win.page === "appearance") {
                 win.loadFonts(false);
             } else if (win.page === "devices") {
@@ -861,7 +939,46 @@ PanelWindow {
     Shortcut {
         sequence: "Escape"
         enabled: win.open
-        onActivated: win.open = false
+        onActivated: win.handleHubEscape()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: win.open
+        onActivated: {
+            hubSearch.forceActiveFocus();
+            hubSearch.selectAll();
+        }
+    }
+
+    Item {
+        id: hubKeyScope
+        focus: win.open
+        Keys.onPressed: (ev) => {
+            if (!win.open)
+                return;
+            if (ev.key === Qt.Key_Slash) {
+                hubSearch.forceActiveFocus();
+                hubSearch.selectAll();
+                ev.accepted = true;
+            } else if (ev.key === Qt.Key_Escape) {
+                win.handleHubEscape();
+                ev.accepted = true;
+            } else if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+                win.kbNavActive = true;
+                win.stepNavTab(1);
+                ev.accepted = true;
+            } else if (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+                win.kbNavActive = true;
+                win.stepNavTab(-1);
+                ev.accepted = true;
+            }
+        }
+    }
+
+    HoverHandler {
+        enabled: win.open && win.kbNavActive
+        onPointChanged: win.kbNavActive = false
     }
 
     // Clicking outside the modal frame inside shadow overhang closes the Hub
@@ -1373,10 +1490,27 @@ PanelWindow {
                                         if (win.filteredNav.length > 0 && win.filteredNav.every((x) => x.id !== win.page))
                                             win.page = win.filteredNav[0].id;
                                     }
+                                    Keys.onPressed: (ev) => {
+                                        if (ev.key === Qt.Key_Escape) {
+                                            win.handleHubEscape();
+                                            ev.accepted = true;
+                                        } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
+                                            hubKeyScope.forceActiveFocus();
+                                            ev.accepted = true;
+                                        } else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab) {
+                                            win.kbNavActive = true;
+                                            win.stepNavTab(1);
+                                            ev.accepted = true;
+                                        } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_Backtab) {
+                                            win.kbNavActive = true;
+                                            win.stepNavTab(-1);
+                                            ev.accepted = true;
+                                        }
+                                    }
 
                                     Text {
                                         visible: hubSearch.text === ""
-                                        text: "Search settings..."
+                                        text: "Search settings... (/)"
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 12
                                         color: Theme.subtext
@@ -1420,8 +1554,8 @@ PanelWindow {
                                     height: 36
                                     radius: Theme.radiusSm
                                     color: Theme.accentTint
-                                    border.width: 1
-                                    border.color: Theme.accentBorder
+                                    border.width: win.kbNavActive ? 2 : 1
+                                    border.color: win.kbNavActive ? Theme.accent : Theme.accentBorder
                                     z: 0
 
                                     // Left accent bar inside gliding highlight
@@ -2975,6 +3109,317 @@ PanelWindow {
                                                 { id: "always", label: "Always Visible",     icon: "󰈈" }
                                             ]
                                             onSelected: (m) => Prefs.set("dockPillMode", m)
+                                        }
+
+                                        ToggleRow {
+                                            title: "Dock Shortcut Badges (1–9)"
+                                            desc: "Show discreet 1–9 key badges on pinned dock icons for Super + Alt + 1..9"
+                                            prefKey: "dockShortcutBadges"
+                                            checked: Prefs.dockShortcutBadges
+                                            onToggled: Prefs.set("dockShortcutBadges", !Prefs.dockShortcutBadges)
+                                        }
+                                    }
+
+                                    // Workspace-aligned Dock App Slots (1-9)
+                                    Column {
+                                        width: parent.width
+                                        spacing: 8
+
+                                        ToggleRow {
+                                            title: "Open App on Matching Workspace"
+                                            desc: "Switch to workspace N before launching an unopened app from slot N"
+                                            prefKey: "dockLaunchOnWorkspace"
+                                            checked: Prefs.dockLaunchOnWorkspace
+                                            onToggled: Prefs.set("dockLaunchOnWorkspace", !Prefs.dockLaunchOnWorkspace)
+                                        }
+
+                                        Item {
+                                            width: parent.width
+                                            height: 26
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Workspace & Dock App Slots (1–9)"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fs(12)
+                                                font.weight: Font.Bold
+                                                color: Theme.text
+                                            }
+
+                                            Chip {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                icon: "󰑐"
+                                                label: "Reset Default Slots"
+                                                fontSize: 10
+                                                iconSize: 11
+                                                chipHeight: 24
+                                                padX: 8
+                                                onClicked: {
+                                                    Prefs.resetDockSlots();
+                                                    win.editingDockSlot = -1;
+                                                }
+                                            }
+                                        }
+
+                                        Column {
+                                            width: parent.width
+                                            spacing: 5
+
+                                            Repeater {
+                                                model: 9
+
+                                                Rectangle {
+                                                    id: slotBox
+                                                    required property int index
+                                                    readonly property string slotVal: (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > index)
+                                                        ? String(Prefs.dockPinnedIds[index] || "") : ""
+                                                    readonly property var meta: win.dockSlotMeta(slotBox.slotVal)
+                                                    readonly property bool expanded: win.editingDockSlot === index
+
+                                                    width: parent.width
+                                                    height: slotCol.implicitHeight + 10
+                                                    radius: Theme.radiusSm
+                                                    color: slotBox.expanded
+                                                        ? Theme.alpha(Theme.surfaceContainer, 0.92)
+                                                        : Theme.alpha(Theme.surfaceLow, 0.72)
+                                                    border.width: 1
+                                                    border.color: slotBox.expanded ? Theme.accentBorder : Theme.borderSoft
+
+                                                    Column {
+                                                        id: slotCol
+                                                        anchors.left: parent.left
+                                                        anchors.right: parent.right
+                                                        anchors.top: parent.top
+                                                        anchors.margins: 5
+                                                        spacing: 8
+
+                                                        Item {
+                                                            width: parent.width
+                                                            height: 28
+
+                                                            // Keybind badge: Super + Alt + N
+                                                            Rectangle {
+                                                                id: keyBadge
+                                                                anchors.left: parent.left
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: 104
+                                                                height: 24
+                                                                radius: Theme.radiusSm
+                                                                color: slotBox.meta.isEmpty ? Theme.alpha(Theme.surfaceHighest, 0.45) : Theme.accentTint
+                                                                border.width: 1
+                                                                border.color: slotBox.meta.isEmpty ? Theme.borderSoft : Theme.accentBorder
+
+                                                                Text {
+                                                                    anchors.centerIn: parent
+                                                                    text: "Super + Alt + " + (slotBox.index + 1)
+                                                                    font.family: Theme.fontMono
+                                                                    font.pixelSize: 10
+                                                                    font.weight: Font.Bold
+                                                                    color: slotBox.meta.isEmpty ? Theme.subtext : Theme.accent
+                                                                }
+                                                            }
+
+                                                            // App selector trigger
+                                                            Rectangle {
+                                                                anchors.left: keyBadge.right
+                                                                anchors.leftMargin: 8
+                                                                anchors.right: slotActions.left
+                                                                anchors.rightMargin: 8
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                height: 26
+                                                                radius: Theme.radiusSm
+                                                                color: slotSelMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHigh, 0.55)
+                                                                border.width: 1
+                                                                border.color: slotBox.expanded ? Theme.accent : Theme.borderSoft
+
+                                                                Row {
+                                                                    anchors.fill: parent
+                                                                    anchors.leftMargin: 8
+                                                                    anchors.rightMargin: 8
+                                                                    spacing: 7
+
+                                                                    Icon {
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        text: slotBox.meta.icon
+                                                                        size: 13
+                                                                        color: slotBox.meta.isEmpty ? Theme.subtext : Theme.accent
+                                                                    }
+
+                                                                    Text {
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        width: parent.width - 36
+                                                                        text: slotBox.meta.label
+                                                                        font.family: Theme.fontFamily
+                                                                        font.pixelSize: Theme.fs(11)
+                                                                        font.weight: slotBox.meta.isEmpty ? Font.Normal : Font.DemiBold
+                                                                        color: slotBox.meta.isEmpty ? Theme.subtext : Theme.text
+                                                                        elide: Text.ElideRight
+                                                                    }
+
+                                                                    Icon {
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        text: slotBox.expanded ? "󰅃" : "󰅀"
+                                                                        size: 12
+                                                                        color: Theme.subtext
+                                                                    }
+                                                                }
+
+                                                                MouseArea {
+                                                                    id: slotSelMa
+                                                                    anchors.fill: parent
+                                                                    hoverEnabled: true
+                                                                    cursorShape: Qt.PointingHandCursor
+                                                                    onClicked: win.editingDockSlot = slotBox.expanded ? -1 : slotBox.index
+                                                                }
+                                                            }
+
+                                                            // Move Up / Move Down / Clear buttons
+                                                            Row {
+                                                                id: slotActions
+                                                                anchors.right: parent.right
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                spacing: 4
+
+                                                                Chip {
+                                                                    icon: "󰅃"
+                                                                    iconSize: 11
+                                                                    chipHeight: 24
+                                                                    padX: 6
+                                                                    opacity: slotBox.index > 0 ? 1.0 : 0.35
+                                                                    onClicked: {
+                                                                        if (slotBox.index > 0) {
+                                                                            Prefs.swapDockSlots(slotBox.index, slotBox.index - 1);
+                                                                            if (win.editingDockSlot === slotBox.index)
+                                                                                win.editingDockSlot = slotBox.index - 1;
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                Chip {
+                                                                    icon: "󰅀"
+                                                                    iconSize: 11
+                                                                    chipHeight: 24
+                                                                    padX: 6
+                                                                    opacity: slotBox.index < 8 ? 1.0 : 0.35
+                                                                    onClicked: {
+                                                                        if (slotBox.index < 8) {
+                                                                            Prefs.swapDockSlots(slotBox.index, slotBox.index + 1);
+                                                                            if (win.editingDockSlot === slotBox.index)
+                                                                                win.editingDockSlot = slotBox.index + 1;
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                Chip {
+                                                                    icon: "󰅖"
+                                                                    iconSize: 11
+                                                                    chipHeight: 24
+                                                                    padX: 6
+                                                                    danger: !slotBox.meta.isEmpty
+                                                                    opacity: slotBox.meta.isEmpty ? 0.35 : 1.0
+                                                                    onClicked: {
+                                                                        if (!slotBox.meta.isEmpty)
+                                                                            Prefs.clearDockSlot(slotBox.index);
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Expandable inline selector: Known apps + Custom (class | command)
+                                                        Column {
+                                                            visible: slotBox.expanded
+                                                            width: parent.width
+                                                            spacing: 7
+                                                            leftPadding: 4
+                                                            rightPadding: 4
+                                                            bottomPadding: 2
+
+                                                            Flow {
+                                                                width: parent.width - 8
+                                                                spacing: 6
+
+                                                                Repeater {
+                                                                    model: win.dockSlotAppOptions
+
+                                                                    Chip {
+                                                                        required property var modelData
+                                                                        icon: modelData.icon
+                                                                        label: modelData.label
+                                                                        active: slotBox.slotVal === modelData.id
+                                                                        fontSize: 10
+                                                                        iconSize: 11
+                                                                        chipHeight: 24
+                                                                        padX: 8
+                                                                        onClicked: {
+                                                                            Prefs.setDockSlot(slotBox.index, modelData.id);
+                                                                            win.editingDockSlot = -1;
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            Row {
+                                                                width: parent.width - 8
+                                                                spacing: 6
+
+                                                                Rectangle {
+                                                                    width: parent.width - 74
+                                                                    height: 28
+                                                                    radius: Theme.radiusSm
+                                                                    color: Theme.surfaceLow
+                                                                    border.width: 1
+                                                                    border.color: customSlotInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                                                    TextInput {
+                                                                        id: customSlotInput
+                                                                        anchors.fill: parent
+                                                                        anchors.leftMargin: 8
+                                                                        anchors.rightMargin: 8
+                                                                        verticalAlignment: Text.AlignVCenter
+                                                                        font.family: Theme.fontMono
+                                                                        font.pixelSize: 11
+                                                                        color: Theme.text
+                                                                        clip: true
+                                                                        text: slotBox.meta.isCustom ? slotBox.meta.customText : ""
+
+                                                                        Text {
+                                                                            visible: customSlotInput.text === ""
+                                                                            anchors.verticalCenter: parent.verticalCenter
+                                                                            text: "Custom: class | command (e.g. krita | krita)"
+                                                                            font.family: Theme.fontMono
+                                                                            font.pixelSize: 10
+                                                                            color: Theme.subtext
+                                                                            elide: Text.ElideRight
+                                                                            width: parent.width
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                Chip {
+                                                                    width: 68
+                                                                    icon: "󰄬"
+                                                                    label: "Set"
+                                                                    active: customSlotInput.text.trim() !== ""
+                                                                    fontSize: 10
+                                                                    iconSize: 11
+                                                                    chipHeight: 28
+                                                                    padX: 8
+                                                                    onClicked: {
+                                                                        const raw = customSlotInput.text.trim();
+                                                                        if (!raw)
+                                                                            return;
+                                                                        const val = raw.indexOf("custom:") === 0 ? raw : ("custom:" + raw);
+                                                                        Prefs.setDockSlot(slotBox.index, val);
+                                                                        win.editingDockSlot = -1;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
 
@@ -5223,6 +5668,121 @@ PanelWindow {
                                         prefKey: "kdeSilentTransfer"
                                         checked: Prefs.kdeSilentTransfer
                                         onToggled: Prefs.set("kdeSilentTransfer", !Prefs.kdeSilentTransfer)
+                                    }
+
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Phone Share Backend (Screenshots, Nautilus & Super + Shift + P)"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fs(12)
+                                            font.weight: Font.DemiBold
+                                            color: Theme.text
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: Prefs.phoneShareBackend
+                                            tabs: [
+                                                { id: "kdeconnect", label: "KDE Connect", icon: "󰄜" },
+                                                { id: "taildrop",   label: "Taildrop",    icon: "󰖂" }
+                                            ]
+                                            onSelected: (b) => {
+                                                Prefs.set("phoneShareBackend", b);
+                                                if (b === "taildrop")
+                                                    TailscaleService.refresh();
+                                            }
+                                        }
+                                    }
+
+                                    Column {
+                                        visible: Prefs.phoneShareBackend === "taildrop"
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Default Taildrop Peer (optional · leave blank for first online peer)"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fs(11)
+                                            color: Theme.subtext
+                                        }
+
+                                        Row {
+                                            width: parent.width
+                                            spacing: 8
+
+                                            Rectangle {
+                                                width: parent.width - 78
+                                                height: 30
+                                                radius: Theme.radiusSm
+                                                color: Theme.surfaceLow
+                                                border.width: 1
+                                                border.color: tdPeerInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                                TextInput {
+                                                    id: tdPeerInput
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 9
+                                                    anchors.rightMargin: 9
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: 11
+                                                    color: Theme.text
+                                                    clip: true
+                                                    text: Prefs.taildropDefaultPeer
+
+                                                    Text {
+                                                        visible: tdPeerInput.text === ""
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: TailscaleService.firstOnlinePeerTarget !== ""
+                                                            ? ("Auto (" + TailscaleService.firstOnlinePeerTarget + ")")
+                                                            : "e.g. phone-hostname"
+                                                        font.family: Theme.fontMono
+                                                        font.pixelSize: 11
+                                                        color: Theme.subtext
+                                                    }
+                                                }
+                                            }
+
+                                            Chip {
+                                                width: 70
+                                                icon: "󰄬"
+                                                label: "Save"
+                                                active: true
+                                                fontSize: 11
+                                                chipHeight: 30
+                                                padX: 8
+                                                onClicked: Prefs.set("taildropDefaultPeer", tdPeerInput.text.trim())
+                                            }
+                                        }
+
+                                        Flow {
+                                            visible: TailscaleService.peers.length > 0
+                                            width: parent.width
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: TailscaleService.peers
+
+                                                Chip {
+                                                    required property var modelData
+                                                    icon: (modelData.os === "android" || modelData.os === "ios") ? "󰄜" : "󰌢"
+                                                    label: modelData.target || modelData.name
+                                                    active: Prefs.taildropDefaultPeer === modelData.target
+                                                    fontSize: 10
+                                                    iconSize: 11
+                                                    chipHeight: 24
+                                                    padX: 8
+                                                    onClicked: {
+                                                        Prefs.set("taildropDefaultPeer", modelData.target);
+                                                        tdPeerInput.text = modelData.target;
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
 
                                     Row {

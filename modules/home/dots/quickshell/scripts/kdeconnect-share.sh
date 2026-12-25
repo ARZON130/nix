@@ -17,12 +17,74 @@ notify() {
   notify-send -u "$urgency" -h boolean:transient:true -a "Phone Share" "$title" "$body" 2>/dev/null || true
 }
 
-# Read Silent File Transfers preference (defaults to true for discreet path-free feedback)
+# Read Silent Transfers & Phone Share Backend preferences (kdeconnect | taildrop)
 SILENT_TRANSFER=true
+SHARE_BACKEND="kdeconnect"
+TAILDROP_PEER=""
 PREFS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/arzon/qs-prefs.json"
 if [ -r "$PREFS_FILE" ] && command -v jq >/dev/null 2>&1; then
   pref_val="$(jq -r 'if has("kdeSilentTransfer") then (.kdeSilentTransfer | tostring) else "true" end' "$PREFS_FILE" 2>/dev/null || echo true)"
   [ "$pref_val" = "false" ] && SILENT_TRANSFER=false
+  pref_backend="$(jq -r '.phoneShareBackend // "kdeconnect"' "$PREFS_FILE" 2>/dev/null || echo kdeconnect)"
+  [ "$pref_backend" = "taildrop" ] && SHARE_BACKEND="taildrop"
+  TAILDROP_PEER="$(jq -r '.taildropDefaultPeer // ""' "$PREFS_FILE" 2>/dev/null || true)"
+fi
+
+if [ "$SHARE_BACKEND" = "taildrop" ]; then
+  if ! command -v tailscale >/dev/null 2>&1; then
+    notify low "Taildrop" "tailscale CLI is not installed."
+    exit 1
+  fi
+
+  target_peer="$TAILDROP_PEER"
+  if [ -z "$target_peer" ] && command -v jq >/dev/null 2>&1; then
+    target_peer="$(timeout 2.5 tailscale status --json 2>/dev/null | jq -r '
+      [ (.Peer // {}) | to_entries[].value | select(.Online == true) ]
+      | .[0]
+      | ((.DNSName // "" | sub("\\.$"; "") | split(".")[0]) | select(length > 0))
+        // (.HostName | select(. != "" and . != "device-of-shared-to-user"))
+        // (.TailscaleIPs[0] // "")
+    ' 2>/dev/null || true)"
+  fi
+
+  if [ -z "$target_peer" ]; then
+    notify normal "Taildrop" "No online Tailscale peer found."
+    exit 1
+  fi
+
+  files=()
+  if [ "$#" -gt 0 ]; then
+    for arg in "$@"; do
+      [ -e "$arg" ] && files+=("$arg")
+    done
+  else
+    if ! command -v zenity >/dev/null 2>&1; then
+      notify low "Taildrop" "zenity file picker is not installed."
+      exit 1
+    fi
+    selected="$(zenity --file-selection --multiple --separator=$'\n' --title="Taildrop to ${target_peer}" 2>/dev/null || true)"
+    [ -z "$selected" ] && exit 0
+    while IFS= read -r line; do
+      [ -n "$line" ] && [ -e "$line" ] && files+=("$line")
+    done <<< "$selected"
+  fi
+
+  if [ "${#files[@]}" -eq 0 ]; then
+    notify low "Taildrop" "No valid files selected to send."
+    exit 0
+  fi
+
+  if timeout 60 tailscale file cp -- "${files[@]}" "${target_peer}:" </dev/null >/dev/null 2>&1; then
+    if [ "${#files[@]}" -eq 1 ]; then
+      notify low "Sent via Taildrop" "1 file → ${target_peer}"
+    else
+      notify low "Sent via Taildrop" "${#files[@]} files → ${target_peer}"
+    fi
+    exit 0
+  else
+    notify critical "Taildrop" "Failed to send files to ${target_peer}."
+    exit 1
+  fi
 fi
 
 if ! command -v kdeconnect-cli >/dev/null 2>&1; then

@@ -69,6 +69,8 @@ Singleton {
         launcherMode: "command-palette",
         launcherStyle: "morph",
         dockPillMode: "smart",
+        dockShortcutBadges: true,
+        dockLaunchOnWorkspace: true,
         dropZoneX: -1,
         dropZoneY: -1,
         colorMode: "wallpaper",
@@ -109,8 +111,22 @@ Singleton {
         recAudioMic: false,
         kdeBindTarget: "dropzone",
         kdeSilentTransfer: true,
+        phoneShareBackend: "kdeconnect",
+        taildropDefaultPeer: "",
         autoPauseFullscreen: true
     })
+
+    readonly property var defaultDockPinnedIds: [
+        "steam",
+        "",
+        "vesktop",
+        "firefox",
+        "alacritty",
+        "org.gnome.nautilus",
+        "org.kde.kdeconnect.app",
+        "",
+        ""
+    ]
 
     readonly property var defaultCcTiles: [
         { id: "network",    enabled: true },
@@ -119,6 +135,7 @@ Singleton {
         { id: "nightlight", enabled: true },
         { id: "dnd",        enabled: true },
         { id: "huion",      enabled: true },
+        { id: "tailscale",  enabled: true },
         { id: "awake",      enabled: false },
         { id: "gamemode",   enabled: false }
     ]
@@ -192,6 +209,19 @@ Singleton {
     property string launcherMode: "command-palette"   // "command-palette" | "dock-drawer" | "rofi"
     property string launcherStyle: "morph"            // "morph" | "centered"
     property string dockPillMode: "smart"             // "smart" | "always"
+    property bool dockShortcutBadges: true            // Discreet 1-9 shortcut badges on pinned dock icons
+    property bool dockLaunchOnWorkspace: true         // Switch to workspace N before launching unopened slot N app
+    property var dockPinnedIds: [                     // 9 configurable slots (1..9); "" = empty/reserved slot
+        "steam",
+        "",
+        "vesktop",
+        "firefox",
+        "alacritty",
+        "org.gnome.nautilus",
+        "org.kde.kdeconnect.app",
+        "",
+        ""
+    ]
     property int dropZoneX: -1                        // -1 = centered
     property int dropZoneY: -1                        // -1 = centered
     // Color scheme mode & Wallpaper Picker
@@ -223,6 +253,7 @@ Singleton {
         { id: "nightlight", enabled: true },
         { id: "dnd",        enabled: true },
         { id: "huion",      enabled: true },
+        { id: "tailscale",  enabled: true },
         { id: "awake",      enabled: false },
         { id: "gamemode",   enabled: false }
     ]
@@ -270,9 +301,11 @@ Singleton {
     property bool recAudioMic: false
     property string recDir: homeDir + "/Videos/Recordings"
 
-    // KDE Connect shortcut target & Gaming/Performance
+    // KDE Connect / Taildrop Phone Share & Gaming/Performance
     property string kdeBindTarget: "dropzone"       // "dropzone" | "controlcenter"
     property bool kdeSilentTransfer: true           // Discreet background file transfers without progress popups/paths
+    property string phoneShareBackend: "kdeconnect" // "kdeconnect" | "taildrop"
+    property string taildropDefaultPeer: ""         // Optional preferred Tailscale peer name for Taildrop
     property bool autoPauseFullscreen: true
 
     readonly property bool barIslands: root.barStyle === "islands"
@@ -426,6 +459,52 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function _normalizeDockPinnedIds(raw) {
+        const out = [];
+        if (Array.isArray(raw)) {
+            for (let i = 0; i < 9; i++) {
+                if (i < raw.length && typeof raw[i] === "string")
+                    out.push(raw[i].trim());
+                else
+                    out.push("");
+            }
+            return out;
+        }
+        return root.defaultDockPinnedIds.slice();
+    }
+
+    function setDockSlot(index, value) {
+        const idx = Math.round(index);
+        if (idx < 0 || idx >= 9)
+            return;
+        const next = root._normalizeDockPinnedIds(root.dockPinnedIds);
+        next[idx] = String(value || "").trim();
+        root.dockPinnedIds = next;
+        saveDebounce.restart();
+    }
+
+    function swapDockSlots(idxA, idxB) {
+        const a = Math.round(idxA);
+        const b = Math.round(idxB);
+        if (a < 0 || a >= 9 || b < 0 || b >= 9 || a === b)
+            return;
+        const next = root._normalizeDockPinnedIds(root.dockPinnedIds);
+        const tmp = next[a];
+        next[a] = next[b];
+        next[b] = tmp;
+        root.dockPinnedIds = next;
+        saveDebounce.restart();
+    }
+
+    function clearDockSlot(index) {
+        root.setDockSlot(index, "");
+    }
+
+    function resetDockSlots() {
+        root.dockPinnedIds = root.defaultDockPinnedIds.slice();
+        saveDebounce.restart();
+    }
+
     function setAppBoost(appKey, enabled) {
         const k = String(appKey || "").trim().toLowerCase();
         if (!k)
@@ -503,6 +582,7 @@ Singleton {
         root.wallpaperDir = root.homeDir + "/Pictures/Wallpapers";
         root.appBoostMap = ({});
         root.resetCcTiles();
+        root.resetDockSlots();
         root.resetWidgetPositions();
         root._applyHyprVisualKeywords();
         saveDebounce.restart();
@@ -565,6 +645,9 @@ Singleton {
             launcherMode: root.launcherMode,
             launcherStyle: root.launcherStyle,
             dockPillMode: root.dockPillMode,
+            dockShortcutBadges: root.dockShortcutBadges,
+            dockLaunchOnWorkspace: root.dockLaunchOnWorkspace,
+            dockPinnedIds: root.dockPinnedIds,
             dropZoneX: root.dropZoneX,
             dropZoneY: root.dropZoneY,
             colorMode: root.colorMode,
@@ -611,6 +694,8 @@ Singleton {
             recDir: root.recDir,
             kdeBindTarget: root.kdeBindTarget,
             kdeSilentTransfer: root.kdeSilentTransfer,
+            phoneShareBackend: root.phoneShareBackend,
+            taildropDefaultPeer: root.taildropDefaultPeer,
             autoPauseFullscreen: root.autoPauseFullscreen
         }, null, 2) + "\n";
     }
@@ -722,6 +807,12 @@ Singleton {
             root.dockPillMode = (obj.dockPillMode === "always") ? "always" : "smart";
         else if (obj.dockMode !== undefined)
             root.dockPillMode = (obj.dockMode === "always") ? "always" : "smart";
+        if (typeof obj.dockShortcutBadges === "boolean")
+            root.dockShortcutBadges = obj.dockShortcutBadges;
+        if (typeof obj.dockLaunchOnWorkspace === "boolean")
+            root.dockLaunchOnWorkspace = obj.dockLaunchOnWorkspace;
+        if (Array.isArray(obj.dockPinnedIds))
+            root.dockPinnedIds = root._normalizeDockPinnedIds(obj.dockPinnedIds);
         if (typeof obj.dropZoneX === "number")
             root.dropZoneX = Math.round(obj.dropZoneX);
         if (typeof obj.dropZoneY === "number")
@@ -839,6 +930,10 @@ Singleton {
             root.kdeBindTarget = obj.kdeBindTarget;
         if (typeof obj.kdeSilentTransfer === "boolean")
             root.kdeSilentTransfer = obj.kdeSilentTransfer;
+        if (obj.phoneShareBackend === "kdeconnect" || obj.phoneShareBackend === "taildrop")
+            root.phoneShareBackend = obj.phoneShareBackend;
+        if (typeof obj.taildropDefaultPeer === "string")
+            root.taildropDefaultPeer = obj.taildropDefaultPeer.trim();
         if (typeof obj.autoPauseFullscreen === "boolean")
             root.autoPauseFullscreen = obj.autoPauseFullscreen;
     }

@@ -14,6 +14,42 @@ PopupSurface {
     id: root
 
     property string activeTab: "today"   // "today" | "calendar" | "pomodoro" | "timers" | "stopwatch" | "world"
+    handleEscapeInternally: true
+
+    onPopupKeyPressed: (ev) => {
+        if (remInput.activeFocus || timerLabelInput.activeFocus || worldInput.activeFocus) {
+            if (ev.key === Qt.Key_Escape) {
+                root.focusKeyScope();
+                ev.accepted = true;
+            }
+            return;
+        }
+        if (ev.key === Qt.Key_Escape) {
+            root.closeRequested();
+            ev.accepted = true;
+            return;
+        }
+        const n = root.tabList.length;
+        if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+            root.kbNavActive = true;
+            root.activeTab = root.tabList[(root.activeTabIndex + 1) % n].id;
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            root.kbNavActive = true;
+            root.activeTab = root.tabList[(root.activeTabIndex - 1 + n) % n].id;
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Space || ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
+            if (root.activeTab === "pomodoro") {
+                root.kbNavActive = true;
+                ChronoService.pomoToggle();
+                ev.accepted = true;
+            } else if (root.activeTab === "stopwatch") {
+                root.kbNavActive = true;
+                ChronoService.swToggle();
+                ev.accepted = true;
+            }
+        }
+    }
     readonly property date now: root.open ? ClockService.secondDate : ClockService.date
     property int viewYear: now.getFullYear()
     property int viewMonth: now.getMonth()
@@ -246,8 +282,8 @@ PopupSurface {
             height: 34
             radius: Theme.radiusPill
             color: Theme.alpha(Theme.surfaceLow, 0.85)
-            border.width: 1
-            border.color: Theme.borderSoft
+            border.width: root.kbNavActive ? 2 : 1
+            border.color: root.kbNavActive ? Theme.accent : Theme.borderSoft
 
             readonly property int tabSpacing: 2
             readonly property int innerW: Math.max(60, tabStrip.width - 6)

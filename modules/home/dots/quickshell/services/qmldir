@@ -14,6 +14,7 @@ singleton NotificationService 1.0 NotificationService.qml
 singleton OsdService 1.0 OsdService.qml
 singleton PrivacyService 1.0 PrivacyService.qml
 singleton SoundService 1.0 SoundService.qml
+singleton TailscaleService 1.0 TailscaleService.qml
 singleton ThemeBridge 1.0 ThemeBridge.qml
 singleton WallpaperService 1.0 WallpaperService.qml
 singleton WeatherService 1.0 WeatherService.qml

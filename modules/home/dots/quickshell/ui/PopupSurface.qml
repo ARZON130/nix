@@ -32,9 +32,19 @@ PanelWindow {
 
     readonly property bool morphVisible: root._shown
 
+    // Keyboard-first navigation state (focus ring appears strictly during keyboard navigation)
+    property bool kbNavActive: false
+    property bool handleEscapeInternally: false
+
     default property alias content: body.data
 
     signal closeRequested()
+    signal popupKeyPressed(var event)
+
+    function focusKeyScope() {
+        if (root.open)
+            popupKeyScope.forceActiveFocus();
+    }
 
     // Internal 2-phase lifecycle: mount at collapsed pill state -> next frame expand -> collapse -> hide
     property bool _shown: false
@@ -123,24 +133,36 @@ PanelWindow {
         if (root.open) {
             closeHideTimer.stop();
             root._closing = false;
+            root.kbNavActive = false;
             if (Prefs.animSpeed === "off") {
                 openMorphTimer.stop();
                 root._shown = true;
                 root.morphOpen = true;
+                Qt.callLater(function() {
+                    if (root.open)
+                        popupKeyScope.forceActiveFocus();
+                });
             } else if (!root._shown) {
                 // Mount collapsed at exact pill shape first, then trigger spring expansion next tick
                 root.morphOpen = false;
                 root._shown = true;
                 Qt.callLater(function() {
-                    if (root.open && root._shown)
+                    if (root.open && root._shown) {
                         openMorphTimer.restart();
+                        popupKeyScope.forceActiveFocus();
+                    }
                 });
             } else {
                 openMorphTimer.stop();
                 root.morphOpen = true;
+                Qt.callLater(function() {
+                    if (root.open)
+                        popupKeyScope.forceActiveFocus();
+                });
             }
         } else {
             openMorphTimer.stop();
+            root.kbNavActive = false;
             if (root._shown) {
                 if (Prefs.animSpeed === "off") {
                     closeHideTimer.stop();
@@ -229,7 +251,7 @@ PanelWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.open
+        enabled: root.open && !root.handleEscapeInternally
         onActivated: root.closeRequested()
     }
 
@@ -460,19 +482,38 @@ PanelWindow {
             z: 4
         }
 
-        // Panel content kept at crisp target size (zero reflow jitter during morph),
-        // opacity & subtle scale synchronized cleanly to live frame openProgress.
-        Item {
-            id: body
-            width: Math.max(0, root.panelWidth - 28)
-            height: Math.max(0, root.panelHeight - 28)
-            x: Math.round((frame.width - width) / 2)
-            y: Prefs.barBottom ? Math.round(frame.height - height - 14) : 14
+        // Clear keyboard focus ring immediately whenever user switches back to pointer
+        HoverHandler {
+            enabled: root.open && root.kbNavActive
+            onPointChanged: root.kbNavActive = false
+        }
 
-            opacity: root._shown ? Math.max(0.0, Math.min(1.0, (root.openProgress - 0.14) / 0.56)) : 0.0
-            scale: 0.96 + 0.04 * root.openProgress
-            transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
-            visible: opacity > 0.01
+        // Panel content wrapped in FocusScope so unaccepted keys (like Esc from child TextInputs)
+        // bubble cleanly to popupKeyPressed and forceActiveFocus() reliably unfocuses inputs.
+        FocusScope {
+            id: popupKeyScope
+            anchors.fill: parent
+            focus: root.open
+            Keys.onPressed: (ev) => {
+                root.popupKeyPressed(ev);
+                if (!ev.accepted && ev.key === Qt.Key_Escape) {
+                    root.closeRequested();
+                    ev.accepted = true;
+                }
+            }
+
+            Item {
+                id: body
+                width: Math.max(0, root.panelWidth - 28)
+                height: Math.max(0, root.panelHeight - 28)
+                x: Math.round((frame.width - width) / 2)
+                y: Prefs.barBottom ? Math.round(frame.height - height - 14) : 14
+
+                opacity: root._shown ? Math.max(0.0, Math.min(1.0, (root.openProgress - 0.14) / 0.56)) : 0.0
+                scale: 0.96 + 0.04 * root.openProgress
+                transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
+                visible: opacity > 0.01
+            }
         }
     }
 }

@@ -6,6 +6,7 @@
     ./hardware-configuration.nix
     ../../modules/nixos/gtk-overlay.nix
     ../../modules/nixos/performance.nix
+    ../../modules/nixos/tailscale.nix
   ];
 
   # === Bootloader & Initrd ===
@@ -94,7 +95,6 @@
 
   # === Printing & Remote Access ===
   services.printing.enable = true;
-  services.tailscale.enable = true;
   services.openssh = {
     enable = true;
     settings.PasswordAuthentication = true;

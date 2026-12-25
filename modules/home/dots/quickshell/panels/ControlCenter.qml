@@ -13,8 +13,75 @@ import "../services"
 PopupSurface {
     id: root
 
-    property string page: "main"   // "main" | "network" | "bluetooth" | "huion" | "kdeconnect"
+    property string page: "main"   // "main" | "network" | "bluetooth" | "huion" | "kdeconnect" | "tailscale"
     property string wifiPromptSsid: ""
+    property int focusedTileIdx: 0
+    handleEscapeInternally: true
+
+    function triggerTileById(tileId, openSubpage) {
+        if (openSubpage && (tileId === "network" || tileId === "bluetooth" || tileId === "huion" || tileId === "tailscale")) {
+            root.page = tileId;
+            return;
+        }
+        switch (tileId) {
+        case "network":    root.page = "network"; break;
+        case "bluetooth":  root.page = "bluetooth"; break;
+        case "rec":        HardwareService.toggleRecording(); break;
+        case "nightlight": HardwareService.toggleNightLight(); break;
+        case "dnd":        HardwareService.toggleDnd(); break;
+        case "huion":      HardwareService.toggleDrawingMode(); break;
+        case "tailscale":  TailscaleService.toggle(); break;
+        case "awake":      IdleService.toggleStayAwake(true); break;
+        case "gamemode":   HardwareService.toggleGameMode(); break;
+        }
+    }
+
+    onPopupKeyPressed: (ev) => {
+        if (customDnsInput.activeFocus || wifiPwInput.activeFocus) {
+            if (ev.key === Qt.Key_Escape) {
+                root.focusKeyScope();
+                ev.accepted = true;
+            }
+            return;
+        }
+        if (ev.key === Qt.Key_Escape) {
+            if (root.page !== "main") {
+                root.page = "main";
+            } else {
+                root.closeRequested();
+            }
+            ev.accepted = true;
+            return;
+        }
+        if (root.page !== "main")
+            return;
+        const ids = tilesFlow.activeTileIds || [];
+        const n = ids.length;
+        if (n <= 0)
+            return;
+        if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+            root.kbNavActive = true;
+            root.focusedTileIdx = (root.focusedTileIdx + 1) % n;
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            root.kbNavActive = true;
+            root.focusedTileIdx = (root.focusedTileIdx - 1 + n) % n;
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+            root.kbNavActive = true;
+            root.focusedTileIdx = (root.focusedTileIdx + 2 < n) ? (root.focusedTileIdx + 2) : (root.focusedTileIdx % 2);
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+            root.kbNavActive = true;
+            root.focusedTileIdx = (root.focusedTileIdx - 2 >= 0) ? (root.focusedTileIdx - 2) : Math.min(n - 1, Math.floor((n - 1) / 2) * 2 + (root.focusedTileIdx % 2));
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_Space) {
+            root.kbNavActive = true;
+            const idx = Math.max(0, Math.min(n - 1, root.focusedTileIdx));
+            root.triggerTileById(ids[idx], !!(ev.modifiers & Qt.ShiftModifier));
+            ev.accepted = true;
+        }
+    }
 
     signal openAudioMixer()
     signal openMediaPlayer()
@@ -51,9 +118,24 @@ PopupSurface {
         return h + shown * 58 + Math.max(0, shown - 1) * 6 + 6;
     }
 
+    readonly property int tsContentHeight: {
+        let h = 34 + 10 + 114 + 10; // header + status/actions card + spacings
+        if (TailscaleService.statusMsg !== "")
+            h += 22;
+        const peers = TailscaleService.peers || [];
+        if (peers.length === 0)
+            return h + 136;
+        const shown = Math.min(5, peers.length);
+        return h + shown * 54 + Math.max(0, shown - 1) * 6 + 6;
+    }
+
+    readonly property int mainTileRows: Math.ceil(Prefs.enabledCcTiles().length / 2)
+
     align: "right"
     panelWidth: 408
     panelHeight: {
+        if (root.page === "tailscale")
+            return Math.min(580, root.tsContentHeight + 32);
         if (root.page === "kdeconnect")
             return Math.min(580, root.kdcContentHeight + 32);
         if (root.page === "bluetooth")
@@ -62,7 +144,7 @@ PopupSurface {
             return 596;
         if (root.page === "huion")
             return 390;
-        return 620;
+        return Math.min(720, Math.max(540, 434 + root.mainTileRows * 62));
     }
     layerNamespace: "arzon-qs-cc"
 
@@ -71,6 +153,7 @@ PopupSurface {
         NetworkService.activeOpen = root.open && (root.page === "network");
         BluetoothService.activeOpen = root.open && (root.page === "bluetooth");
         KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
+        TailscaleService.activeOpen = root.open;
         AudioService.ccOpen = root.open;
         MediaService.panelOpen = root.open;
         if (!root.open)
@@ -86,6 +169,8 @@ PopupSurface {
         NetworkService.activeOpen = root.open && (root.page === "network");
         BluetoothService.activeOpen = root.open && (root.page === "bluetooth");
         KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
+        if (root.open && root.page === "tailscale")
+            TailscaleService.refresh();
         if (root.page !== "network")
             root.wifiPromptSsid = "";
     }
@@ -99,6 +184,7 @@ PopupSurface {
         property bool active: false
         property bool danger: false
         property bool hasSubpage: false
+        property bool kbFocused: false
 
         signal clicked()
         signal subpageClicked()
@@ -110,8 +196,10 @@ PopupSurface {
                 return tile.danger ? Theme.alpha(Theme.error, 0.24) : Theme.accentTint;
             return tileMa.containsMouse ? Theme.bgHover : Theme.bgTile;
         }
-        border.width: 1
+        border.width: tile.kbFocused ? 2 : 1
         border.color: {
+            if (tile.kbFocused)
+                return Theme.accent;
             if (tile.active)
                 return tile.danger ? Theme.error : Theme.accentBorder;
             return tileMa.containsMouse ? Theme.accentBorder : Theme.borderSoft;
@@ -438,6 +526,7 @@ PopupSurface {
                             case "nightlight": return "󰖔";
                             case "dnd":        return Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚");
                             case "huion":      return "󰏫";
+                            case "tailscale":  return "󰖂";
                             case "awake":      return IdleService.stayAwake ? "󰅶" : "󰛊";
                             case "gamemode":   return "󰊗";
                             default:           return "󰕮";
@@ -452,6 +541,7 @@ PopupSurface {
                             case "nightlight": return "Night Light";
                             case "dnd":        return "Do Not Disturb";
                             case "huion":      return HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet";
+                            case "tailscale":  return "Tailscale";
                             case "awake":      return "Keep Awake";
                             case "gamemode":   return "Game Mode";
                             default:           return modelData;
@@ -469,6 +559,7 @@ PopupSurface {
                             case "nightlight": return HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off";
                             case "dnd":        return Prefs.notifMode === "dnd" ? "Silenced" : (Prefs.notifMode === "panel" ? "Panel only" : "Active");
                             case "huion":      return HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus;
+                            case "tailscale":  return TailscaleService.summary;
                             case "awake":      return IdleService.stayAwake ? "Display awake" : "Auto sleep";
                             case "gamemode":   return HardwareService.gameMode ? "FX paused" : "Off";
                             default:           return "";
@@ -483,6 +574,7 @@ PopupSurface {
                             case "nightlight": return HardwareService.nightLightOn;
                             case "dnd":        return Prefs.notifMode === "dnd";
                             case "huion":      return HardwareService.drawingMode || HardwareService.huionOn;
+                            case "tailscale":  return TailscaleService.connected;
                             case "awake":      return IdleService.stayAwake;
                             case "gamemode":   return HardwareService.gameMode;
                             default:           return false;
@@ -490,24 +582,17 @@ PopupSurface {
                         }
 
                         danger: modelData === "rec" && HardwareService.recOn
-                        hasSubpage: modelData === "network" || modelData === "bluetooth" || modelData === "huion"
+                        hasSubpage: modelData === "network" || modelData === "bluetooth" || modelData === "huion" || modelData === "tailscale"
+                        kbFocused: root.kbNavActive && root.page === "main" && index === root.focusedTileIdx
 
                         onClicked: {
-                            switch (modelData) {
-                            case "network":    root.page = "network"; break;
-                            case "bluetooth":  root.page = "bluetooth"; break;
-                            case "rec":        HardwareService.toggleRecording(); break;
-                            case "nightlight": HardwareService.toggleNightLight(); break;
-                            case "dnd":        HardwareService.toggleDnd(); break;
-                            case "huion":      HardwareService.toggleDrawingMode(); break;
-                            case "awake":      IdleService.toggleStayAwake(true); break;
-                            case "gamemode":   HardwareService.toggleGameMode(); break;
-                            }
+                            root.kbNavActive = false;
+                            root.triggerTileById(modelData, false);
                         }
 
                         onSubpageClicked: {
-                            if (modelData === "network" || modelData === "bluetooth" || modelData === "huion")
-                                root.page = modelData;
+                            root.kbNavActive = false;
+                            root.triggerTileById(modelData, true);
                         }
                     }
                 }
@@ -2127,6 +2212,333 @@ PopupSurface {
                             padX: 8
                             onClicked: KdeConnectService.ringDevice(kdcCard.modelData.id, kdcCard.modelData.name)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== TAILSCALE VPN & TAILDROP SUBPAGE ====================
+    Column {
+        readonly property bool pageActive: root.page === "tailscale"
+        anchors.fill: parent
+        spacing: 10
+        opacity: pageActive ? 1.0 : 0.0
+        x: pageActive ? 0 : 28
+        visible: opacity > 0.01
+        enabled: pageActive
+
+        Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on x { Anim { type: Anim.DefaultSpatial } }
+
+        Item {
+            width: parent.width
+            height: 30
+
+            Row {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Chip {
+                    icon: "󰅁"
+                    label: "Back"
+                    chipHeight: 28
+                    onClicked: root.page = "main"
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Tailscale VPN"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fs(15)
+                    font.weight: Font.Bold
+                    color: Theme.text
+                }
+            }
+
+            Chip {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                icon: "󰑐"
+                label: "Refresh"
+                fontSize: 11
+                chipHeight: 26
+                padX: 9
+                onClicked: TailscaleService.refresh()
+            }
+        }
+
+        Text {
+            visible: TailscaleService.statusMsg !== ""
+            width: parent.width
+            text: TailscaleService.statusMsg
+            font.family: Theme.fontFamily
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            color: Theme.accent
+            elide: Text.ElideRight
+        }
+
+        // Local Node Status, 100.x IP (Copyable) & Taildrop Actions
+        Card {
+            width: parent.width
+            padX: 12
+            padY: 11
+
+            Column {
+                width: parent.width
+                spacing: 9
+
+                Item {
+                    width: parent.width
+                    height: 32
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 9
+
+                        Rectangle {
+                            width: 30
+                            height: 30
+                            radius: 15
+                            color: TailscaleService.connected ? Theme.accent : Theme.alpha(Theme.surfaceHighest, 0.78)
+
+                            Icon {
+                                anchors.centerIn: parent
+                                text: "󰖂"
+                                size: 15
+                                color: TailscaleService.connected ? Theme.fgAccent : Theme.subtext
+                            }
+                        }
+
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
+
+                            Text {
+                                text: TailscaleService.selfIp !== "" ? TailscaleService.selfIp : (TailscaleService.connected ? "Connected" : "Disconnected")
+                                font.family: Theme.fontMono
+                                font.pixelSize: Theme.fs(13)
+                                font.weight: Font.Bold
+                                color: Theme.text
+                            }
+
+                            Text {
+                                text: (TailscaleService.tailnetName !== "" ? (TailscaleService.tailnetName + " · ") : "")
+                                    + TailscaleService.summary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                color: TailscaleService.connected ? Theme.accent : Theme.subtext
+                                elide: Text.ElideRight
+                                width: 170
+                            }
+                        }
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 5
+
+                        Chip {
+                            visible: TailscaleService.selfIp !== ""
+                            icon: "󰆏"
+                            label: "Copy"
+                            fontSize: 10
+                            iconSize: 11
+                            chipHeight: 26
+                            padX: 7
+                            onClicked: TailscaleService.copySelfIp()
+                        }
+
+                        Chip {
+                            icon: TailscaleService.connected ? "󰅖" : "󰐊"
+                            label: TailscaleService.busy ? "..." : (TailscaleService.connected ? "Off" : "On")
+                            active: TailscaleService.connected
+                            fontSize: 10
+                            iconSize: 11
+                            chipHeight: 26
+                            padX: 8
+                            onClicked: TailscaleService.toggle()
+                        }
+                    }
+                }
+
+                // Taildrop Quick Actions (Receive to ~/Downloads & Send File)
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    readonly property int halfBtnW: Math.floor((width - 8) / 2)
+
+                    Chip {
+                        width: parent.halfBtnW
+                        icon: "󰇚"
+                        label: "Receive Taildrop"
+                        active: TailscaleService.connected
+                        fontSize: 11
+                        chipHeight: 30
+                        padX: 9
+                        onClicked: TailscaleService.receiveFiles()
+                    }
+
+                    Chip {
+                        width: parent.halfBtnW
+                        icon: "󰑊"
+                        label: "Send File"
+                        fontSize: 11
+                        chipHeight: 30
+                        padX: 9
+                        onClicked: {
+                            root.closeRequested();
+                            TailscaleService.pickAndSendFiles("");
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty / unavailable peers state
+        Card {
+            visible: TailscaleService.peers.length === 0
+            width: parent.width
+            padX: 14
+            padY: 18
+
+            Column {
+                width: parent.width
+                spacing: 6
+
+                Icon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "󰖂"
+                    size: 24
+                    color: Theme.subtext
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: TailscaleService.available ? "No Tailnet peers found" : "tailscale CLI not found"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: TailscaleService.connected ? "Connect another device to your tailnet to use Taildrop." : "Toggle Tailscale On to discover peers."
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    color: Theme.subtext
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    width: parent.width
+                }
+            }
+        }
+
+        // Tailnet Peers List (Online peers first with 1-click Taildrop Send)
+        ListView {
+            visible: TailscaleService.peers.length > 0
+            width: parent.width
+            height: Math.max(54, parent.height - (TailscaleService.statusMsg !== "" ? 186 : 162))
+            spacing: 6
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: TailscaleService.peers
+
+            delegate: Card {
+                id: peerCard
+                required property var modelData
+                width: ListView.view.width
+                padX: 10
+                padY: 8
+
+                Item {
+                    width: parent.width
+                    height: 36
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.right: peerSendBtn.visible ? peerSendBtn.left : peerOffLbl.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 9
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            radius: 14
+                            color: peerCard.modelData.online ? Theme.accentTint : Theme.alpha(Theme.surfaceHighest, 0.55)
+                            border.width: 1
+                            border.color: peerCard.modelData.online ? Theme.accentBorder : Theme.borderSoft
+
+                            Icon {
+                                anchors.centerIn: parent
+                                text: (peerCard.modelData.os === "android" || peerCard.modelData.os === "ios") ? "󰄜" : "󰌢"
+                                size: 13
+                                color: peerCard.modelData.online ? Theme.accent : Theme.subtext
+                            }
+                        }
+
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(80, parent.width - 40)
+                            spacing: 1
+
+                            Text {
+                                width: parent.width
+                                text: peerCard.modelData.name || "Peer"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fs(12)
+                                font.weight: peerCard.modelData.online ? Font.Bold : Font.Medium
+                                color: peerCard.modelData.online ? Theme.text : Theme.subtext
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: (peerCard.modelData.ip !== "" ? peerCard.modelData.ip : "No IP")
+                                    + (peerCard.modelData.os !== "" ? (" · " + peerCard.modelData.os) : "")
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                color: Theme.inkFaint
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    Chip {
+                        id: peerSendBtn
+                        visible: !!peerCard.modelData.online && TailscaleService.connected
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        icon: "󰑊"
+                        label: "Send"
+                        active: true
+                        fontSize: 10
+                        iconSize: 11
+                        chipHeight: 26
+                        padX: 8
+                        onClicked: {
+                            root.closeRequested();
+                            TailscaleService.pickAndSendFiles(peerCard.modelData.target);
+                        }
+                    }
+
+                    Text {
+                        id: peerOffLbl
+                        visible: !peerSendBtn.visible
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: peerCard.modelData.online ? "Online" : "Offline"
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                        color: Theme.inkFaint
                     }
                 }
             }

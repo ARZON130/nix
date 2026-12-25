@@ -14,6 +14,47 @@ PopupSurface {
 
     property string activeTab: "music"   // "player" | "music"
     property bool showLyrics: false
+    handleEscapeInternally: true
+
+    onPopupKeyPressed: (ev) => {
+        if (ytInput.activeFocus || filterInput.activeFocus) {
+            if (ev.key === Qt.Key_Escape) {
+                if (filterInput.activeFocus && filterInput.text !== "")
+                    filterInput.text = "";
+                else
+                    root.focusKeyScope();
+                ev.accepted = true;
+            }
+            return;
+        }
+        if (ev.key === Qt.Key_Escape) {
+            if (root.showLyrics)
+                root.showLyrics = false;
+            else
+                root.closeRequested();
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Backtab) {
+            root.kbNavActive = true;
+            root.activeTab = (root.activeTab === "player") ? "music" : "player";
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Space) {
+            root.kbNavActive = true;
+            MediaService.playPause();
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            root.kbNavActive = true;
+            MediaService.prev();
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Right || (ev.key === Qt.Key_L && !(ev.modifiers & Qt.ShiftModifier))) {
+            root.kbNavActive = true;
+            MediaService.next();
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_L && (ev.modifiers & Qt.ShiftModifier)) {
+            root.kbNavActive = true;
+            root.showLyrics = !root.showLyrics;
+            ev.accepted = true;
+        }
+    }
 
     readonly property string layoutMode: Prefs.mediaLayout
     readonly property bool isVinyl: root.layoutMode === "vinyl"

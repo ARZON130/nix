@@ -12,8 +12,79 @@ PopupSurface {
     panelWidth: 380
     panelHeight: 498
     layerNamespace: "arzon-qs-notif"
+    handleEscapeInternally: true
 
-    onOpenChanged: NotificationService.panelOpen = root.open
+    property int focusedIdx: 0
+
+    onOpenChanged: {
+        NotificationService.panelOpen = root.open;
+        if (root.open)
+            root.focusedIdx = 0;
+    }
+
+    onPopupKeyPressed: (ev) => {
+        if (ev.key === Qt.Key_Escape) {
+            root.closeRequested();
+            ev.accepted = true;
+            return;
+        }
+        const modes = ["popups", "panel", "dnd"];
+        if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+            root.kbNavActive = true;
+            const mi = modes.indexOf(Prefs.notifMode);
+            NotificationService.setMode(modes[(mi + 1 + modes.length) % modes.length]);
+            ev.accepted = true;
+            return;
+        }
+        if (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            root.kbNavActive = true;
+            const mi = modes.indexOf(Prefs.notifMode);
+            NotificationService.setMode(modes[(mi - 1 + modes.length) % modes.length]);
+            ev.accepted = true;
+            return;
+        }
+        const hist = NotificationService.history || [];
+        const n = hist.length;
+        if (ev.key === Qt.Key_D && (ev.modifiers & Qt.ShiftModifier)) {
+            root.kbNavActive = true;
+            NotificationService.clearAll();
+            root.focusedIdx = 0;
+            ev.accepted = true;
+            return;
+        }
+        if (n <= 0)
+            return;
+        if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+            root.kbNavActive = true;
+            root.focusedIdx = (root.focusedIdx + 1) % n;
+            notifList.positionViewAtIndex(root.focusedIdx, ListView.Contain);
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+            root.kbNavActive = true;
+            root.focusedIdx = (root.focusedIdx - 1 + n) % n;
+            notifList.positionViewAtIndex(root.focusedIdx, ListView.Contain);
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Delete || (ev.key === Qt.Key_D && !(ev.modifiers & Qt.ShiftModifier))) {
+            root.kbNavActive = true;
+            const idx = Math.max(0, Math.min(n - 1, root.focusedIdx));
+            const target = hist[idx];
+            if (target)
+                NotificationService.removeHistory(target.uid);
+            root.focusedIdx = Math.max(0, Math.min(Math.max(0, NotificationService.history.length - 1), idx));
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_Space) {
+            root.kbNavActive = true;
+            const idx = Math.max(0, Math.min(n - 1, root.focusedIdx));
+            const target = hist[idx];
+            if (target) {
+                if (target.otpCode && target.otpCode !== "")
+                    NotificationService.copyOtp(target.uid, target.otpCode);
+                else if (target.actions && target.actions.length > 0)
+                    NotificationService.invokeAction(target.uid, target.actions[0].id);
+            }
+            ev.accepted = true;
+        }
+    }
 
     Column {
         anchors.fill: parent
@@ -118,6 +189,7 @@ PopupSurface {
 
         // Notification History ListView
         ListView {
+            id: notifList
             visible: NotificationService.history.length > 0
             width: parent.width
             height: parent.height - 96
@@ -129,9 +201,13 @@ PopupSurface {
             delegate: Card {
                 id: notifCard
                 required property var modelData
+                required property int index
+                readonly property bool kbFocused: root.kbNavActive && index === root.focusedIdx
                 width: ListView.view.width
                 padX: 11
                 padY: 9
+                border.width: notifCard.kbFocused ? 2 : 1
+                border.color: notifCard.kbFocused ? Theme.accent : Theme.borderSoft
 
                 Column {
                     width: parent.width

@@ -66,15 +66,6 @@ PanelWindow {
         { id: "actions", label: "Actions", icon: "󱐋" }
     ]
 
-    readonly property var defaultPinnedIds: [
-        "firefox",
-        "alacritty",
-        "org.gnome.nautilus",
-        "vesktop",
-        "steam",
-        "org.kde.kdeconnect.app"
-    ]
-
     readonly property var targetScreenObj: {
         const list = Quickshell.screens || [];
         const focused = HyprService.focusedMonitorName;
@@ -219,8 +210,43 @@ PanelWindow {
         }
 
         const items = [];
-        for (let p = 0; p < root.defaultPinnedIds.length; p++) {
-            const pinKey = root.defaultPinnedIds[p];
+        const pins = (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > 0)
+            ? Prefs.dockPinnedIds
+            : Prefs.defaultDockPinnedIds;
+        for (let p = 0; p < Math.min(9, pins.length); p++) {
+            const pinKey = String(pins[p] || "").trim();
+            if (!pinKey)
+                continue;
+            const slotNum = p + 1;
+            if (pinKey.indexOf("custom:") === 0) {
+                const payload = pinKey.slice(7);
+                const sep = payload.indexOf("|");
+                const clsPart = (sep >= 0 ? payload.slice(0, sep) : payload).trim();
+                const cmdPart = (sep >= 0 ? payload.slice(sep + 1) : payload).trim();
+                if (!cmdPart)
+                    continue;
+                const ent = resolveEntry(clsPart) || resolveEntry(root.execBasename(cmdPart));
+                const mk = entryMatchKeys(ent, clsPart || root.execBasename(cmdPart));
+                if (clsPart) {
+                    const cn = root.normalizeKey(clsPart);
+                    mk[cn] = true;
+                }
+                items.push({
+                    key: "custom:" + slotNum + ":" + root.normalizeKey(clsPart || cmdPart),
+                    name: ent ? String(ent.name || clsPart || cmdPart) : (clsPart || cmdPart),
+                    iconPath: (ent && ent.icon) ? Quickshell.iconPath(ent.icon, true) : "",
+                    fallbackGlyph: "󰏫",
+                    entry: ent,
+                    customCmd: cmdPart,
+                    slotNumber: slotNum,
+                    matchKeys: mk,
+                    pinned: true,
+                    running: false,
+                    focused: false,
+                    windows: []
+                });
+                continue;
+            }
             const ent = resolveEntry(pinKey);
             if (!ent)
                 continue;
@@ -230,6 +256,8 @@ PanelWindow {
                 iconPath: ent.icon ? Quickshell.iconPath(ent.icon, true) : "",
                 fallbackGlyph: "󰣆",
                 entry: ent,
+                customCmd: "",
+                slotNumber: slotNum,
                 matchKeys: entryMatchKeys(ent, pinKey),
                 pinned: true,
                 running: false,
@@ -276,6 +304,8 @@ PanelWindow {
                     iconPath: (matchedEntry && matchedEntry.icon) ? Quickshell.iconPath(matchedEntry.icon, true) : "",
                     fallbackGlyph: "󰖯",
                     entry: matchedEntry,
+                    customCmd: "",
+                    slotNumber: 0,
                     matchKeys: entryMatchKeys(matchedEntry, clsKey),
                     pinned: false,
                     running: true,
@@ -291,11 +321,20 @@ PanelWindow {
         return items;
     }
 
+    function _launchDockEntry(item) {
+        if (!item)
+            return;
+        if (item.customCmd && item.customCmd !== "") {
+            Quickshell.execDetached(["sh", "-c", item.customCmd]);
+        } else if (item.entry) {
+            item.entry.execute();
+        }
+    }
+
     function activateDockItem(item, middleClick) {
         if (!item) return;
         if (middleClick) {
-            if (item.entry)
-                item.entry.execute();
+            root._launchDockEntry(item);
             return;
         }
         if (item.running && item.windows && item.windows.length > 0) {
@@ -311,8 +350,10 @@ PanelWindow {
             HyprService.focusWindow(item.windows[pickIdx].address);
             return;
         }
-        if (item.entry)
-            item.entry.execute();
+        if (Prefs.dockLaunchOnWorkspace && item.pinned && item.slotNumber >= 1 && item.slotNumber <= 9) {
+            Quickshell.execDetached(["hyprctl", "dispatch", "workspace", String(item.slotNumber)]);
+        }
+        root._launchDockEntry(item);
     }
 
     function showTooltipFor(targetItem, title, sub) {
@@ -1076,6 +1117,30 @@ PanelWindow {
                                     size: 18
                                     color: dockTile.focused ? Theme.accent : Theme.text
                                 }
+
+                                // Discreet numeric shortcut badge showing real slot number (1-9 for Super + Alt + 1..9)
+                                Rectangle {
+                                    visible: Prefs.dockShortcutBadges && !!dockTile.modelData.pinned && dockTile.modelData.slotNumber >= 1 && dockTile.modelData.slotNumber <= 9
+                                    anchors.top: parent.top
+                                    anchors.right: parent.right
+                                    anchors.topMargin: -2
+                                    anchors.rightMargin: -2
+                                    width: 13
+                                    height: 13
+                                    radius: 4
+                                    color: dockTile.focused ? Theme.accent : Theme.alpha(Theme.surface, 0.88)
+                                    border.width: 1
+                                    border.color: dockTile.focused ? Theme.accent : Theme.borderSoft
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: String(dockTile.modelData.slotNumber)
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 9
+                                        font.weight: Font.Bold
+                                        color: dockTile.focused ? Theme.fgAccent : Theme.subtext
+                                    }
+                                }
                             }
 
                             // Running / focused indicator dot or pill underneath icon
@@ -1102,11 +1167,14 @@ PanelWindow {
                                 cursorShape: Qt.PointingHandCursor
 
                                 onEntered: {
-                                    const sub = dockTile.focused
+                                    const sn = dockTile.modelData.slotNumber || 0;
+                                    const bindHint = (!!dockTile.modelData.pinned && sn >= 1 && sn <= 9)
+                                        ? (" · Super+Alt+" + sn) : "";
+                                    const sub = (dockTile.focused
                                         ? (dockTile.winCount > 1 ? ("Focused · " + dockTile.winCount + " windows") : "Focused · Middle-click new")
                                         : (dockTile.running
                                             ? (dockTile.winCount > 1 ? (dockTile.winCount + " open windows") : "Running · Click to focus")
-                                            : "Click to launch");
+                                            : "Click to launch")) + bindHint;
                                     root.showTooltipFor(dockTile, dockTile.modelData.name, sub);
                                 }
                                 onExited: root.hideTooltip()
