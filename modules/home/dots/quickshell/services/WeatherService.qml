@@ -5,7 +5,7 @@ import Quickshell
 import Quickshell.Io
 import ".."
 
-// Free Open-Meteo weather forecast (no API key needed; defaults to Sao Luis, MA)
+// Free Open-Meteo weather forecast (no API key needed; local location persisted in qs-prefs.json)
 // + lightweight persistent Reminders for the lean Clock "Today" tab.
 Singleton {
     id: root
@@ -34,6 +34,35 @@ Singleton {
     property string sunriseStr: "06:00"
     property string sunsetStr: "18:00"
     property string updatedAt: ""
+
+    // Privacy-aware location display (masks city when Hide Location is enabled or while recording)
+    readonly property bool locationHidden: Prefs.weatherHideLocation
+        || (Prefs.weatherAutoHideOnRec && HardwareService.recOn)
+
+    readonly property string configuredLocationLabel: {
+        const loc = String(Prefs.weatherLocation || "").trim();
+        if (loc !== "" && loc !== ".") {
+            if (loc.indexOf("|") !== -1) {
+                const left = loc.split("|")[0].trim();
+                if (left !== "" && left !== ".")
+                    return left;
+            }
+            if (!/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(loc))
+                return loc;
+        }
+        const legacy = String(Prefs.weatherCity || "").trim();
+        if (legacy !== "" && legacy !== ".")
+            return legacy;
+        return "";
+    }
+
+    readonly property string displayLocation: (root.locationHidden || root.configuredLocationLabel === "")
+        ? "Local Weather"
+        : root.configuredLocationLabel
+
+    readonly property string conditionSubtitle: (root.locationHidden || root.configuredLocationLabel === "")
+        ? root.condition
+        : (root.condition + " · " + root.configuredLocationLabel)
 
     // 3-day upcoming forecast [{day, icon, high, low}]
     property var forecast: []
@@ -165,20 +194,69 @@ Singleton {
         }
     }
 
+    function _extractCoords(locStr) {
+        const s = String(locStr || "").trim();
+        if (!s)
+            return null;
+        const tail = s.indexOf("|") !== -1 ? s.slice(s.indexOf("|") + 1).trim() : s;
+        const m = tail.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+        if (!m)
+            return null;
+        const la = parseFloat(m[1]);
+        const lo = parseFloat(m[2]);
+        if (isNaN(la) || isNaN(lo) || la < -90 || la > 90 || lo < -180 || lo > 180)
+            return null;
+        return { lat: la, lon: lo };
+    }
+
     function refreshWeather() {
         if (weatherProc.running)
             return;
         root.fetching = true;
-        const lat = Prefs.weatherLat;
-        const lon = Prefs.weatherLon;
-        const url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
-                  + "&longitude=" + lon
-                  + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day"
-                  + "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=4";
+
+        const locRaw = String(Prefs.weatherLocation || "").trim();
+        const parsedCoords = root._extractCoords(locRaw);
+        let latStr = "";
+        let lonStr = "";
+        let queryCity = "";
+
+        if (parsedCoords) {
+            latStr = String(parsedCoords.lat);
+            lonStr = String(parsedCoords.lon);
+        } else if (locRaw !== "" && locRaw !== ".") {
+            queryCity = locRaw;
+        } else if (Math.abs(Prefs.weatherLat) > 0.0001 || Math.abs(Prefs.weatherLon) > 0.0001) {
+            latStr = String(Prefs.weatherLat);
+            lonStr = String(Prefs.weatherLon);
+        } else {
+            const legacyCity = String(Prefs.weatherCity || "").trim();
+            if (legacyCity !== "" && legacyCity !== ".")
+                queryCity = legacyCity;
+        }
+
         weatherProc.command = [
             "sh", "-c",
-            "mkdir -p \"$(dirname \"$1\")\" && out=$(timeout 10 curl -fsSL --max-time 8 \"$2\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s' \"$out\" > \"$1.tmp.$$\" && mv -f \"$1.tmp.$$\" \"$1\" && printf '%s' \"$out\"",
-            "arzon-weather", root.cachePath, url
+            "cache=\"$1\"; lat=\"$2\"; lon=\"$3\"; city=\"$4\"; " +
+            "mkdir -p \"$(dirname \"$cache\")\"; " +
+            "if [ -z \"$lat\" ] || [ -z \"$lon\" ]; then " +
+            "  if [ -n \"$city\" ] && command -v jq >/dev/null 2>&1; then " +
+            "    enc=$(printf '%s' \"$city\" | jq -sRr @uri); " +
+            "    geo=$(timeout 8 curl -fsSL --max-time 6 \"https://geocoding-api.open-meteo.com/v1/search?name=${enc}&count=1&format=json\" 2>/dev/null || true); " +
+            "    lat=$(printf '%s' \"$geo\" | jq -r '.results[0].latitude // empty' 2>/dev/null || true); " +
+            "    lon=$(printf '%s' \"$geo\" | jq -r '.results[0].longitude // empty' 2>/dev/null || true); " +
+            "  fi; " +
+            "fi; " +
+            "if [ -z \"$lat\" ] || [ -z \"$lon\" ]; then " +
+            "  if command -v jq >/dev/null 2>&1; then " +
+            "    ipgeo=$(timeout 6 curl -fsSL --max-time 5 'https://get.geojs.io/v1/ip/geo.json' 2>/dev/null || true); " +
+            "    lat=$(printf '%s' \"$ipgeo\" | jq -r '.latitude // empty' 2>/dev/null || true); " +
+            "    lon=$(printf '%s' \"$ipgeo\" | jq -r '.longitude // empty' 2>/dev/null || true); " +
+            "  fi; " +
+            "fi; " +
+            "if [ -z \"$lat\" ] || [ -z \"$lon\" ]; then lat='0'; lon='0'; fi; " +
+            "url=\"https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=4\"; " +
+            "out=$(timeout 10 curl -fsSL --max-time 8 \"$url\" 2>/dev/null) && [ -n \"$out\" ] && printf '%s' \"$out\" > \"${cache}.tmp.$$\" && mv -f \"${cache}.tmp.$$\" \"$cache\" && printf '%s' \"$out\"",
+            "arzon-weather", root.cachePath, latStr, lonStr, queryCity
         ];
         weatherProc.running = true;
     }
@@ -268,5 +346,16 @@ Singleton {
         }
     }
 
-    Component.onCompleted: root.refreshWeather()
+    Connections {
+        target: Prefs
+        function onLoadedChanged() {
+            if (Prefs.loaded)
+                root.refreshWeather();
+        }
+    }
+
+    Component.onCompleted: {
+        if (Prefs.loaded)
+            root.refreshWeather();
+    }
 }

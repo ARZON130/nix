@@ -53,7 +53,7 @@ Pill {
         Item {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(Math.ceil(titleTxt.implicitWidth), 180)
-            height: 18
+            height: Math.max(18, Math.ceil(titleTxt.implicitHeight))
             clip: true
 
             Behavior on width {
@@ -67,7 +67,7 @@ Pill {
                 verticalAlignment: Text.AlignVCenter
                 text: root.displayedClass
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Theme.fs(12)
                 font.weight: Font.Medium
                 color: Theme.text
                 elide: Text.ElideRight

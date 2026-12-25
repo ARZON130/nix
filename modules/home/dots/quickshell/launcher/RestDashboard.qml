@@ -239,7 +239,7 @@ Column {
 
             Text {
                 anchors.right: parent.right
-                text: WeatherService.condition + " · " + Prefs.weatherCity
+                text: WeatherService.conditionSubtitle
                 font.family: Theme.fontSans
                 font.pixelSize: 11
                 color: Theme.inkMuted

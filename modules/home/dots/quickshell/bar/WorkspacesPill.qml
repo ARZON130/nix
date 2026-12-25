@@ -64,7 +64,7 @@ Pill {
                     anchors.centerIn: parent
                     text: String(wsChip.wsId)
                     font.family: Theme.fontMono
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.fs(12)
                     font.weight: wsChip.isActive ? Font.Bold : Font.Medium
                     color: wsChip.isActive ? Theme.fgAccent
                          : (wsChip.isOccupied ? Theme.text : Theme.inkFaint)

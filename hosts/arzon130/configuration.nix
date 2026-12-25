@@ -105,7 +105,7 @@
     isNormalUser = true;
     description = "ARZON130";
     shell = pkgs.zsh;
-    extraGroups = [ "networkmanager" "wheel" "i2c" "video" ];
+    extraGroups = [ "networkmanager" "wheel" "i2c" "video" "gamemode" ];
     packages = with pkgs; [ ];
   };
 
@@ -134,7 +134,7 @@
 
   programs.gamescope = {
     enable = true;
-    capSysNice = false;
+    capSysNice = true;
   };
 
   programs.steam = {
@@ -161,12 +161,6 @@
     substituters = [ "https://cache.lantian.pub/lantian" ];
     trusted-public-keys = [ "lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=" ];
   };
-
-#  nix.gc = {
- #   automatic = true;
-  #  dates = "weekly";
-   # options = "--delete-older-than 14d";
-  #};
 
   # Preserve initial NixOS state version for stateful data compatibility
   system.stateVersion = "26.05";

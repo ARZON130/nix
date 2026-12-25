@@ -102,7 +102,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             text: tabItem.modelData.label || ""
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.fs(12)
                             font.weight: tabItem.isActive ? Font.Bold : Font.Medium
                             color: tabItem.isActive ? Theme.fgAccent : Theme.text
 

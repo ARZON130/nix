@@ -430,7 +430,7 @@ PanelWindow {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 22
-                    text: Prefs.weatherCity
+                    text: WeatherService.displayLocation
                     font.family: Theme.fontFamily
                     font.pixelSize: weatherCard.subPx
                     font.weight: Font.DemiBold

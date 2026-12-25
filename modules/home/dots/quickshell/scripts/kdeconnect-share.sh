@@ -13,9 +13,17 @@ if command -v flock >/dev/null 2>&1; then
 fi
 
 notify() {
-  local urgency="${1:-normal}" title="$2" body="$3"
-  notify-send -u "$urgency" -a "KDE Connect" "$title" "$body" 2>/dev/null || true
+  local urgency="${1:-low}" title="$2" body="$3"
+  notify-send -u "$urgency" -h boolean:transient:true -a "Phone Share" "$title" "$body" 2>/dev/null || true
 }
+
+# Read Silent File Transfers preference (defaults to true for discreet path-free feedback)
+SILENT_TRANSFER=true
+PREFS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/arzon/qs-prefs.json"
+if [ -r "$PREFS_FILE" ] && command -v jq >/dev/null 2>&1; then
+  pref_val="$(jq -r 'if has("kdeSilentTransfer") then (.kdeSilentTransfer | tostring) else "true" end' "$PREFS_FILE" 2>/dev/null || echo true)"
+  [ "$pref_val" = "false" ] && SILENT_TRANSFER=false
+fi
 
 if ! command -v kdeconnect-cli >/dev/null 2>&1; then
   notify low "KDE Connect" "kdeconnect-cli is not installed yet. Run nixos-rebuild switch first."
@@ -71,7 +79,7 @@ sent=0
 failed=0
 last_base=""
 for f in "${files[@]}"; do
-  if timeout 15 kdeconnect-cli -d "$dev_id" --share "$f" >/dev/null 2>&1; then
+  if timeout 15 kdeconnect-cli -d "$dev_id" --share "$f" </dev/null >/dev/null 2>&1; then
     sent=$((sent + 1))
     last_base="$(basename "$f")"
   else
@@ -80,12 +88,16 @@ for f in "${files[@]}"; do
 done
 
 if [ "$sent" -eq 1 ] && [ "$failed" -eq 0 ]; then
-  notify normal "Sent to ${dev_name}" "${last_base}"
+  if [ "$SILENT_TRANSFER" = true ]; then
+    notify low "Sent to ${dev_name}" "1 file sent"
+  else
+    notify low "Sent to ${dev_name}" "${last_base}"
+  fi
 elif [ "$sent" -gt 1 ] && [ "$failed" -eq 0 ]; then
-  notify normal "Sent to ${dev_name}" "${sent} files queued for transfer."
+  notify low "Sent to ${dev_name}" "${sent} files sent"
 elif [ "$sent" -gt 0 ]; then
-  notify normal "Partially sent to ${dev_name}" "${sent} sent, ${failed} failed."
+  notify normal "Partially sent to ${dev_name}" "${sent} sent, ${failed} failed"
 else
-  notify critical "KDE Connect" "Failed to send files to ${dev_name}."
+  notify critical "Phone Share" "Failed to send files to ${dev_name}."
   exit 1
 fi

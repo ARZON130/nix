@@ -68,7 +68,7 @@ Singleton {
     readonly property var worldCatalog: [
         { tz: "UTC", label: "UTC", region: "Universal" },
         { tz: "America/Sao_Paulo", label: "São Paulo", region: "Brazil" },
-        { tz: "America/Fortaleza", label: "São Luís / Fortaleza", region: "Brazil" },
+        { tz: "America/Fortaleza", label: "Fortaleza", region: "Brazil" },
         { tz: "America/New_York", label: "New York", region: "USA" },
         { tz: "America/Chicago", label: "Chicago", region: "USA" },
         { tz: "America/Los_Angeles", label: "Los Angeles", region: "USA" },

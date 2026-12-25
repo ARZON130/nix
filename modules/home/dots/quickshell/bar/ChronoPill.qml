@@ -93,7 +93,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.headline ? root.headline.text : ""
                 font.family: Theme.fontMono
-                font.pixelSize: 11
+                font.pixelSize: Theme.fs(11)
                 font.weight: Font.Bold
                 color: Theme.text
             }

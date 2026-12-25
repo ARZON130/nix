@@ -63,11 +63,15 @@ Singleton {
     readonly property color pillBorder: root.alpha(root.mix(root.outlineVariant, root.primary, 0.44), 0.44)
     readonly property color borderSoft: root.alpha(root.mix(root.outlineVariant, root.primary, 0.22), 0.44)
 
-    // Typography & radii helpers
-    readonly property string fontSans: "Adwaita Sans"
-    readonly property string fontMono: Prefs.fontFamily
-    readonly property string fontFamily: Prefs.fontFamily
+    // Typography & radii helpers (iconFont is strictly preserved for Nerd Font glyphs)
+    readonly property string defaultUiFont: Prefs.fontFamily
+    readonly property string defaultSansFont: "Adwaita Sans"
+    readonly property string defaultMonoFont: Prefs.fontFamily
+    readonly property string fontSans: Prefs.uiFont !== "" ? Prefs.uiFont : root.defaultSansFont
+    readonly property string fontMono: Prefs.monoFont !== "" ? Prefs.monoFont : root.defaultMonoFont
+    readonly property string fontFamily: Prefs.uiFont !== "" ? Prefs.uiFont : root.defaultUiFont
     readonly property string iconFont: "JetBrainsMono Nerd Font Propo"
+    readonly property int fontSizeOffset: Math.max(-2, Math.min(2, Math.round(Prefs.fontSizeOffset)))
     readonly property int radius: Prefs.cornerRadius
     readonly property int radiusSm: Math.max(4, Prefs.cornerRadius - 4)
     readonly property int radiusPill: 999
@@ -127,6 +131,11 @@ Singleton {
 
     function dp(n) {
         return Math.round(n);
+    }
+
+    // Strict integer font size helper driven live by Prefs.fontSizeOffset (-2 .. +2 px)
+    function fs(px) {
+        return Math.max(8, Math.round(px + root.fontSizeOffset));
     }
 
     function pickHex(map, key, fallback) {

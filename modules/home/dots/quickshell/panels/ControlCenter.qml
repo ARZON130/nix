@@ -158,7 +158,7 @@ PopupSurface {
                     width: parent.width
                     text: tile.title
                     font.family: Theme.fontSans
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.fs(12)
                     font.weight: Font.DemiBold
                     color: Theme.text
                     elide: Text.ElideRight
@@ -168,7 +168,7 @@ PopupSurface {
                     width: parent.width
                     text: tile.subtitle
                     font.family: Theme.fontSans
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.fs(10)
                     color: tile.active ? (tile.danger ? Theme.error : Theme.accent) : Theme.subtext
                     elide: Text.ElideRight
                 }
@@ -259,7 +259,7 @@ PopupSurface {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "Control Center"
                         font.family: Theme.fontSans
-                        font.pixelSize: 15
+                        font.pixelSize: Theme.fs(15)
                         font.weight: Font.Bold
                         color: Theme.text
                     }

@@ -195,7 +195,7 @@ PopupSurface {
                             width: parent.width
                             text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
                             font.family: Theme.fontFamily
-                            font.pixelSize: (root.activeTab === "player" && !root.showLyrics) ? 14 : 13
+                            font.pixelSize: Theme.fs((root.activeTab === "player" && !root.showLyrics) ? 14 : 13)
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
@@ -205,7 +205,7 @@ PopupSurface {
                             width: parent.width
                             text: MediaService.artist !== "" ? MediaService.artist : (MediaService.hasPlayer ? MediaService.playerLabel : "Pick a track below")
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Theme.fs(11)
                             color: Theme.subtext
                             elide: Text.ElideRight
                         }
@@ -397,7 +397,7 @@ PopupSurface {
                             width: parent.width
                             text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.fs(12)
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
@@ -407,7 +407,7 @@ PopupSurface {
                             width: parent.width
                             text: MediaService.artist !== "" ? MediaService.artist : MediaService.playerLabel
                             font.family: Theme.fontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.fs(10)
                             color: Theme.subtext
                             elide: Text.ElideRight
                         }
@@ -432,8 +432,8 @@ PopupSurface {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 36
                         text: MediaService.formatTime(seekSlider.effectiveValue)
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 11
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.fs(11)
                         color: Theme.subtext
                     }
 
@@ -455,8 +455,8 @@ PopupSurface {
                         width: 36
                         horizontalAlignment: Text.AlignRight
                         text: MediaService.durStr
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 11
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.fs(11)
                         color: Theme.subtext
                     }
                 }
@@ -496,8 +496,8 @@ PopupSurface {
                         width: 36
                         horizontalAlignment: Text.AlignRight
                         text: MediaService.muted ? "MUTE" : (Math.round(mediaVolSlider.effectiveValue) + "%")
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 11
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.fs(11)
                         font.weight: Font.Bold
                         color: (MediaService.muted || mediaVolSlider.inWarning) ? Theme.error : Theme.accent
                     }

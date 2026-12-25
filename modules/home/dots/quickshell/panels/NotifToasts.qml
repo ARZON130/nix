@@ -236,7 +236,7 @@ Variants {
                                         width: Math.max(40, parent.width - 24)
                                         text: toastSlot.modelData.app || "System"
                                         font.family: Theme.fontSans
-                                        font.pixelSize: 11
+                                        font.pixelSize: Theme.fs(11)
                                         font.weight: Font.DemiBold
                                         color: toastSlot.modelData.critical ? Theme.error
                                             : (toastSlot.modelData.otpCode !== "" ? Theme.success : Theme.subtext)
@@ -286,7 +286,7 @@ Variants {
                                 width: parent.width
                                 text: toastSlot.modelData.summary
                                 font.family: Theme.fontSans
-                                font.pixelSize: 13
+                                font.pixelSize: Theme.fs(13)
                                 font.weight: Font.Bold
                                 color: Theme.text
                                 wrapMode: Text.Wrap
@@ -301,7 +301,7 @@ Variants {
                                 width: parent.width
                                 text: toastSlot.modelData.body
                                 font.family: Theme.fontSans
-                                font.pixelSize: 12
+                                font.pixelSize: Theme.fs(12)
                                 color: Theme.alpha(Theme.text, 0.84)
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                 maximumLineCount: 3

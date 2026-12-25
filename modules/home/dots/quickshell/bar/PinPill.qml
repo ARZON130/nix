@@ -61,7 +61,7 @@ Pill {
                         ? ("Tracing (" + root.pinCount + ")")
                         : (root.pinsHidden ? ("Hidden (" + root.pinCount + ")") : String(root.pinCount))
                     font.family: Theme.fontFamily
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.fs(11)
                     font.weight: Font.Bold
                     color: root.anyTracing ? Theme.warning : (root.pinsHidden ? Theme.inkMuted : Theme.text)
                 }

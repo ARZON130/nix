@@ -9,7 +9,7 @@ import "../services"
 // Multi-monitor frozen-screen interactive screenshot overlay (Variants per Quickshell.screen).
 // Uses WlrLayer.Overlay + ExclusionMode.Ignore + 0 margins so 100% of every monitor (including the bar)
 // freezes cleanly with zero vertical shift, verified on disk before opening.
-// Supports: Region Select + Corner Handles, Annotations (Arrow/Rect/Circle/Pen/Text/Redact Pixelize),
+// Supports: Region Select + Corner Handles, Annotations (Arrow/Rect/Circle/Pen/Text/Solid #000000 Redact),
 // Color Picker + Pixel Loupe (#HEX & RGB), OCR (eng+por), Secure QR Reader (--sensitive),
 // Floating Reference Pin, Satty Editor, KDE Connect Phone Share, Copy, and Save.
 Item {
@@ -601,7 +601,7 @@ Item {
                 color: Theme.alpha(Theme.scrim, 0.28)
             }
 
-            // Clipped export stage (exact crop + mosaic redactions + vector annotations at 1:1 resolution)
+            // Clipped export stage (exact crop + vector annotations + solid #000000 redactions at 1:1 resolution)
             Item {
                 id: exportStage
                 visible: win.hasSelection && !win.colorPickerActive
@@ -623,9 +623,11 @@ Item {
                     smooth: false
                 }
 
-                // Real-pixel GPU mosaic pixelization layer (baked into exportStage.grabToImage for Copy/Save/Pin/Satty/Phone)
+                // Solid #000000 redaction layer (100% opaque, zero alpha/feathering, sits above annotations
+                // and is baked directly into exportStage.grabToImage for Copy/Save/Pin/Satty/Phone)
                 Item {
                     id: redactLayer
+                    z: 2
                     x: -exportStage.x
                     y: -exportStage.y
                     width: win.width
@@ -634,38 +636,29 @@ Item {
                     Repeater {
                         model: win.redactMarks()
 
-                        Item {
+                        Rectangle {
                             required property var modelData
-                            readonly property int rx: Math.round(Math.min(modelData.x1, modelData.x2))
-                            readonly property int ry: Math.round(Math.min(modelData.y1, modelData.y2))
-                            readonly property int rw: Math.max(2, Math.round(Math.abs(modelData.x2 - modelData.x1)))
-                            readonly property int rh: Math.max(2, Math.round(Math.abs(modelData.y2 - modelData.y1)))
-                            readonly property int blk: Math.max(8, Math.round(modelData.block || 14))
+                            readonly property int rx: Math.floor(Math.min(modelData.x1, modelData.x2))
+                            readonly property int ry: Math.floor(Math.min(modelData.y1, modelData.y2))
+                            readonly property int rw: Math.max(2, Math.ceil(Math.abs(modelData.x2 - modelData.x1)))
+                            readonly property int rh: Math.max(2, Math.ceil(Math.abs(modelData.y2 - modelData.y1)))
 
                             x: rx
                             y: ry
                             width: rw
                             height: rh
-                            clip: true
-
-                            ShaderEffectSource {
-                                anchors.fill: parent
-                                sourceItem: exportFreezeImg
-                                sourceRect: Qt.rect(parent.rx, parent.ry, parent.rw, parent.rh)
-                                textureSize: Qt.size(
-                                    Math.max(1, Math.round(parent.rw / parent.blk)),
-                                    Math.max(1, Math.round(parent.rh / parent.blk))
-                                )
-                                smooth: false
-                                mipmap: false
-                                live: win.visible
-                            }
+                            radius: 0
+                            antialiasing: false
+                            color: "#000000"
+                            opacity: 1.0
+                            border.width: 0
                         }
                     }
                 }
 
                 Canvas {
                     id: marksCanvas
+                    z: 1
                     x: -exportStage.x
                     y: -exportStage.y
                     width: win.width
@@ -827,7 +820,6 @@ Item {
                     } else if (win.tool === "redact") {
                         win.draftMark = {
                             kind: "redact",
-                            block: 10 + win.strokeWidth * 2,
                             x1: mouse.x,
                             y1: mouse.y,
                             x2: mouse.x,
@@ -1121,7 +1113,8 @@ Item {
                         }
 
                         Chip {
-                            label: win.tool === "redact" ? ((10 + win.strokeWidth * 2) + "px") : (win.strokeWidth + "px")
+                            visible: win.tool !== "redact"
+                            label: win.strokeWidth + "px"
                             fontSize: 10
                             chipHeight: 26
                             padX: 7

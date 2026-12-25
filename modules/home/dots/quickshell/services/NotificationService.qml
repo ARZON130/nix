@@ -85,6 +85,22 @@ Singleton {
         return Math.floor(hrs / 24) + "d";
     }
 
+    // Detects noisy outgoing/progress file transfer popups emitted by kdeconnectd
+    // while strictly preserving real incoming phone notifications (SMS, WhatsApp, calls, pings, 2FA).
+    function _isKdeTransferNoise(app, summary, body) {
+        const a = String(app || "").toLowerCase();
+        if (a.indexOf("kde connect") === -1 && a.indexOf("kdeconnect") === -1)
+            return false;
+        const s = String(summary || "");
+        const b = String(body || "");
+        const combined = (s + " " + b).trim();
+        if (/\b(sending|transferring|uploading|sharing file|file transfer|queued for transfer|transfer started|transfer complete|enviando|transferindo)\b/i.test(combined))
+            return true;
+        if (/(file:\/\/\/|\/home\/[^\s]+\/|\/tmp\/arzon-)/i.test(combined))
+            return true;
+        return false;
+    }
+
     function _handleIncoming(notif) {
         if (!notif)
             return;
@@ -97,6 +113,12 @@ Singleton {
         const isCritical = (urgency === NotificationUrgency.Critical);
         const isTransient = !!notif.transient;
         const otp = root.extractOtpCode(summary, body);
+
+        // Suppress noisy kdeconnectd transfer progress / local-path banners when Silent Transfers is enabled
+        if (Prefs.kdeSilentTransfer && !isCritical && otp === "" && root._isKdeTransferNoise(app, summary, body)) {
+            try { notif.dismiss(); } catch (e) {}
+            return;
+        }
 
         const acts = [];
         const rawActs = notif.actions || [];

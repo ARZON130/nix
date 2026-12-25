@@ -53,8 +53,8 @@ Pill {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: root.timeStr
-            font.family: Theme.fontFamily
-            font.pixelSize: 13
+            font.family: Theme.fontMono
+            font.pixelSize: Theme.fs(13)
             font.weight: Font.Bold
             color: Theme.text
         }
@@ -63,7 +63,7 @@ Pill {
             anchors.verticalCenter: parent.verticalCenter
             text: "·"
             font.family: Theme.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: Theme.fs(12)
             color: Theme.accent
         }
 
@@ -71,7 +71,7 @@ Pill {
             anchors.verticalCenter: parent.verticalCenter
             text: root.dateStr
             font.family: Theme.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: Theme.fs(12)
             font.weight: Font.Medium
             color: Theme.secondary
         }

@@ -78,7 +78,7 @@ Pill {
             visible: MediaService.hasPlayer
             anchors.verticalCenter: parent.verticalCenter
             width: MediaService.hasPlayer ? Math.min(Math.ceil(mediaTitleTxt.implicitWidth), 170) : 0
-            height: 18
+            height: Math.max(18, Math.ceil(mediaTitleTxt.implicitHeight))
             clip: true
 
             Behavior on width {
@@ -92,7 +92,7 @@ Pill {
                 verticalAlignment: Text.AlignVCenter
                 text: root.displayedTitle
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Theme.fs(12)
                 font.weight: MediaService.playing ? Font.DemiBold : Font.Normal
                 color: Theme.text
                 elide: Text.ElideRight

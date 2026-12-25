@@ -42,6 +42,5 @@ in
     quickshellWrapped
     pkgs.matugen
     pkgs.cava
-    pkgs.fd
   ];
 }

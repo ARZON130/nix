@@ -25,6 +25,12 @@ PanelWindow {
     property bool healthChecking: false
     property bool polkitRegistered: false
     property string snapshotFeedback: ""
+    property var uiFontList: []
+    property var monoFontList: []
+    property bool fontsLoaded: false
+    property bool fontsLoading: false
+    property string uiFontSearch: ""
+    property string monoFontSearch: ""
 
     property bool _shown: false
     property bool _revealed: false
@@ -79,7 +85,7 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰏘",
             label: "Appearance & Theme",
-            keywords: "color palette wallpaper transition wipe grow fade center carousel grid glass blur transparency radius corner gaps inner outer border nautilus folders icon matugen theme"
+            keywords: "color palette wallpaper transition wipe grow fade center carousel grid glass blur transparency radius corner gaps inner outer border nautilus folders icon matugen theme font fonts typography typeface mono monospace size scale"
         },
         {
             id: "motion",
@@ -100,7 +106,7 @@ PanelWindow {
             group: "WORKFLOW",
             icon: "󰐰",
             label: "Widgets & Clock",
-            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather sao luis open meteo celsius fahrenheit analog rings shape dot diamond square media calendar system notes resize pomodoro timer stopwatch world chrono dnd lyrics vinyl mini layout"
+            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather location city privacy hide recording open meteo celsius fahrenheit analog rings shape dot diamond square media calendar system notes resize pomodoro timer stopwatch world chrono dnd lyrics vinyl mini layout"
         },
         {
             id: "capture",
@@ -114,7 +120,7 @@ PanelWindow {
             group: "SYSTEM",
             icon: "󰕾",
             label: "Devices & Performance",
-            keywords: "audio boost 150 sinks output mixer music huion kamvas drawing tablet extend mirror rotation pen kde connect drop zone phone clipboard ring game mode performance fullscreen auto pause keep awake health check doctor maintenance snapshot restore config folder reset"
+            keywords: "audio boost 150 sinks output mixer music huion kamvas drawing tablet extend mirror rotation pen kde connect drop zone phone clipboard ring silent transfer privacy game mode performance fullscreen auto pause keep awake health check doctor maintenance snapshot restore config folder reset"
         },
         {
             id: "keybinds",
@@ -133,6 +139,36 @@ PanelWindow {
             return it.label.toLowerCase().indexOf(q) !== -1 || it.keywords.indexOf(q) !== -1;
         });
     }
+
+    readonly property var filteredUiFonts: {
+        const q = win.uiFontSearch.trim().toLowerCase();
+        const out = [{ label: "System Default", value: "" }];
+        const list = win.uiFontList || [];
+        for (let i = 0; i < list.length; i++) {
+            const name = String(list[i] || "");
+            if (!name)
+                continue;
+            if (!q || name.toLowerCase().indexOf(q) !== -1)
+                out.push({ label: name, value: name });
+        }
+        return out;
+    }
+
+    readonly property var filteredMonoFonts: {
+        const q = win.monoFontSearch.trim().toLowerCase();
+        const out = [{ label: "System Default", value: "" }];
+        const list = win.monoFontList || [];
+        for (let i = 0; i < list.length; i++) {
+            const name = String(list[i] || "");
+            if (!name)
+                continue;
+            if (!q || name.toLowerCase().indexOf(q) !== -1)
+                out.push({ label: name, value: name });
+        }
+        return out;
+    }
+
+    readonly property bool hasCustomFonts: Prefs.uiFont !== "" || Prefs.monoFont !== "" || Prefs.fontSizeOffset !== 0
 
     // Unified Launcher Experience mapping (100% backwards-compatible with Prefs.launcherMode & launcherStyle)
     readonly property string activeLauncherExperience: {
@@ -539,6 +575,15 @@ PanelWindow {
         healthProc.running = true;
     }
 
+    function loadFonts(force) {
+        if (fontListProc.running)
+            return;
+        if (win.fontsLoaded && !force)
+            return;
+        win.fontsLoading = true;
+        fontListProc.running = true;
+    }
+
     function _syncOpenState() {
         if (win.open) {
             closeTimer.stop();
@@ -549,7 +594,9 @@ PanelWindow {
             } else {
                 win._revealed = true;
             }
-            if (win.page === "devices") {
+            if (win.page === "appearance") {
+                win.loadFonts(false);
+            } else if (win.page === "devices") {
                 HardwareService.refreshControl();
                 AudioService.refresh();
                 KdeConnectService.refresh(false);
@@ -585,6 +632,8 @@ PanelWindow {
             healthProc.running = false;
         if (recentCapturesProc.running)
             recentCapturesProc.running = false;
+        if (fontListProc.running)
+            fontListProc.running = false;
     }
 
     onOpenChanged: win._syncOpenState()
@@ -593,7 +642,9 @@ PanelWindow {
         if (!win.open)
             return;
         contentFlick.contentY = 0;
-        if (win.page === "devices") {
+        if (win.page === "appearance") {
+            win.loadFonts(false);
+        } else if (win.page === "devices") {
             HardwareService.refreshControl();
             AudioService.refresh();
             KdeConnectService.refresh(false);
@@ -701,6 +752,41 @@ PanelWindow {
                     Prefs.set("barLogoImagePath", picked);
                     Prefs.set("barLogoMode", "image");
                 }
+            }
+        }
+    }
+
+    Process {
+        id: fontListProc
+        command: [
+            "sh", "-c",
+            "if command -v fc-list >/dev/null 2>&1; then " +
+            "  fc-list --format='%{family[0]}\\n' 2>/dev/null | sed '/^[[:space:]]*$/d' | sort -u; " +
+            "  printf '___ARZON_MONO___\\n'; " +
+            "  fc-list :mono --format='%{family[0]}\\n' 2>/dev/null | sed '/^[[:space:]]*$/d' | sort -u; " +
+            "fi"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                win.fontsLoading = false;
+                win.fontsLoaded = true;
+                const raw = text || "";
+                const parts = raw.split("___ARZON_MONO___");
+                const parseLines = (chunk) => {
+                    const out = [];
+                    const seen = {};
+                    const lines = String(chunk || "").split(/\r?\n/);
+                    for (let i = 0; i < lines.length; i++) {
+                        const s = lines[i].trim();
+                        if (s && !seen[s]) {
+                            seen[s] = true;
+                            out.push(s);
+                        }
+                    }
+                    return out;
+                };
+                win.uiFontList = parseLines(parts[0]);
+                win.monoFontList = parts.length > 1 ? parseLines(parts[1]) : [];
             }
         }
     }
@@ -825,7 +911,7 @@ PanelWindow {
                 Text {
                     text: ph.title
                     font.family: Theme.fontFamily
-                    font.pixelSize: 18
+                    font.pixelSize: Theme.fs(18)
                     font.weight: Font.Bold
                     color: Theme.text
                 }
@@ -834,7 +920,7 @@ PanelWindow {
                     visible: ph.subtitle !== ""
                     text: ph.subtitle
                     font.family: Theme.fontFamily
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.fs(11)
                     color: Theme.subtext
                 }
             }
@@ -859,7 +945,7 @@ PanelWindow {
             anchors.verticalCenter: parent.verticalCenter
             text: st.title
             font.family: Theme.fontFamily
-            font.pixelSize: 11
+            font.pixelSize: Theme.fs(11)
             font.weight: Font.Bold
             color: Theme.accent
         }
@@ -899,7 +985,7 @@ PanelWindow {
                     width: parent.width
                     text: wtile.title
                     font.family: Theme.fontFamily
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.fs(12)
                     font.weight: Font.DemiBold
                     color: Theme.text
                     elide: Text.ElideRight
@@ -910,7 +996,7 @@ PanelWindow {
                     width: parent.width
                     text: wtile.desc
                     font.family: Theme.fontFamily
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.fs(10)
                     color: Theme.subtext
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -969,7 +1055,7 @@ PanelWindow {
                 width: parent.width
                 text: trow.title
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Theme.fs(13)
                 font.weight: Font.DemiBold
                 color: Theme.text
                 elide: Text.ElideRight
@@ -980,7 +1066,7 @@ PanelWindow {
                 width: parent.width
                 text: trow.desc
                 font.family: Theme.fontFamily
-                font.pixelSize: 11
+                font.pixelSize: Theme.fs(11)
                 color: Theme.subtext
                 wrapMode: Text.WordWrap
             }
@@ -1054,7 +1140,7 @@ PanelWindow {
                     width: parent.width
                     text: srow.title
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Theme.fs(13)
                     font.weight: Font.DemiBold
                     color: Theme.text
                     elide: Text.ElideRight
@@ -1065,7 +1151,7 @@ PanelWindow {
                     width: parent.width
                     text: srow.desc
                     font.family: Theme.fontFamily
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.fs(11)
                     color: Theme.subtext
                     wrapMode: Text.WordWrap
                 }
@@ -1101,8 +1187,8 @@ PanelWindow {
                 width: 54
                 horizontalAlignment: Text.AlignRight
                 text: srow.valueText !== "" ? srow.valueText : String(Math.round(srow.value))
-                font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.family: Theme.fontMono
+                font.pixelSize: Theme.fs(12)
                 font.weight: Font.Bold
                 color: Theme.accent
             }
@@ -1235,7 +1321,7 @@ PanelWindow {
                                 Text {
                                     text: "Arzon Hub"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 15
+                                    font.pixelSize: Theme.fs(15)
                                     font.weight: Font.Bold
                                     color: Theme.text
                                 }
@@ -1243,7 +1329,7 @@ PanelWindow {
                                 Text {
                                     text: "Quickshell · Hyprland"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Theme.fs(10)
                                     color: Theme.subtext
                                 }
                             }
@@ -1416,7 +1502,7 @@ PanelWindow {
                                                         width: parent.width - 26
                                                         text: navWrap.modelData.label
                                                         font.family: Theme.fontFamily
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: Theme.fs(12)
                                                         font.weight: navWrap.isActive ? Font.Bold : Font.Medium
                                                         color: navWrap.isActive ? Theme.accent : Theme.text
                                                         elide: Text.ElideRight
@@ -1823,7 +1909,556 @@ PanelWindow {
                                 }
                             }
 
-                            // Card 3: Icon & Folder Theme
+                            // Card 3: Typography (Live UI Font, Monospace Font & Global Size Offset)
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 14
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 12
+
+                                    Item {
+                                        width: parent.width
+                                        height: 26
+
+                                        SectionTitle {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰛖"
+                                            title: "TYPOGRAPHY"
+                                        }
+
+                                        Row {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 6
+
+                                            Chip {
+                                                icon: "󰑐"
+                                                label: win.fontsLoading ? "Scanning..." : "Refresh"
+                                                fontSize: 11
+                                                iconSize: 12
+                                                chipHeight: 24
+                                                padX: 8
+                                                onClicked: win.loadFonts(true)
+                                            }
+
+                                            Chip {
+                                                icon: "󰁯"
+                                                label: "Reset Fonts"
+                                                active: win.hasCustomFonts
+                                                fontSize: 11
+                                                iconSize: 12
+                                                chipHeight: 24
+                                                padX: 8
+                                                onClicked: Prefs.resetFonts()
+                                            }
+                                        }
+                                    }
+
+                                    // Live Preview Card (Heading, Body, Monospace Telemetry & Protected Icons)
+                                    Rectangle {
+                                        width: parent.width
+                                        implicitHeight: typoPreviewCol.implicitHeight + 22
+                                        height: implicitHeight
+                                        radius: Theme.radiusSm
+                                        color: Theme.alpha(Theme.surfaceLow, 0.82)
+                                        border.width: 1
+                                        border.color: Theme.borderSoft
+
+                                        Column {
+                                            id: typoPreviewCol
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.margins: 12
+                                            spacing: 6
+
+                                            Row {
+                                                width: parent.width
+                                                spacing: 8
+
+                                                Text {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: "LIVE PREVIEW"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: Theme.fs(10)
+                                                    font.weight: Font.Bold
+                                                    color: Theme.accent
+                                                }
+
+                                                Text {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: Math.max(80, parent.width - 96)
+                                                    text: "UI: " + Theme.fontFamily + "  ·  Mono: " + Theme.fontMono + "  ·  Offset: " + (Prefs.fontSizeOffset > 0 ? ("+" + Prefs.fontSizeOffset) : String(Prefs.fontSizeOffset)) + "px"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: Theme.fs(10)
+                                                    color: Theme.subtext
+                                                    elide: Text.ElideRight
+                                                    horizontalAlignment: Text.AlignRight
+                                                }
+                                            }
+
+                                            Text {
+                                                width: parent.width
+                                                text: "The quick brown fox jumps over the lazy dog"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fs(15)
+                                                font.weight: Font.Bold
+                                                color: Theme.text
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                width: parent.width
+                                                text: "Crisp shell typography across top bar pills, popups, notifications, and settings."
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.fs(12)
+                                                color: Theme.inkMuted
+                                                wrapMode: Text.WordWrap
+                                            }
+
+                                            Item {
+                                                width: parent.width
+                                                height: Math.max(22, monoSampleTxt.implicitHeight)
+
+                                                Text {
+                                                    id: monoSampleTxt
+                                                    anchors.left: parent.left
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: "19:45:02 · 180Hz · #9FA8FF · 60 FPS"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: Theme.fs(12)
+                                                    font.weight: Font.DemiBold
+                                                    color: Theme.secondary
+                                                }
+
+                                                Row {
+                                                    anchors.right: parent.right
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    spacing: 8
+
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰏘"; size: 14; color: Theme.accent }
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰥔"; size: 14; color: Theme.text }
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰕾"; size: 14; color: Theme.tertiary }
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰤨"; size: 14; color: Theme.success }
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰂯"; size: 14; color: Theme.secondary }
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰹑"; size: 14; color: Theme.warning }
+                                                    Icon { anchors.verticalCenter: parent.verticalCenter; text: "󰌾"; size: 14; color: Theme.subtext }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Global Font Size Offset (-2 .. +2 px)
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Item {
+                                            width: parent.width
+                                            height: Math.max(24, offsetLblCol.implicitHeight)
+
+                                            Column {
+                                                id: offsetLblCol
+                                                anchors.left: parent.left
+                                                anchors.right: offsetResetSlot.left
+                                                anchors.rightMargin: 8
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: 1
+
+                                                Text {
+                                                    width: parent.width
+                                                    text: "Font Size Offset"
+                                                    font.family: Theme.fontFamily
+                                                    font.pixelSize: Theme.fs(13)
+                                                    font.weight: Font.DemiBold
+                                                    color: Theme.text
+                                                }
+
+                                                Text {
+                                                    width: parent.width
+                                                    text: "Global strict-integer text adjustment across bar, popups, notifications & Hub"
+                                                    font.family: Theme.fontFamily
+                                                    font.pixelSize: Theme.fs(11)
+                                                    color: Theme.subtext
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            Item {
+                                                id: offsetResetSlot
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 26
+                                                height: 24
+
+                                                Chip {
+                                                    anchors.centerIn: parent
+                                                    visible: Prefs.fontSizeOffset !== 0
+                                                    icon: "󰑐"
+                                                    iconSize: 12
+                                                    chipHeight: 24
+                                                    padX: 6
+                                                    onClicked: Prefs.set("fontSizeOffset", 0)
+                                                }
+                                            }
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: String(Prefs.fontSizeOffset)
+                                            tabs: [
+                                                { id: "-2", label: "-2 px" },
+                                                { id: "-1", label: "-1 px" },
+                                                { id: "0",  label: "0 px" },
+                                                { id: "1",  label: "+1 px" },
+                                                { id: "2",  label: "+2 px" }
+                                            ]
+                                            onSelected: (v) => Prefs.set("fontSizeOffset", parseInt(v, 10))
+                                        }
+                                    }
+
+                                    // 2-Column Searchable Font Pickers (UI Font | Monospace Font)
+                                    Row {
+                                        width: parent.width
+                                        spacing: 12
+
+                                        readonly property int colW: Math.floor((width - 12) / 2)
+
+                                        // Column A: UI Font Picker
+                                        Column {
+                                            width: parent.colW
+                                            spacing: 6
+
+                                            Item {
+                                                width: parent.width
+                                                height: 20
+
+                                                Text {
+                                                    anchors.left: parent.left
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: "UI Font"
+                                                    font.family: Theme.fontFamily
+                                                    font.pixelSize: Theme.fs(12)
+                                                    font.weight: Font.Bold
+                                                    color: Theme.text
+                                                }
+
+                                                Text {
+                                                    anchors.right: parent.right
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: Math.max(60, parent.width - 74)
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: Prefs.uiFont !== "" ? Prefs.uiFont : "System Default"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: Theme.fs(10)
+                                                    color: Prefs.uiFont !== "" ? Theme.accent : Theme.subtext
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            // UI Font Search Input
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 30
+                                                radius: Theme.radiusPill
+                                                color: Theme.surfaceContainer
+                                                border.width: 1
+                                                border.color: uiFontSearchInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                                Row {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 10
+                                                    anchors.rightMargin: 8
+                                                    spacing: 6
+
+                                                    Icon {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "󰍉"
+                                                        size: 12
+                                                        color: Theme.subtext
+                                                    }
+
+                                                    TextInput {
+                                                        id: uiFontSearchInput
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: parent.width - (win.uiFontSearch !== "" ? 38 : 20)
+                                                        font.family: Theme.fontFamily
+                                                        font.pixelSize: Theme.fs(11)
+                                                        color: Theme.text
+                                                        selectionColor: Theme.accent
+                                                        selectedTextColor: Theme.fgAccent
+                                                        clip: true
+                                                        text: win.uiFontSearch
+                                                        onTextChanged: win.uiFontSearch = text
+
+                                                        Text {
+                                                            visible: uiFontSearchInput.text === ""
+                                                            text: "Filter UI fonts (" + win.uiFontList.length + ")..."
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: Theme.fs(11)
+                                                            color: Theme.subtext
+                                                        }
+                                                    }
+
+                                                    Icon {
+                                                        visible: win.uiFontSearch !== ""
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "󰅖"
+                                                        size: 12
+                                                        color: Theme.subtext
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: win.uiFontSearch = ""
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // UI Font Scrollable List
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 184
+                                                radius: Theme.radiusSm
+                                                color: Theme.alpha(Theme.surfaceLow, 0.72)
+                                                border.width: 1
+                                                border.color: Theme.borderSoft
+                                                clip: true
+
+                                                ListView {
+                                                    id: uiFontListView
+                                                    anchors.fill: parent
+                                                    anchors.margins: 4
+                                                    spacing: 3
+                                                    clip: true
+                                                    boundsBehavior: Flickable.StopAtBounds
+                                                    model: win.filteredUiFonts
+
+                                                    delegate: Rectangle {
+                                                        id: uiFontRow
+                                                        required property var modelData
+                                                        readonly property bool selected: Prefs.uiFont === uiFontRow.modelData.value
+
+                                                        width: uiFontListView.width
+                                                        height: 28
+                                                        radius: Theme.radiusSm
+                                                        color: uiFontRow.selected
+                                                            ? Theme.accentTint
+                                                            : (uiRowMa.containsMouse ? Theme.bgHover : "transparent")
+                                                        border.width: uiFontRow.selected ? 1 : 0
+                                                        border.color: Theme.accentBorder
+
+                                                        Row {
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: 9
+                                                            anchors.rightMargin: 8
+                                                            spacing: 6
+
+                                                            Text {
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: parent.width - 20
+                                                                text: uiFontRow.modelData.label
+                                                                font.family: uiFontRow.modelData.value !== "" ? uiFontRow.modelData.value : Theme.defaultUiFont
+                                                                font.pixelSize: Theme.fs(12)
+                                                                font.weight: uiFontRow.selected ? Font.Bold : Font.Normal
+                                                                color: uiFontRow.selected ? Theme.accent : Theme.text
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            Icon {
+                                                                visible: uiFontRow.selected
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                text: "󰄬"
+                                                                size: 13
+                                                                color: Theme.accent
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: uiRowMa
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: Prefs.set("uiFont", uiFontRow.modelData.value)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Column B: Monospace Font Picker
+                                        Column {
+                                            width: parent.colW
+                                            spacing: 6
+
+                                            Item {
+                                                width: parent.width
+                                                height: 20
+
+                                                Text {
+                                                    anchors.left: parent.left
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: "Monospace Font"
+                                                    font.family: Theme.fontFamily
+                                                    font.pixelSize: Theme.fs(12)
+                                                    font.weight: Font.Bold
+                                                    color: Theme.text
+                                                }
+
+                                                Text {
+                                                    anchors.right: parent.right
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: Math.max(60, parent.width - 118)
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: Prefs.monoFont !== "" ? Prefs.monoFont : "System Default"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: Theme.fs(10)
+                                                    color: Prefs.monoFont !== "" ? Theme.accent : Theme.subtext
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            // Monospace Font Search Input
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 30
+                                                radius: Theme.radiusPill
+                                                color: Theme.surfaceContainer
+                                                border.width: 1
+                                                border.color: monoFontSearchInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                                Row {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 10
+                                                    anchors.rightMargin: 8
+                                                    spacing: 6
+
+                                                    Icon {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "󰍉"
+                                                        size: 12
+                                                        color: Theme.subtext
+                                                    }
+
+                                                    TextInput {
+                                                        id: monoFontSearchInput
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: parent.width - (win.monoFontSearch !== "" ? 38 : 20)
+                                                        font.family: Theme.fontFamily
+                                                        font.pixelSize: Theme.fs(11)
+                                                        color: Theme.text
+                                                        selectionColor: Theme.accent
+                                                        selectedTextColor: Theme.fgAccent
+                                                        clip: true
+                                                        text: win.monoFontSearch
+                                                        onTextChanged: win.monoFontSearch = text
+
+                                                        Text {
+                                                            visible: monoFontSearchInput.text === ""
+                                                            text: "Filter mono fonts (" + win.monoFontList.length + ")..."
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: Theme.fs(11)
+                                                            color: Theme.subtext
+                                                        }
+                                                    }
+
+                                                    Icon {
+                                                        visible: win.monoFontSearch !== ""
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "󰅖"
+                                                        size: 12
+                                                        color: Theme.subtext
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: win.monoFontSearch = ""
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Monospace Font Scrollable List
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 184
+                                                radius: Theme.radiusSm
+                                                color: Theme.alpha(Theme.surfaceLow, 0.72)
+                                                border.width: 1
+                                                border.color: Theme.borderSoft
+                                                clip: true
+
+                                                ListView {
+                                                    id: monoFontListView
+                                                    anchors.fill: parent
+                                                    anchors.margins: 4
+                                                    spacing: 3
+                                                    clip: true
+                                                    boundsBehavior: Flickable.StopAtBounds
+                                                    model: win.filteredMonoFonts
+
+                                                    delegate: Rectangle {
+                                                        id: monoFontRow
+                                                        required property var modelData
+                                                        readonly property bool selected: Prefs.monoFont === monoFontRow.modelData.value
+
+                                                        width: monoFontListView.width
+                                                        height: 28
+                                                        radius: Theme.radiusSm
+                                                        color: monoFontRow.selected
+                                                            ? Theme.accentTint
+                                                            : (monoRowMa.containsMouse ? Theme.bgHover : "transparent")
+                                                        border.width: monoFontRow.selected ? 1 : 0
+                                                        border.color: Theme.accentBorder
+
+                                                        Row {
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: 9
+                                                            anchors.rightMargin: 8
+                                                            spacing: 6
+
+                                                            Text {
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: parent.width - 20
+                                                                text: monoFontRow.modelData.label
+                                                                font.family: monoFontRow.modelData.value !== "" ? monoFontRow.modelData.value : Theme.defaultMonoFont
+                                                                font.pixelSize: Theme.fs(12)
+                                                                font.weight: monoFontRow.selected ? Font.Bold : Font.Normal
+                                                                color: monoFontRow.selected ? Theme.accent : Theme.text
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            Icon {
+                                                                visible: monoFontRow.selected
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                text: "󰄬"
+                                                                size: 13
+                                                                color: Theme.accent
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: monoRowMa
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: Prefs.set("monoFont", monoFontRow.modelData.value)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Card 4: Icon & Folder Theme
                             Card {
                                 width: parent.width
                                 padX: 14
@@ -3098,7 +3733,7 @@ PanelWindow {
 
                                                 Text {
                                                     width: parent.width
-                                                    text: WeatherService.condition + " · " + Prefs.weatherCity
+                                                    text: WeatherService.conditionSubtitle
                                                     font.family: Theme.fontFamily
                                                     font.pixelSize: 10
                                                     color: Theme.subtext
@@ -3257,78 +3892,59 @@ PanelWindow {
                                         }
                                     }
 
+                                    ToggleRow {
+                                        title: "Hide Weather Location"
+                                        desc: "Masks city and region names across Clock, desktop widgets, and dashboard"
+                                        prefKey: "weatherHideLocation"
+                                        checked: Prefs.weatherHideLocation
+                                        onToggled: Prefs.set("weatherHideLocation", !Prefs.weatherHideLocation)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Auto-Hide Location While Recording"
+                                        desc: "Automatically hides weather location whenever screen recording is active"
+                                        prefKey: "weatherAutoHideOnRec"
+                                        checked: Prefs.weatherAutoHideOnRec
+                                        onToggled: Prefs.set("weatherAutoHideOnRec", !Prefs.weatherAutoHideOnRec)
+                                    }
+
                                     Text {
-                                        text: "Open-Meteo Location (no API key required)"
+                                        text: "Weather Location (saved locally only · city name or lat, lon)"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 12
+                                        font.pixelSize: Theme.fs(12)
                                         font.weight: Font.DemiBold
                                         color: Theme.text
                                     }
 
-                                    Row {
+                                    Rectangle {
                                         width: parent.width
-                                        spacing: 8
+                                        height: 32
+                                        radius: Theme.radiusSm
+                                        color: Theme.surfaceLow
+                                        border.width: 1
+                                        border.color: locationInput.activeFocus ? Theme.accent : Theme.borderSoft
 
-                                        Rectangle {
-                                            width: parent.width - 226
-                                            height: 32
-                                            radius: Theme.radiusSm
-                                            color: Theme.surfaceLow
-                                            border.width: 1
-                                            border.color: cityInput.activeFocus ? Theme.accent : Theme.borderSoft
+                                        TextInput {
+                                            id: locationInput
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: Text.AlignVCenter
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fs(12)
+                                            color: Theme.text
+                                            clip: true
+                                            text: Prefs.weatherLocation
 
-                                            TextInput {
-                                                id: cityInput
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 10
-                                                anchors.rightMargin: 10
-                                                verticalAlignment: Text.AlignVCenter
+                                            Text {
+                                                visible: locationInput.text === ""
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: (Math.abs(Prefs.weatherLat) > 0.0001 || Math.abs(Prefs.weatherLon) > 0.0001)
+                                                    ? "Local coordinates active · type city or lat, lon to override"
+                                                    : "Auto-detect at runtime · or enter City / lat, lon"
                                                 font.family: Theme.fontFamily
-                                                font.pixelSize: 12
-                                                color: Theme.text
-                                                text: Prefs.weatherCity
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            width: 105
-                                            height: 32
-                                            radius: Theme.radiusSm
-                                            color: Theme.surfaceLow
-                                            border.width: 1
-                                            border.color: latInput.activeFocus ? Theme.accent : Theme.borderSoft
-
-                                            TextInput {
-                                                id: latInput
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 8
-                                                anchors.rightMargin: 8
-                                                verticalAlignment: Text.AlignVCenter
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 12
-                                                color: Theme.text
-                                                text: String(Prefs.weatherLat)
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            width: 105
-                                            height: 32
-                                            radius: Theme.radiusSm
-                                            color: Theme.surfaceLow
-                                            border.width: 1
-                                            border.color: lonInput.activeFocus ? Theme.accent : Theme.borderSoft
-
-                                            TextInput {
-                                                id: lonInput
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 8
-                                                anchors.rightMargin: 8
-                                                verticalAlignment: Text.AlignVCenter
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 12
-                                                color: Theme.text
-                                                text: String(Prefs.weatherLon)
+                                                font.pixelSize: Theme.fs(11)
+                                                color: Theme.subtext
                                             }
                                         }
                                     }
@@ -3341,26 +3957,23 @@ PanelWindow {
                                             label: "Save & Refresh"
                                             active: true
                                             onClicked: {
-                                                const la = parseFloat(latInput.text);
-                                                const lo = parseFloat(lonInput.text);
-                                                if (cityInput.text.trim() !== "")
-                                                    Prefs.set("weatherCity", cityInput.text.trim());
-                                                if (!isNaN(la)) Prefs.set("weatherLat", la);
-                                                if (!isNaN(lo)) Prefs.set("weatherLon", lo);
+                                                const loc = locationInput.text.trim();
+                                                Prefs.set("weatherLocation", loc);
+                                                if (loc !== "")
+                                                    Prefs.set("weatherCity", "");
                                                 WeatherService.refreshWeather();
                                             }
                                         }
 
                                         Chip {
                                             icon: "󰑐"
-                                            label: "Default (São Luís, MA)"
+                                            label: "Clear Location"
                                             onClicked: {
-                                                Prefs.resetKey("weatherCity");
-                                                Prefs.resetKey("weatherLat");
-                                                Prefs.resetKey("weatherLon");
-                                                cityInput.text = Prefs.weatherCity;
-                                                latInput.text = String(Prefs.weatherLat);
-                                                lonInput.text = String(Prefs.weatherLon);
+                                                Prefs.set("weatherLocation", "");
+                                                Prefs.set("weatherCity", "");
+                                                Prefs.set("weatherLat", 0.0);
+                                                Prefs.set("weatherLon", 0.0);
+                                                locationInput.text = "";
                                                 WeatherService.refreshWeather();
                                             }
                                         }
@@ -4449,6 +5062,14 @@ PanelWindow {
                                             ]
                                             onSelected: (t) => Prefs.set("kdeBindTarget", t)
                                         }
+                                    }
+
+                                    ToggleRow {
+                                        title: "Silent File Transfers"
+                                        desc: "Suppresses KDE Connect transfer progress popups and hides local file paths"
+                                        prefKey: "kdeSilentTransfer"
+                                        checked: Prefs.kdeSilentTransfer
+                                        onToggled: Prefs.set("kdeSilentTransfer", !Prefs.kdeSilentTransfer)
                                     }
 
                                     Row {

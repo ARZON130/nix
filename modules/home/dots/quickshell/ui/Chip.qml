@@ -67,7 +67,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: root.label
             font.family: Theme.fontFamily
-            font.pixelSize: root.fontSize
+            font.pixelSize: Theme.fs(root.fontSize)
             font.weight: root.active ? Font.Bold : Font.DemiBold
             color: root.active ? (root.danger ? Theme.fgError : Theme.fgAccent) : Theme.text
         }

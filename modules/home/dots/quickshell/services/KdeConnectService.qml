@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import ".."
 
 // KDE Connect device discovery & actions singleton (Send File(s), Send Clipboard, Ping, Ring).
 // Polls only while Control Center's KDE Connect subpage is open or on explicit refresh.
@@ -185,6 +186,9 @@ Singleton {
                     const msg = String(o.msg || (o.ok ? "Sent" : "Transfer failed"));
                     root.setStatus(msg);
                     root.transferStatus(o.ok ? "ok" : "error", msg);
+                    if (o.ok && Prefs.kdeSilentTransfer) {
+                        OsdService.showMessage("󰄜", String(o.title || "Sent to Phone"), String(o.detail || "Transfer queued"), false, false, 1800);
+                    }
                 } catch (e) {
                     root.transferStatus("error", "Transfer failed");
                 }
@@ -228,23 +232,29 @@ Singleton {
         }
         root.sending = true;
         root.transferStatus("sending", items.length === 1 ? "Sending 1 item..." : ("Sending " + items.length + " items..."));
+        const silentFlag = Prefs.kdeSilentTransfer ? "1" : "0";
         const args = [
             "sh", "-c",
-            "id=\"$1\"; name=\"$2\"; shift 2; sent=0; first=''; " +
+            "id=\"$1\"; name=\"$2\"; silent=\"$3\"; shift 3; sent=0; first=''; " +
             "for item in \"$@\"; do " +
             "  [ -n \"$item\" ] || continue; " +
-            "  if timeout 20 kdeconnect-cli -d \"$id\" --share \"$item\" >/dev/null 2>&1; then " +
+            "  if timeout 20 kdeconnect-cli -d \"$id\" --share \"$item\" </dev/null >/dev/null 2>&1; then " +
             "    sent=$((sent + 1)); [ -z \"$first\" ] && first=\"$(basename \"$item\")\"; " +
             "  fi; " +
             "done; " +
             "if [ \"$sent\" -gt 0 ]; then " +
-            "  lbl=\"$first\"; [ \"$sent\" -gt 1 ] && lbl=\"${sent} items\"; " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" \"$lbl\" || true; " +
-            "  jq -cn --arg m \"Sent ${lbl} to ${name}\" '{ok:true, msg:$m}'; " +
+            "  if [ \"$silent\" = '1' ]; then " +
+            "    detail=$([ \"$sent\" -eq 1 ] && echo '1 item sent' || echo \"${sent} items sent\"); " +
+            "    jq -cn --arg m \"Sent (${detail})\" --arg t \"Sent to ${name}\" --arg d \"$detail\" '{ok:true, msg:$m, title:$t, detail:$d}'; " +
+            "  else " +
+            "    lbl=\"$first\"; [ \"$sent\" -gt 1 ] && lbl=\"${sent} items\"; " +
+            "    command -v notify-send >/dev/null 2>&1 && notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" \"$lbl\" || true; " +
+            "    jq -cn --arg m \"Sent ${lbl} to ${name}\" --arg t \"Sent to ${name}\" --arg d \"$lbl\" '{ok:true, msg:$m, title:$t, detail:$d}'; " +
+            "  fi; " +
             "else " +
             "  jq -cn --arg m \"Failed to send to ${name}\" '{ok:false, msg:$m}'; " +
             "fi",
-            "arzon-kdc-urls", id, name
+            "arzon-kdc-urls", id, name, silentFlag
         ].concat(items);
         transferProc.command = args;
         transferProc.running = true;
@@ -279,16 +289,17 @@ Singleton {
         }
         root.sending = true;
         root.transferStatus("sending", "Sending text...");
+        const silentFlag = Prefs.kdeSilentTransfer ? "1" : "0";
         transferProc.command = [
             "sh", "-c",
-            "id=\"$1\"; name=\"$2\"; txt=\"$3\"; " +
-            "if timeout 15 kdeconnect-cli -d \"$id\" --share-text \"$txt\" >/dev/null 2>&1; then " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Shared text' || true; " +
-            "  jq -cn --arg m \"Sent text to ${name}\" '{ok:true, msg:$m}'; " +
+            "id=\"$1\"; name=\"$2\"; silent=\"$3\"; txt=\"$4\"; " +
+            "if timeout 15 kdeconnect-cli -d \"$id\" --share-text \"$txt\" </dev/null >/dev/null 2>&1; then " +
+            "  if [ \"$silent\" != '1' ] && command -v notify-send >/dev/null 2>&1; then notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" 'Shared text' || true; fi; " +
+            "  jq -cn --arg m \"Sent text to ${name}\" --arg t \"Sent to ${name}\" --arg d 'Text shared' '{ok:true, msg:$m, title:$t, detail:$d}'; " +
             "else " +
             "  jq -cn --arg m \"Failed to send text to ${name}\" '{ok:false, msg:$m}'; " +
             "fi",
-            "arzon-kdc-text", id, name, clean
+            "arzon-kdc-text", id, name, silentFlag, clean
         ];
         transferProc.running = true;
     }
@@ -307,9 +318,10 @@ Singleton {
         }
         root.sending = true;
         root.transferStatus("sending", "Inspecting clipboard...");
+        const silentFlag = Prefs.kdeSilentTransfer ? "1" : "0";
         transferProc.command = [
             "sh", "-c",
-            "id=\"$1\"; name=\"$2\"; " +
+            "id=\"$1\"; name=\"$2\"; silent=\"$3\"; " +
             "if ! command -v wl-paste >/dev/null 2>&1; then jq -cn '{ok:false, msg:\"wl-paste not installed\"}'; exit 0; fi; " +
             "types=$(timeout 2 wl-paste --list-types 2>/dev/null || true); " +
             "if printf '%s\\n' \"$types\" | grep -qx 'text/uri-list'; then " +
@@ -323,24 +335,25 @@ Singleton {
             "      p=\"${p#file://}\"; " +
             "      if command -v python3 >/dev/null 2>&1; then p=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.unquote(sys.argv[1]))' \"$p\"); fi ;; " +
             "    esac; " +
-            "    if [ -e \"$p\" ] && timeout 20 kdeconnect-cli -d \"$id\" --share \"$p\" >/dev/null 2>&1; then " +
+            "    if [ -e \"$p\" ] && timeout 20 kdeconnect-cli -d \"$id\" --share \"$p\" </dev/null >/dev/null 2>&1; then " +
             "      sent=$((sent + 1)); [ -z \"$first\" ] && first=$(basename \"$p\"); " +
             "    fi; " +
             "  done <<EOF\n$raw\nEOF\n" +
             "  if [ \"$sent\" -gt 0 ]; then " +
+            "    detail=$([ \"$sent\" -eq 1 ] && echo '1 file sent' || echo \"${sent} files sent\"); " +
             "    lbl=\"$first\"; [ \"$sent\" -gt 1 ] && lbl=\"${sent} files\"; " +
-            "    command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" \"$lbl\" || true; " +
-            "    jq -cn --arg m \"Sent ${lbl} to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "    if [ \"$silent\" != '1' ] && command -v notify-send >/dev/null 2>&1; then notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" \"$lbl\" || true; fi; " +
+            "    jq -cn --arg m \"Sent (${detail})\" --arg t \"Sent to ${name}\" --arg d \"$detail\" '{ok:true, msg:$m, title:$t, detail:$d}'; exit 0; " +
             "  fi; " +
             "fi; " +
             "for mime in image/png image/jpeg image/webp; do " +
             "  if printf '%s\\n' \"$types\" | grep -qx \"$mime\"; then " +
             "    ext=\"${mime#image/}\"; tmp=\"/tmp/arzon-kdc-clip-$(date +%s).${ext}\"; " +
             "    if timeout 3 wl-paste -t \"$mime\" > \"$tmp\" 2>/dev/null && [ -s \"$tmp\" ]; then " +
-            "      if timeout 20 kdeconnect-cli -d \"$id\" --share \"$tmp\" >/dev/null 2>&1; then " +
+            "      if timeout 20 kdeconnect-cli -d \"$id\" --share \"$tmp\" </dev/null >/dev/null 2>&1; then " +
             "        (sleep 10 && rm -f \"$tmp\") >/dev/null 2>&1 & " +
-            "        command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Clipboard image' || true; " +
-            "        jq -cn --arg m \"Sent image to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "        if [ \"$silent\" != '1' ] && command -v notify-send >/dev/null 2>&1; then notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" 'Clipboard image' || true; fi; " +
+            "        jq -cn --arg m \"Sent image to ${name}\" --arg t \"Sent to ${name}\" --arg d 'Image sent' '{ok:true, msg:$m, title:$t, detail:$d}'; exit 0; " +
             "      fi; " +
             "    fi; rm -f \"$tmp\"; " +
             "  fi; " +
@@ -349,20 +362,20 @@ Singleton {
             "if [ -n \"$txt\" ]; then " +
             "  case \"$txt\" in " +
             "    http://*|https://*) " +
-            "      if timeout 15 kdeconnect-cli -d \"$id\" --share \"$txt\" >/dev/null 2>&1; then " +
-            "        command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Shared link' || true; " +
-            "        jq -cn --arg m \"Sent link to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "      if timeout 15 kdeconnect-cli -d \"$id\" --share \"$txt\" </dev/null >/dev/null 2>&1; then " +
+            "        if [ \"$silent\" != '1' ] && command -v notify-send >/dev/null 2>&1; then notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" 'Shared link' || true; fi; " +
+            "        jq -cn --arg m \"Sent link to ${name}\" --arg t \"Sent to ${name}\" --arg d 'Link shared' '{ok:true, msg:$m, title:$t, detail:$d}'; exit 0; " +
             "      fi ;; " +
             "    *) " +
-            "      if timeout 15 kdeconnect-cli -d \"$id\" --share-text \"$txt\" >/dev/null 2>&1; then " +
-            "        command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'Shared text' || true; " +
-            "        jq -cn --arg m \"Sent text to ${name}\" '{ok:true, msg:$m}'; exit 0; " +
+            "      if timeout 15 kdeconnect-cli -d \"$id\" --share-text \"$txt\" </dev/null >/dev/null 2>&1; then " +
+            "        if [ \"$silent\" != '1' ] && command -v notify-send >/dev/null 2>&1; then notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" 'Shared text' || true; fi; " +
+            "        jq -cn --arg m \"Sent text to ${name}\" --arg t \"Sent to ${name}\" --arg d 'Text shared' '{ok:true, msg:$m, title:$t, detail:$d}'; exit 0; " +
             "      fi ;; " +
             "  esac; " +
             "  jq -cn --arg m \"Failed to send clipboard to ${name}\" '{ok:false, msg:$m}'; exit 0; " +
             "fi; " +
             "jq -cn '{ok:false, msg:\"Clipboard is empty\"}'",
-            "arzon-kdc-clip", id, name
+            "arzon-kdc-clip", id, name, silentFlag
         ];
         transferProc.running = true;
     }
@@ -375,22 +388,25 @@ Singleton {
             return;
         }
         root.setStatus("Opening file picker...");
+        const silentFlag = Prefs.kdeSilentTransfer ? "1" : "0";
         Quickshell.execDetached([
             "sh", "-c",
-            "id=\"$1\"; name=\"$2\"; " +
+            "id=\"$1\"; name=\"$2\"; silent=\"$3\"; " +
             "if ! command -v zenity >/dev/null 2>&1; then " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' 'KDE Connect' 'zenity is not installed'; exit 0; " +
+            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -h boolean:transient:true -a 'Phone Share' 'KDE Connect' 'zenity is not installed'; exit 0; " +
             "fi; " +
             "files=$(zenity --file-selection --multiple --separator='\\n' --title=\"Send File(s) to $name\" 2>/dev/null || true); " +
             "[ -n \"$files\" ] || exit 0; " +
-            "sent=0; first=''; " +
-            "printf '%s\\n' \"$files\" | while IFS= read -r f; do " +
+            "sent=0; " +
+            "while IFS= read -r f; do " +
             "  [ -f \"$f\" ] || continue; " +
-            "  timeout 20 kdeconnect-cli -d \"$id\" --share \"$f\" >/dev/null 2>&1 && sent=$((sent + 1)); " +
-            "  [ -z \"$first\" ] && first=$(basename \"$f\"); " +
-            "done; " +
-            "command -v notify-send >/dev/null 2>&1 && notify-send -u low -a 'KDE Connect' \"Sent to $name\" 'File transfer started'",
-            "arzon-kdc-share", id, name
+            "  if timeout 20 kdeconnect-cli -d \"$id\" --share \"$f\" </dev/null >/dev/null 2>&1; then sent=$((sent + 1)); fi; " +
+            "done <<EOF\n$files\nEOF\n" +
+            "if [ \"$sent\" -gt 0 ] && command -v notify-send >/dev/null 2>&1; then " +
+            "  detail=$([ \"$sent\" -eq 1 ] && echo '1 file sent' || echo \"${sent} files sent\"); " +
+            "  notify-send -u low -h boolean:transient:true -a 'Phone Share' \"Sent to $name\" \"$detail\" || true; " +
+            "fi",
+            "arzon-kdc-share", id, name, silentFlag
         ]);
     }
 

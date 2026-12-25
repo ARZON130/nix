@@ -40,7 +40,7 @@ PopupSurface {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Notifications"
                     font.family: Theme.fontSans
-                    font.pixelSize: 15
+                    font.pixelSize: Theme.fs(15)
                     font.weight: Font.Bold
                     color: Theme.text
                 }
@@ -80,7 +80,7 @@ PopupSurface {
                     ? "On-screen banners hidden; alerts stay logged here."
                     : "Do Not Disturb active: banners and sounds muted.")
             font.family: Theme.fontSans
-            font.pixelSize: 10
+            font.pixelSize: Theme.fs(10)
             color: Theme.subtext
             elide: Text.ElideRight
         }
@@ -109,7 +109,7 @@ PopupSurface {
                     text: Prefs.notifMode === "dnd" ? "Do Not Disturb enabled"
                         : (Prefs.notifMode === "panel" ? "Silent on screen · No pending alerts" : "All caught up")
                     font.family: Theme.fontSans
-                    font.pixelSize: 13
+                    font.pixelSize: Theme.fs(13)
                     font.weight: Font.DemiBold
                     color: Theme.text
                 }
@@ -152,7 +152,7 @@ PopupSurface {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: notifCard.modelData.app || "System"
                                 font.family: Theme.fontSans
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.fs(10)
                                 font.weight: Font.Bold
                                 color: notifCard.modelData.critical ? Theme.error : Theme.accent
                                 elide: Text.ElideRight
@@ -162,7 +162,7 @@ PopupSurface {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "· " + NotificationService.formatAge(notifCard.modelData.ts)
                                 font.family: Theme.fontMono
-                                font.pixelSize: 9
+                                font.pixelSize: Theme.fs(9)
                                 color: Theme.inkFaint
                             }
                         }
@@ -188,7 +188,7 @@ PopupSurface {
                         width: parent.width
                         text: notifCard.modelData.summary || ""
                         font.family: Theme.fontSans
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.fs(12)
                         font.weight: Font.Bold
                         color: Theme.text
                         wrapMode: Text.WordWrap
@@ -201,7 +201,7 @@ PopupSurface {
                         width: parent.width
                         text: notifCard.modelData.body || ""
                         font.family: Theme.fontSans
-                        font.pixelSize: 11
+                        font.pixelSize: Theme.fs(11)
                         color: Theme.inkMuted
                         wrapMode: Text.WordWrap
                         maximumLineCount: 3

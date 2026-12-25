@@ -50,6 +50,9 @@ Singleton {
         lockBlur: 72,
         lockShowMedia: true,
         fontFamily: "Iosevka Nerd Font",
+        uiFont: "",
+        monoFont: "",
+        fontSizeOffset: 0,
         clock24h: true,
         clockSeconds: true,
         clockDateFormat: "ddd_dm",
@@ -57,9 +60,12 @@ Singleton {
         pomoFocusMin: 25,
         pomoBreakMin: 5,
         weatherUnit: "c",
-        weatherCity: "São Luís, MA",
-        weatherLat: -2.5307,
-        weatherLon: -44.3068,
+        weatherCity: "",
+        weatherLocation: "",
+        weatherLat: 0.0,
+        weatherLon: 0.0,
+        weatherHideLocation: false,
+        weatherAutoHideOnRec: true,
         launcherMode: "command-palette",
         launcherStyle: "morph",
         dockPillMode: "smart",
@@ -99,6 +105,7 @@ Singleton {
         recAudioSystem: true,
         recAudioMic: false,
         kdeBindTarget: "dropzone",
+        kdeSilentTransfer: true,
         autoPauseFullscreen: true
     })
 
@@ -159,6 +166,9 @@ Singleton {
     property int lockBlur: 72                 // 0..100 lock screen blur & dim intensity
     property bool lockShowMedia: true
     property string fontFamily: "Iosevka Nerd Font"
+    property string uiFont: ""                // "" = System Default (Theme default UI/Sans)
+    property string monoFont: ""              // "" = System Default (Theme default Mono)
+    property int fontSizeOffset: 0            // -2 .. +2 px global integer font offset
 
     // Clock & Weather (Clock popup: Today, Calendar, Pomodoro, Timers, Stopwatch, World)
     property bool clock24h: true
@@ -168,9 +178,12 @@ Singleton {
     property int pomoFocusMin: 25
     property int pomoBreakMin: 5
     property string weatherUnit: "c"          // "c" | "f"
-    property string weatherCity: "São Luís, MA"
-    property real weatherLat: -2.5307
-    property real weatherLon: -44.3068
+    property string weatherCity: ""           // Legacy local city label (saved in qs-prefs.json only)
+    property string weatherLocation: ""       // Local city name or "lat, lon" (saved in qs-prefs.json only)
+    property real weatherLat: 0.0
+    property real weatherLon: 0.0
+    property bool weatherHideLocation: false  // Hide city/region name across UI (shows neutral label)
+    property bool weatherAutoHideOnRec: true  // Auto-hide weather location while screen recording is active
 
     // Launcher / Dock Pill / Wallpaper Picker
     property string launcherMode: "command-palette"   // "command-palette" | "dock-drawer" | "rofi"
@@ -252,6 +265,7 @@ Singleton {
 
     // KDE Connect shortcut target & Gaming/Performance
     property string kdeBindTarget: "dropzone"       // "dropzone" | "controlcenter"
+    property bool kdeSilentTransfer: true           // Discreet background file transfers without progress popups/paths
     property bool autoPauseFullscreen: true
 
     readonly property bool barIslands: root.barStyle === "islands"
@@ -398,6 +412,13 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function resetFonts() {
+        root.uiFont = "";
+        root.monoFont = "";
+        root.fontSizeOffset = 0;
+        saveDebounce.restart();
+    }
+
     function setAppBoost(appKey, enabled) {
         const k = String(appKey || "").trim().toLowerCase();
         if (!k)
@@ -518,6 +539,9 @@ Singleton {
             lockBlur: root.lockBlur,
             lockShowMedia: root.lockShowMedia,
             fontFamily: root.fontFamily,
+            uiFont: root.uiFont,
+            monoFont: root.monoFont,
+            fontSizeOffset: root.fontSizeOffset,
             clock24h: root.clock24h,
             clockSeconds: root.clockSeconds,
             clockDateFormat: root.clockDateFormat,
@@ -526,8 +550,11 @@ Singleton {
             pomoBreakMin: root.pomoBreakMin,
             weatherUnit: root.weatherUnit,
             weatherCity: root.weatherCity,
+            weatherLocation: root.weatherLocation,
             weatherLat: root.weatherLat,
             weatherLon: root.weatherLon,
+            weatherHideLocation: root.weatherHideLocation,
+            weatherAutoHideOnRec: root.weatherAutoHideOnRec,
             launcherMode: root.launcherMode,
             launcherStyle: root.launcherStyle,
             dockPillMode: root.dockPillMode,
@@ -573,6 +600,7 @@ Singleton {
             recAudioMic: root.recAudioMic,
             recDir: root.recDir,
             kdeBindTarget: root.kdeBindTarget,
+            kdeSilentTransfer: root.kdeSilentTransfer,
             autoPauseFullscreen: root.autoPauseFullscreen
         }, null, 2) + "\n";
     }
@@ -640,6 +668,12 @@ Singleton {
             root.lockShowMedia = obj.lockShowMedia;
         if (typeof obj.fontFamily === "string" && obj.fontFamily.trim() !== "")
             root.fontFamily = obj.fontFamily.trim();
+        if (typeof obj.uiFont === "string")
+            root.uiFont = obj.uiFont.trim();
+        if (typeof obj.monoFont === "string")
+            root.monoFont = obj.monoFont.trim();
+        if (typeof obj.fontSizeOffset === "number")
+            root.fontSizeOffset = Math.max(-2, Math.min(2, Math.round(obj.fontSizeOffset)));
         if (typeof obj.clock24h === "boolean")
             root.clock24h = obj.clock24h;
         if (typeof obj.clockSeconds === "boolean")
@@ -654,12 +688,18 @@ Singleton {
             root.pomoBreakMin = Math.max(1, Math.min(30, Math.round(obj.pomoBreakMin)));
         if (obj.weatherUnit === "c" || obj.weatherUnit === "f")
             root.weatherUnit = obj.weatherUnit;
-        if (typeof obj.weatherCity === "string" && obj.weatherCity.trim() !== "")
+        if (typeof obj.weatherCity === "string")
             root.weatherCity = obj.weatherCity.trim();
+        if (typeof obj.weatherLocation === "string")
+            root.weatherLocation = obj.weatherLocation.trim();
         if (typeof obj.weatherLat === "number")
             root.weatherLat = obj.weatherLat;
         if (typeof obj.weatherLon === "number")
             root.weatherLon = obj.weatherLon;
+        if (typeof obj.weatherHideLocation === "boolean")
+            root.weatherHideLocation = obj.weatherHideLocation;
+        if (typeof obj.weatherAutoHideOnRec === "boolean")
+            root.weatherAutoHideOnRec = obj.weatherAutoHideOnRec;
         if (obj.launcherMode === "command-palette" || obj.launcherMode === "rofi")
             root.launcherMode = obj.launcherMode;
         else if (obj.launcherMode === "dock-drawer")
@@ -778,6 +818,8 @@ Singleton {
             root.recDir = obj.recDir.trim();
         if (obj.kdeBindTarget === "dropzone" || obj.kdeBindTarget === "controlcenter")
             root.kdeBindTarget = obj.kdeBindTarget;
+        if (typeof obj.kdeSilentTransfer === "boolean")
+            root.kdeSilentTransfer = obj.kdeSilentTransfer;
         if (typeof obj.autoPauseFullscreen === "boolean")
             root.autoPauseFullscreen = obj.autoPauseFullscreen;
     }

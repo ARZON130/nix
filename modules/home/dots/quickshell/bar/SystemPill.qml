@@ -55,8 +55,8 @@ Pill {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.muted ? "MUTE" : (root.volPct + "%")
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 12
+                    font.family: Theme.fontMono
+                    font.pixelSize: Theme.fs(12)
                     font.weight: Font.DemiBold
                     color: root.muted || root.over100 ? Theme.error : Theme.text
                     Behavior on color { ColorAnimation { duration: 150 } }

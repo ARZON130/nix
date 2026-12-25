@@ -120,7 +120,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "REC"
                 font.family: Theme.fontFamily
-                font.pixelSize: 10
+                font.pixelSize: Theme.fs(10)
                 font.weight: Font.Bold
                 color: Theme.error
             }
@@ -128,8 +128,8 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: HardwareService.recElapsed
-                font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.family: Theme.fontMono
+                font.pixelSize: Theme.fs(12)
                 font.weight: Font.Bold
                 color: Theme.text
             }

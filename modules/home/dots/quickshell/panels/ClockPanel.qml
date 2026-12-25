@@ -4,7 +4,7 @@ import "../ui"
 import "../services"
 
 // Unified Clock, Calendar & Time Suite popup:
-// - "today": Hero clock + quantized Solar Horizon Arc + Open-Meteo weather (São Luís, MA) + reminders
+// - "today": Hero clock + quantized Solar Horizon Arc + Open-Meteo weather + reminders
 // - "calendar": Crisp QML month calendar grid
 // - "pomodoro": Configurable Focus/Break cycles with safe Auto-DND
 // - "timers": Quick presets + custom countdown timers persisted across reloads
@@ -204,7 +204,7 @@ PopupSurface {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Clock & Time Suite"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 15
+                    font.pixelSize: Theme.fs(15)
                     font.weight: Font.Bold
                     color: Theme.text
                 }
@@ -306,7 +306,7 @@ PopupSurface {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: tCell.modelData.label
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Theme.fs(10)
                                     font.weight: tCell.isActive ? Font.Bold : Font.DemiBold
                                     color: tCell.isActive ? Theme.fgAccent : Theme.text
                                 }
@@ -331,7 +331,7 @@ PopupSurface {
             height: parent.height - 82
             clip: true
 
-            // === TAB 1: TODAY (Hero Clock + Quantized Solar Arc + Open-Meteo São Luís, MA + Reminders) ===
+            // === TAB 1: TODAY (Hero Clock + Quantized Solar Arc + Open-Meteo Weather + Reminders) ===
             Flickable {
                 readonly property bool tabActive: root.activeTab === "today"
                 opacity: tabActive ? 1.0 : 0.0
@@ -511,7 +511,7 @@ PopupSurface {
                                 Text {
                                     width: parent.width
                                     horizontalAlignment: Text.AlignRight
-                                    text: WeatherService.condition + " · " + Prefs.weatherCity
+                                    text: WeatherService.conditionSubtitle
                                     font.family: Theme.fontSans
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
