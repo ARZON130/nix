@@ -93,7 +93,7 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰕮",
             label: "Top Bar",
-            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join"
+            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth night light dnd huion awake game mode"
         },
         {
             id: "widgets",
@@ -107,7 +107,7 @@ PanelWindow {
             group: "SYSTEM",
             icon: "󰹑",
             label: "Capture & Notifications",
-            keywords: "screenshot capture freeze annotate instant print copy save delay recent captures rec recording fps 30 60 system audio microphone notifications popups panel dnd sounds test notify"
+            keywords: "screenshot capture freeze annotate instant print copy save delay recent captures rec recording fps 30 60 system audio microphone notifications popups panel dnd sounds test notify tone chime glint pulse tap bluetooth capslock preview"
         },
         {
             id: "devices",
@@ -282,6 +282,20 @@ PanelWindow {
         Quickshell.execDetached(["xdg-open", path]);
     }
 
+    function ccTileMeta(tileId) {
+        switch (tileId) {
+        case "network":    return { icon: "󰤨", label: "Wi-Fi / Network", desc: "Connection status and Network subpage" };
+        case "bluetooth":  return { icon: "󰂯", label: "Bluetooth", desc: "Adapter toggle and device pairing subpage" };
+        case "rec":        return { icon: "󰑋", label: "Screen Recording", desc: "Start or stop AMD GPU screen recording" };
+        case "nightlight": return { icon: "󰖔", label: "Night Light", desc: "Warm color temperature filter (hyprsunset)" };
+        case "dnd":        return { icon: "󰂛", label: "Do Not Disturb", desc: "Silence notification popups and tones" };
+        case "huion":      return { icon: "󰏫", label: "Huion / Drawing Mode", desc: "Toggle Drawing Mode and tablet settings" };
+        case "awake":      return { icon: "󰅶", label: "Keep Awake", desc: "Inhibit idle screen lock and DPMS" };
+        case "gamemode":   return { icon: "󰊗", label: "Game Mode", desc: "Pause animations and visual effects for 180Hz" };
+        default:           return { icon: "󰕮", label: String(tileId || ""), desc: "" };
+        }
+    }
+
     function reloadKeybinds() {
         hyprConfFile.reload();
         if (hyprConfFile.text() === "")
@@ -301,6 +315,7 @@ PanelWindow {
         if (t === "bracketright") return "]";
         if (t === "space") return "SPACE";
         if (t === "Return") return "ENTER";
+        if (t === "BackSpace") return "BACKSPACE";
         if (t === "Escape") return "ESC";
         if (t === "mouse:272") return "LMB";
         if (t === "mouse:273") return "RMB";
@@ -363,7 +378,16 @@ PanelWindow {
             if (low.indexOf("delay") !== -1) return { cat: "Screenshots & Recording", desc: "3s Delayed Fullscreen Capture" };
             if (low.indexOf("qsshot all") !== -1 || low.indexOf("screenshot.sh all") !== -1) return { cat: "Screenshots & Recording", desc: "Capture All Monitors Combined" };
             if (low.indexOf("replay") !== -1) return { cat: "Screenshots & Recording", desc: "Toggle Screen Recording" };
-            if (low.indexOf("alacritty") !== -1) return { cat: "Applications", desc: "Open Terminal (Alacritty)" };
+            if (low.indexOf("cwdlaunch terminal") !== -1 || low.indexOf("cwd-launch.sh terminal") !== -1) return { cat: "Applications", desc: "Open Terminal (Inherit Active CWD)" };
+            if (low.indexOf("cwdlaunch files") !== -1 || low.indexOf("cwd-launch.sh files") !== -1) return { cat: "Applications", desc: "Open Files in Active CWD (Nautilus)" };
+            if (low.indexOf("winopacity opaque") !== -1 || low.indexOf("window-opacity-toggle.sh opaque") !== -1) return { cat: "Windows & Layout", desc: "Toggle Forced Solid Opaque Window" };
+            if (low.indexOf("winopacity") !== -1 || low.indexOf("window-opacity-toggle") !== -1) return { cat: "Windows & Layout", desc: "Toggle Focused Window Translucency" };
+            if (low.indexOf("launchfocus --new") !== -1 && low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Open New Firefox Window" };
+            if (low.indexOf("launchfocus") !== -1 && low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch or Focus Firefox" };
+            if (low.indexOf("launchfocus") !== -1 && low.indexOf("nautilus") !== -1) return { cat: "Applications", desc: "Launch or Focus Files (Nautilus)" };
+            if (low.indexOf("launchfocus --new") !== -1 && low.indexOf("steam") !== -1) return { cat: "Applications", desc: "Force Launch Steam" };
+            if (low.indexOf("launchfocus") !== -1 && low.indexOf("steam") !== -1) return { cat: "Applications", desc: "Launch or Focus Steam" };
+            if (low.indexOf("alacritty") !== -1) return { cat: "Applications", desc: "Open Fresh Terminal (Home)" };
             if (low.indexOf("scratch") !== -1) return { cat: "Applications", desc: "Toggle Terminal Scratchpad" };
             if (low.indexOf("qsclip") !== -1 || low.indexOf("clipboard-picker") !== -1) return { cat: "Applications", desc: "Open Clipboard History" };
             if (low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch Firefox Browser" };
@@ -2398,7 +2422,7 @@ PanelWindow {
 
                                     ToggleRow {
                                         title: "Popup Concave Join"
-                                        desc: "Fuse open bar popups cleanly to the active pill or bar edge with curved BarFlare wings"
+                                        desc: "Join popups seamlessly with curved BarFlare wings in Full bar style"
                                         prefKey: "barPopupJoin"
                                         checked: Prefs.barPopupJoin
                                         onToggled: Prefs.set("barPopupJoin", !Prefs.barPopupJoin)
@@ -2520,6 +2544,155 @@ PanelWindow {
                                         prefKey: "clockSeconds"
                                         checked: Prefs.clockSeconds
                                         onToggled: Prefs.set("clockSeconds", !Prefs.clockSeconds)
+                                    }
+                                }
+                            }
+
+                            // Customizable Control Center Quick Tiles Card
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 14
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 10
+
+                                    Item {
+                                        width: parent.width
+                                        height: 24
+
+                                        SectionTitle {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰕮"
+                                            title: "CONTROL CENTER TILES"
+                                        }
+
+                                        Chip {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰑐"
+                                            label: "Reset Default"
+                                            fontSize: 10
+                                            chipHeight: 24
+                                            padX: 8
+                                            onClicked: Prefs.resetCcTiles()
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: "Show, hide, or reorder quick toggle tiles inside the Control Center grid."
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        color: Theme.subtext
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: Prefs.ccTiles
+
+                                            Rectangle {
+                                                required property var modelData
+                                                required property int index
+                                                readonly property var meta: win.ccTileMeta(modelData.id)
+
+                                                width: parent.width
+                                                height: 44
+                                                radius: Theme.radiusSm
+                                                color: Theme.alpha(Theme.surfaceLow, modelData.enabled ? 0.80 : 0.42)
+                                                border.width: 1
+                                                border.color: modelData.enabled ? Theme.borderSoft : "transparent"
+
+                                                Item {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 10
+                                                    anchors.rightMargin: 10
+
+                                                    Row {
+                                                        anchors.left: parent.left
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 9
+                                                        width: parent.width - 134
+
+                                                        Icon {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: meta.icon
+                                                            size: 14
+                                                            color: modelData.enabled ? Theme.accent : Theme.inkFaint
+                                                        }
+
+                                                        Column {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: parent.width - 26
+                                                            spacing: 1
+
+                                                            Text {
+                                                                width: parent.width
+                                                                text: meta.label
+                                                                font.family: Theme.fontFamily
+                                                                font.pixelSize: 12
+                                                                font.weight: Font.DemiBold
+                                                                color: modelData.enabled ? Theme.text : Theme.subtext
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            Text {
+                                                                width: parent.width
+                                                                text: meta.desc
+                                                                font.family: Theme.fontFamily
+                                                                font.pixelSize: 10
+                                                                color: Theme.subtext
+                                                                elide: Text.ElideRight
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Row {
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 5
+
+                                                        Chip {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            icon: "󰁝"
+                                                            iconSize: 11
+                                                            chipHeight: 24
+                                                            padX: 6
+                                                            opacity: index > 0 ? 1.0 : 0.35
+                                                            onClicked: {
+                                                                if (index > 0)
+                                                                    Prefs.moveCcTile(modelData.id, -1);
+                                                            }
+                                                        }
+
+                                                        Chip {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            icon: "󰁅"
+                                                            iconSize: 11
+                                                            chipHeight: 24
+                                                            padX: 6
+                                                            opacity: index < Prefs.ccTiles.length - 1 ? 1.0 : 0.35
+                                                            onClicked: {
+                                                                if (index < Prefs.ccTiles.length - 1)
+                                                                    Prefs.moveCcTile(modelData.id, 1);
+                                                            }
+                                                        }
+
+                                                        Switch {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            checked: !!modelData.enabled
+                                                            onToggled: Prefs.toggleCcTile(modelData.id)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3946,10 +4119,65 @@ PanelWindow {
 
                                     ToggleRow {
                                         title: "Notification Sounds"
-                                        desc: "Plays a subtle chime for incoming notifications (muted in DND)"
+                                        desc: "Plays the selected tone for incoming notifications (muted in DND & Game Mode)"
                                         prefKey: "soundNotif"
                                         checked: Prefs.soundNotif
                                         onToggled: Prefs.set("soundNotif", !Prefs.soundNotif)
+                                    }
+
+                                    // Notification Tone Selector + Live Preview
+                                    Column {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Item {
+                                            width: parent.width
+                                            height: 24
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Notification Tone"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
+                                            }
+
+                                            Chip {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                icon: "󰕾"
+                                                label: "Preview"
+                                                fontSize: 10
+                                                chipHeight: 24
+                                                padX: 8
+                                                onClicked: SoundService.preview("notify")
+                                            }
+                                        }
+
+                                        Flow {
+                                            width: parent.width
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: SoundService.notifSoundOptions
+
+                                                Chip {
+                                                    required property var modelData
+                                                    label: modelData.label
+                                                    active: Prefs.notifSound === modelData.id
+                                                    fontSize: 11
+                                                    chipHeight: 26
+                                                    padX: 10
+                                                    onClicked: {
+                                                        Prefs.set("notifSound", modelData.id);
+                                                        if (modelData.id !== "none")
+                                                            SoundService.preview(modelData.id);
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
 
                                     ToggleRow {
@@ -3960,10 +4188,44 @@ PanelWindow {
                                         onToggled: Prefs.set("soundRec", !Prefs.soundRec)
                                     }
 
+                                    ToggleRow {
+                                        title: "Screenshot Capture Sound"
+                                        desc: "Subtle shutter click when saving or copying a screenshot"
+                                        prefKey: "soundScreenshot"
+                                        checked: Prefs.soundScreenshot
+                                        onToggled: Prefs.set("soundScreenshot", !Prefs.soundScreenshot)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Microphone Mute / Unmute"
+                                        desc: "Subtle feedback tone when toggling microphone mute"
+                                        prefKey: "soundMic"
+                                        checked: Prefs.soundMic
+                                        onToggled: Prefs.set("soundMic", !Prefs.soundMic)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Bluetooth Connect / Disconnect"
+                                        desc: "Subtle chime when a Bluetooth device connects or disconnects"
+                                        prefKey: "soundBluetooth"
+                                        checked: Prefs.soundBluetooth
+                                        onToggled: Prefs.set("soundBluetooth", !Prefs.soundBluetooth)
+                                    }
+
+                                    ToggleRow {
+                                        title: "Caps Lock Toggle"
+                                        desc: "Event-driven soft click on Caps Lock key press (zero polling)"
+                                        prefKey: "soundCapsLock"
+                                        checked: Prefs.soundCapsLock
+                                        onToggled: Prefs.set("soundCapsLock", !Prefs.soundCapsLock)
+                                    }
+
                                     Row {
                                         spacing: 8
-                                        Chip { icon: "󰂚"; label: "Test Notify"; onClicked: SoundService.preview("notify") }
-                                        Chip { icon: "󰑋"; label: "Test Rec";    onClicked: SoundService.preview("rec-start") }
+                                        Chip { icon: "󰂚"; label: "Preview Tone"; onClicked: SoundService.preview("notify") }
+                                        Chip { icon: "󰹑"; label: "Test Shot";    onClicked: SoundService.preview("screenshot") }
+                                        Chip { icon: "󰍬"; label: "Test Mic";     onClicked: SoundService.preview("mic") }
+                                        Chip { icon: "󰑋"; label: "Test Rec";     onClicked: SoundService.preview("rec-start") }
                                     }
                                 }
                             }

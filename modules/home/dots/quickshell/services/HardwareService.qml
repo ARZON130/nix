@@ -71,6 +71,7 @@ Singleton {
     readonly property int notifCount: NotificationService.count
     readonly property var notifications: NotificationService.history
     property bool _recBooted: false
+    property double _lastRecToggleMs: 0
 
     property real _prevCpuTotal: 0
     property real _prevCpuIdle: 0
@@ -129,7 +130,7 @@ Singleton {
 
     Timer {
         id: recCheckSoonTimer
-        interval: 550
+        interval: 700
         repeat: false
         onTriggered: root.refreshRecording()
     }
@@ -371,6 +372,11 @@ Singleton {
     }
 
     function toggleRecording() {
+        const now = Date.now();
+        if (now - root._lastRecToggleMs < 700)
+            return;
+        root._lastRecToggleMs = now;
+
         if (root.recOn) {
             root.stopRecording();
             return;
@@ -384,16 +390,18 @@ Singleton {
         Quickshell.execDetached([
             "sh", "-c",
             "mon=\"$1\"; fps=\"$2\"; dir=\"$3\"; aud=\"$4\"; " +
+            "rm -f /tmp/arzon-wl-cache-control.json; " +
             "if ! command -v gpu-screen-recorder >/dev/null 2>&1; then " +
             "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording error' 'gpu-screen-recorder is not installed'; exit 0; " +
             "fi; " +
+            "if pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1; then exit 0; fi; " +
             "mkdir -p \"$dir\"; out=\"$dir/rec_$(date +%Y-%m-%d_%H-%M-%S).mp4\"; " +
             "if [ -n \"$aud\" ]; then " +
             "  setsid -f gpu-screen-recorder -w \"$mon\" -f \"$fps\" -a \"$aud\" -c mp4 -o \"$out\" </dev/null >/tmp/arzon-replay-gsr.log 2>&1; " +
             "else " +
             "  setsid -f gpu-screen-recorder -w \"$mon\" -f \"$fps\" -c mp4 -o \"$out\" </dev/null >/tmp/arzon-replay-gsr.log 2>&1; " +
             "fi; " +
-            "sleep 0.35; " +
+            "sleep 0.4; " +
             "pid=$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true); " +
             "if [ -n \"$pid\" ]; then " +
             "  printf '%s\\n' \"$pid\" > /tmp/arzon-replay-gsr.pid; " +
@@ -412,6 +420,7 @@ Singleton {
     function stopRecording() {
         Quickshell.execDetached([
             "sh", "-c",
+            "rm -f /tmp/arzon-wl-cache-control.json; " +
             "pid=''; [ -r /tmp/arzon-replay-gsr.pid ] && read -r pid < /tmp/arzon-replay-gsr.pid; " +
             "[ -z \"$pid\" ] && pid=$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true); " +
             "out=''; [ -r /tmp/arzon-replay-gsr.out ] && read -r out < /tmp/arzon-replay-gsr.out; " +

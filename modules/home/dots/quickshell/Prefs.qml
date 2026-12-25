@@ -14,6 +14,7 @@ Singleton {
     property bool hasSnapshot: false
     property string snapshotSavedAt: ""
     property string _snapshotPayload: ""
+    property double _lastSelfSaveMs: 0
     // Runtime-only flag (not persisted): disables widget geometry easing during live drag/resize
     property bool widgetInteracting: false
 
@@ -68,8 +69,13 @@ Singleton {
         wallpaperTransition: "grow",
         dynamicFolders: true,
         notifMode: "popups",
+        notifSound: "default",
         soundNotif: true,
         soundRec: true,
+        soundScreenshot: true,
+        soundMic: true,
+        soundBluetooth: true,
+        soundCapsLock: true,
         masterBoost: false,
         cavaEnabled: true,
         cavaBars: 32,
@@ -95,6 +101,17 @@ Singleton {
         kdeBindTarget: "dropzone",
         autoPauseFullscreen: true
     })
+
+    readonly property var defaultCcTiles: [
+        { id: "network",    enabled: true },
+        { id: "bluetooth",  enabled: true },
+        { id: "rec",        enabled: true },
+        { id: "nightlight", enabled: true },
+        { id: "dnd",        enabled: true },
+        { id: "huion",      enabled: true },
+        { id: "awake",      enabled: false },
+        { id: "gamemode",   enabled: false }
+    ]
 
     readonly property var defaultWidgetGeoms: ({
         clock:       { x: 40,  y: 76,  w: 280, h: 112, minW: 190, minH: 84,  maxW: 520, maxH: 240 },
@@ -170,8 +187,25 @@ Singleton {
 
     // Notifications & Sounds
     property string notifMode: "popups"             // "popups" | "panel" | "dnd"
+    property string notifSound: "default"           // "default" | "chime" | "glint" | "pulse" | "tap" | "none"
     property bool soundNotif: true
     property bool soundRec: true
+    property bool soundScreenshot: true
+    property bool soundMic: true
+    property bool soundBluetooth: true
+    property bool soundCapsLock: true
+
+    // Customizable Control Center Quick Tiles (ordered list of { id, enabled })
+    property var ccTiles: [
+        { id: "network",    enabled: true },
+        { id: "bluetooth",  enabled: true },
+        { id: "rec",        enabled: true },
+        { id: "nightlight", enabled: true },
+        { id: "dnd",        enabled: true },
+        { id: "huion",      enabled: true },
+        { id: "awake",      enabled: false },
+        { id: "gamemode",   enabled: false }
+    ]
 
     // Per-device / per-app independent 150% audio boost
     property bool masterBoost: false
@@ -299,6 +333,71 @@ Singleton {
         saveDebounce.restart();
     }
 
+    function _normalizeCcTiles(raw) {
+        const defaultsMap = {};
+        for (let i = 0; i < root.defaultCcTiles.length; i++)
+            defaultsMap[root.defaultCcTiles[i].id] = root.defaultCcTiles[i].enabled;
+
+        const out = [];
+        const seen = {};
+        if (Array.isArray(raw)) {
+            for (let i = 0; i < raw.length; i++) {
+                const it = raw[i];
+                if (!it || typeof it !== "object")
+                    continue;
+                const tid = String(it.id || "");
+                if (defaultsMap[tid] === undefined || seen[tid])
+                    continue;
+                seen[tid] = true;
+                out.push({ id: tid, enabled: typeof it.enabled === "boolean" ? it.enabled : defaultsMap[tid] });
+            }
+        }
+        for (let i = 0; i < root.defaultCcTiles.length; i++) {
+            const def = root.defaultCcTiles[i];
+            if (!seen[def.id])
+                out.push({ id: def.id, enabled: def.enabled });
+        }
+        return out;
+    }
+
+    function enabledCcTiles() {
+        const out = [];
+        for (let i = 0; i < root.ccTiles.length; i++) {
+            const it = root.ccTiles[i];
+            if (it && it.enabled)
+                out.push(it.id);
+        }
+        return out;
+    }
+
+    function toggleCcTile(tileId) {
+        const next = root.ccTiles.map((it) => {
+            if (!it || it.id !== tileId)
+                return it;
+            return { id: it.id, enabled: !it.enabled };
+        });
+        root.ccTiles = next;
+        saveDebounce.restart();
+    }
+
+    function moveCcTile(tileId, delta) {
+        const idx = root.ccTiles.findIndex((it) => it && it.id === tileId);
+        const target = idx + delta;
+        if (idx < 0 || target < 0 || target >= root.ccTiles.length)
+            return;
+        const next = root.ccTiles.slice();
+        const tmp = next[idx];
+        next[idx] = next[target];
+        next[target] = tmp;
+        root.ccTiles = next;
+        saveDebounce.restart();
+    }
+
+    function resetCcTiles() {
+        root.ccTiles = root._normalizeCcTiles([]);
+        saveDebounce.restart();
+    }
+
     function setAppBoost(appKey, enabled) {
         const k = String(appKey || "").trim().toLowerCase();
         if (!k)
@@ -375,6 +474,7 @@ Singleton {
         root.recDir = root.homeDir + "/Videos/Recordings";
         root.wallpaperDir = root.homeDir + "/Pictures/Wallpapers";
         root.appBoostMap = ({});
+        root.resetCcTiles();
         root.resetWidgetPositions();
         root._applyHyprVisualKeywords();
         saveDebounce.restart();
@@ -438,8 +538,14 @@ Singleton {
             wallpaperTransition: root.wallpaperTransition,
             dynamicFolders: root.dynamicFolders,
             notifMode: root.notifMode,
+            notifSound: root.notifSound,
             soundNotif: root.soundNotif,
             soundRec: root.soundRec,
+            soundScreenshot: root.soundScreenshot,
+            soundMic: root.soundMic,
+            soundBluetooth: root.soundBluetooth,
+            soundCapsLock: root.soundCapsLock,
+            ccTiles: root.ccTiles,
             masterBoost: root.masterBoost,
             appBoostMap: root.appBoostMap,
             cavaEnabled: root.cavaEnabled,
@@ -580,10 +686,22 @@ Singleton {
             root.dynamicFolders = obj.dynamicFolders;
         if (obj.notifMode === "popups" || obj.notifMode === "panel" || obj.notifMode === "dnd")
             root.notifMode = obj.notifMode;
+        if (obj.notifSound === "default" || obj.notifSound === "chime" || obj.notifSound === "glint" || obj.notifSound === "pulse" || obj.notifSound === "tap" || obj.notifSound === "none")
+            root.notifSound = obj.notifSound;
         if (typeof obj.soundNotif === "boolean")
             root.soundNotif = obj.soundNotif;
         if (typeof obj.soundRec === "boolean")
             root.soundRec = obj.soundRec;
+        if (typeof obj.soundScreenshot === "boolean")
+            root.soundScreenshot = obj.soundScreenshot;
+        if (typeof obj.soundMic === "boolean")
+            root.soundMic = obj.soundMic;
+        if (typeof obj.soundBluetooth === "boolean")
+            root.soundBluetooth = obj.soundBluetooth;
+        if (typeof obj.soundCapsLock === "boolean")
+            root.soundCapsLock = obj.soundCapsLock;
+        if (Array.isArray(obj.ccTiles))
+            root.ccTiles = root._normalizeCcTiles(obj.ccTiles);
         if (typeof obj.masterBoost === "boolean")
             root.masterBoost = obj.masterBoost;
         if (obj.appBoostMap && typeof obj.appBoostMap === "object") {
@@ -669,6 +787,7 @@ Singleton {
         interval: 200
         repeat: false
         onTriggered: {
+            root._lastSelfSaveMs = Date.now();
             const payload = root.toJsonString();
             Quickshell.execDetached([
                 "sh", "-c",
@@ -694,7 +813,11 @@ Singleton {
             root.loaded = true;
             saveDebounce.restart();
         }
-        onFileChanged: prefsFile.reload()
+        onFileChanged: {
+            if (saveDebounce.running || (Date.now() - root._lastSelfSaveMs) < 900)
+                return;
+            prefsFile.reload();
+        }
     }
 
     FileView {

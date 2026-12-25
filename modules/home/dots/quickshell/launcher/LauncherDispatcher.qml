@@ -97,7 +97,7 @@ Item {
     FileView {
         id: frecencyFile
         path: root.frecencyPath
-        watchChanges: true
+        watchChanges: false
         printErrors: false
         onLoaded: {
             try {
@@ -107,7 +107,6 @@ Item {
             } catch (e) {
             }
         }
-        onFileChanged: frecencyFile.reload()
     }
 
     // === RUN COMMAND HISTORY STORE (~/.config/arzon/launcher-cmd-history.json) ===
@@ -145,7 +144,7 @@ Item {
     FileView {
         id: cmdHistoryFile
         path: root.cmdHistoryPath
-        watchChanges: true
+        watchChanges: false
         printErrors: false
         onLoaded: {
             try {
@@ -155,7 +154,6 @@ Item {
             } catch (e) {
             }
         }
-        onFileChanged: cmdHistoryFile.reload()
     }
 
     // === INTERNAL SYSTEM & SHELL ACTIONS CATALOG ===

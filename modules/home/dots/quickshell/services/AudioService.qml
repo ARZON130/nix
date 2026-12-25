@@ -292,6 +292,7 @@ Singleton {
         const nextMuted = !root.micMuted;
         root.snapMicMuted = nextMuted;
         Quickshell.execDetached(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"]);
+        SoundService.playMic(nextMuted);
         if (showOsd)
             OsdService.showMic(nextMuted);
         postActionRefresh.restart();

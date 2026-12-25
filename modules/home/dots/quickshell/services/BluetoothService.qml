@@ -16,6 +16,8 @@ Singleton {
     property bool busy: false
     property string statusMsg: ""
     property var devices: []       // [{ mac, name, connected, paired, battery, glyph, status }]
+    property bool _btReady: false
+    property int _prevConnectedCount: 0
 
     readonly property int connectedCount: {
         let c = 0;
@@ -138,8 +140,18 @@ Singleton {
                     root.powered = !!o.powered;
                     if (!scanProc.running)
                         root.scanning = !!o.scanning;
-                    if (Array.isArray(o.devices))
+                    if (Array.isArray(o.devices)) {
                         root.devices = o.devices;
+                        let newConn = 0;
+                        for (let i = 0; i < o.devices.length; i++) {
+                            if (o.devices[i] && o.devices[i].connected)
+                                newConn += 1;
+                        }
+                        if (root._btReady && newConn !== root._prevConnectedCount)
+                            SoundService.playBluetooth(newConn > root._prevConnectedCount);
+                        root._prevConnectedCount = newConn;
+                        root._btReady = true;
+                    }
                 } catch (e) {
                 }
             }

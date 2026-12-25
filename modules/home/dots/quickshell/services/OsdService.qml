@@ -137,10 +137,12 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 const on = text.trim() === "1";
-                if (ledProbeProc.mode === "num")
+                if (ledProbeProc.mode === "num") {
                     root.showMessage("󰎠", on ? "Num Lock On" : "Num Lock Off", "", on, false, 1100);
-                else
+                } else {
+                    SoundService.playCapsLock(on);
                     root.showMessage("󰪛", on ? "Caps Lock On" : "Caps Lock Off", "", on, false, 1100);
+                }
             }
         }
     }

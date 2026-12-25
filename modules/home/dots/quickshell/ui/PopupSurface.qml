@@ -10,8 +10,8 @@ import "../services"
 // - Anchors visually right below/above the triggering bar pill (Clock, Media, Notif, Tray, Privacy, Control/Audio/Power)
 //   without hiding or covering any bar pills.
 // - Expands from the pill's exact width/capsule shape into the full rounded panel using 180Hz
-//   SpatialSpring physics (Easing.OutBack), with dynamic GPU BarFlare concave junctions (Full bar flush wings
-//   or Islands/Capsule pill-to-card concave bridge when Prefs.barPopupJoin is enabled),
+//   SpatialSpring physics (Easing.OutBack), with dynamic GPU BarFlare concave wings strictly in Full bar
+//   mode when Prefs.barPopupJoin is enabled (clean closed floating card in Islands/Capsule modes),
 //   static Wayland surface headroom (zero resize jitter/binding loops), and HyprlandFocusGrab dismissal.
 PanelWindow {
     id: root
@@ -53,16 +53,11 @@ PanelWindow {
         && !HardwareService.gameMode
         && !HyprService.fullscreenOnScreen(root.screenName)
 
-    // Concave join mode:
-    // - Full bar + barPopupJoin: flush outer BarFlare wings directly along bar seam
-    // - Islands/Capsule + barPopupJoin: seamless pill-to-card glass bridge + dual concave flares
-    // - barPopupJoin === false: clean detached floating card (or classic flush Full bar without wings)
-    readonly property bool useFullFlush: Prefs.barFull && Prefs.barPopupJoin
-    readonly property bool usePillBridge: !Prefs.barFull && Prefs.barPopupJoin
-    readonly property bool flushToBar: root.useFullFlush
-    readonly property int bridgeGap: root.usePillBridge ? 8 : 0
-    readonly property int barGap: (root.useFullFlush || root.usePillBridge) ? 0 : 5
-    readonly property int flareSize: root.useFullFlush ? 16 : (root.usePillBridge ? 12 : 0)
+    // Concave BarFlare join applies strictly to Full bar mode (straight bar seam with barGap: 0).
+    // Islands & Capsule styles always render a clean closed rounded floating card with 5px gap.
+    readonly property bool flushToBar: Prefs.barFull && Prefs.barPopupJoin
+    readonly property int barGap: root.flushToBar ? 0 : 5
+    readonly property int flareSize: root.flushToBar ? 16 : 0
     readonly property int shadowPad: 12
     // Extra headroom so high-bounce OutBack overshoot never clips or resizes the Wayland surface
     readonly property int overshootPad: 44
@@ -106,7 +101,7 @@ PanelWindow {
     readonly property int winX: Math.max(0, root.rawMinX - root.sideExtra)
     readonly property int winRight: Math.min(root.sw, root.rawMaxX + root.sideExtra)
     readonly property int winW: Math.max(root.panelWidth + root.shadowPad * 2, root.winRight - root.winX)
-    readonly property int winH: root.panelHeight + root.bridgeGap + root.shadowPad + root.overshootPad
+    readonly property int winH: root.panelHeight + root.shadowPad + root.overshootPad
 
     readonly property int pillLocalX: root.pillX - root.winX
     readonly property int targetLocalX: root.targetX - root.winX
@@ -123,20 +118,6 @@ PanelWindow {
         const pillMid = root.pillLocalX + root.pillW / 2;
         return Math.max(12, Math.min(frame.width - 12, pillMid - frame.x));
     }
-
-    // Clamped bridge neck bounds inside frame's flat bar-facing edge (strict int; never clips rounded corners)
-    readonly property int bridgeMargin: root.activeRad + root.flareSize + 2
-    readonly property int bridgeMaxNeckW: Math.max(0, Math.round(frame.width) - root.bridgeMargin * 2)
-    readonly property int bridgeNeckW: root.bridgeMaxNeckW >= 24
-        ? Math.max(24, Math.min(root.bridgeMaxNeckW, Math.round(root.pillW * 0.72)))
-        : 0
-    readonly property int bridgeNeckLocalX: root.bridgeNeckW > 0
-        ? Math.max(root.bridgeMargin, Math.min(Math.round(frame.width) - root.bridgeMargin - root.bridgeNeckW, Math.round(root.pillOriginX - root.bridgeNeckW / 2)))
-        : 0
-    readonly property bool bridgeReady: root.usePillBridge
-        && root.flarePermitted
-        && root.bridgeNeckW >= 24
-        && frame.height >= 28
 
     function _syncOpenLifecycle() {
         if (root.open) {
@@ -296,22 +277,18 @@ PanelWindow {
         Behavior on opacity { Anim { type: Anim.FastEffects } }
     }
 
-    // Dynamic GPU BarFlare concave join (Full bar flush wings OR Islands/Capsule pill-to-card bridge)
+    // Dynamic GPU BarFlare concave wings (strictly active in Full bar mode when barPopupJoin is enabled)
     BarFlare {
         id: barFlare
         z: 3
-        mode: root.useFullFlush ? "full" : "bridge"
-        active: root.flarePermitted && root.morphOpen && (root.useFullFlush || root.bridgeReady)
+        active: root.flushToBar && root.flarePermitted && root.morphOpen
         bottomBar: Prefs.barBottom
         flareSize: root.flareSize
-        flareDepth: root.useFullFlush ? frame.flushFlareDepth : root.bridgeGap
-        bridgeHeight: root.bridgeGap
+        flareDepth: frame.flushFlareDepth
         frameX: Math.round(frame.x)
         frameY: Math.round(frame.y)
         frameW: Math.round(frame.width)
         frameH: Math.round(frame.height)
-        neckX: Math.round(frame.x) + root.bridgeNeckLocalX
-        neckW: root.bridgeNeckW
         fillColor: frame.color
         strokeColor: frame.borderCol
         surfaceOpacity: frame.opacity
@@ -323,12 +300,11 @@ PanelWindow {
 
         readonly property color borderCol: Theme.pillBorder
         readonly property int flushFlareDepth: Math.min(root.flareSize, Math.max(0, Math.round(frame.height)))
-        readonly property bool customVectorBorder: root.flushToBar || (root.bridgeReady && barFlare.visible)
 
         x: root.morphOpen ? root.targetLocalX : root.pillLocalX
         y: Prefs.barBottom
-            ? (root.winH - height - root.bridgeGap + (root.morphOpen ? 0 : (root.flushToBar ? 0 : 6)))
-            : (root.bridgeGap + (root.morphOpen ? 0 : (root.flushToBar ? 0 : -6)))
+            ? (root.winH - height + (root.morphOpen ? 0 : (root.flushToBar ? 0 : 6)))
+            : (root.morphOpen ? 0 : (root.flushToBar ? 0 : -6))
         width: root.morphOpen ? root.panelWidth : root.pillW
         height: root.morphOpen ? root.panelHeight : root.pillH
         opacity: root.morphOpen ? 1.0 : 0.0
@@ -341,7 +317,7 @@ PanelWindow {
         bottomRightRadius: root.flushBottom ? 0 : root.activeRad
 
         color: Theme.bg
-        border.width: frame.customVectorBorder ? 0 : 1
+        border.width: root.flushToBar ? 0 : 1
         border.color: frame.borderCol
         clip: true
         z: 3
@@ -388,23 +364,19 @@ PanelWindow {
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
 
-        // Seamless open vector perimeter eliminating duplicate seam lines at BarFlare junctions
+        // Seamless open vector perimeter strictly in Full bar mode (stops cleanly at BarFlare wings)
         Shape {
             id: flushBorder
             anchors.fill: parent
-            visible: frame.customVectorBorder && frame.width > 4 && frame.height > 4
+            visible: root.flushToBar && frame.width > 4 && frame.height > 4
             antialiasing: true
             preferredRendererType: Shape.CurveRenderer
             z: 6
 
             readonly property real w: frame.width
             readonly property real h: frame.height
-            readonly property real r: Math.max(0, Math.min(root.activeRad, w / 2 - 1, Math.max(0, h - (root.flushToBar ? frame.flushFlareDepth : root.activeRad) - 1)))
-            readonly property real fd: root.useFullFlush ? barFlare.fullWingD : frame.flushFlareDepth
-            readonly property bool bridgeTop: root.bridgeReady && !Prefs.barBottom && barFlare.visible
-            readonly property bool bridgeBot: root.bridgeReady && Prefs.barBottom && barFlare.visible
-            readonly property real gapL: Math.max(flushBorder.r, root.bridgeNeckLocalX - barFlare.bridgeWingW)
-            readonly property real gapR: Math.min(flushBorder.w - flushBorder.r, root.bridgeNeckLocalX + root.bridgeNeckW + barFlare.bridgeWingW)
+            readonly property real r: Math.max(0, Math.min(root.activeRad, w / 2 - 1, Math.max(0, h - frame.flushFlareDepth - 1)))
+            readonly property real fd: barFlare.visible ? barFlare.wingD : frame.flushFlareDepth
 
             // 1) Full-mode Top-bar dropdown: U-shaped border starting below left wing -> right wing
             ShapePath {
@@ -461,99 +433,11 @@ PanelWindow {
                 }
                 PathLine { x: flushBorder.w - 0.5; y: Math.max(0, flushBorder.h - flushBorder.fd) }
             }
-
-            // 3) Islands/Capsule Top-bar bridge: full rounded border with exact open gap across [gapL .. gapR] on top edge
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: flushBorder.bridgeTop ? frame.borderCol : "transparent"
-                strokeWidth: flushBorder.bridgeTop ? 1 : -1
-                capStyle: ShapePath.FlatCap
-
-                startX: flushBorder.gapR
-                startY: 0.5
-                PathLine { x: Math.max(flushBorder.gapR, flushBorder.w - flushBorder.r); y: 0.5 }
-                PathArc {
-                    x: flushBorder.w - 0.5
-                    y: flushBorder.r
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: flushBorder.w - 0.5; y: Math.max(flushBorder.r, flushBorder.h - flushBorder.r) }
-                PathArc {
-                    x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r)
-                    y: flushBorder.h - 0.5
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: flushBorder.r; y: flushBorder.h - 0.5 }
-                PathArc {
-                    x: 0.5
-                    y: Math.max(flushBorder.r, flushBorder.h - flushBorder.r)
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: 0.5; y: flushBorder.r }
-                PathArc {
-                    x: flushBorder.r
-                    y: 0.5
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: flushBorder.gapL; y: 0.5 }
-            }
-
-            // 4) Islands/Capsule Bottom-bar bridge: full rounded border with exact open gap across [gapL .. gapR] on bottom edge
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: flushBorder.bridgeBot ? frame.borderCol : "transparent"
-                strokeWidth: flushBorder.bridgeBot ? 1 : -1
-                capStyle: ShapePath.FlatCap
-
-                startX: flushBorder.gapL
-                startY: flushBorder.h - 0.5
-                PathLine { x: flushBorder.r; y: flushBorder.h - 0.5 }
-                PathArc {
-                    x: 0.5
-                    y: Math.max(flushBorder.r, flushBorder.h - flushBorder.r)
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: 0.5; y: flushBorder.r }
-                PathArc {
-                    x: flushBorder.r
-                    y: 0.5
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: 0.5 }
-                PathArc {
-                    x: flushBorder.w - 0.5
-                    y: flushBorder.r
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: flushBorder.w - 0.5; y: Math.max(flushBorder.r, flushBorder.h - flushBorder.r) }
-                PathArc {
-                    x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r)
-                    y: flushBorder.h - 0.5
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: flushBorder.gapR; y: flushBorder.h - 0.5 }
-            }
         }
 
-        // Subtle pill-aligned top accent shimmer in detached floating modes reinforcing pill connection
+        // Subtle pill-aligned top accent shimmer in Islands/Capsule modes reinforcing pill connection
         Rectangle {
-            visible: !frame.customVectorBorder && frame.height > 24
+            visible: !root.flushToBar && frame.height > 24
             x: Math.max(14, Math.min(frame.width - width - 14, Math.round(root.pillOriginX - width / 2)))
             y: Prefs.barBottom ? (frame.height - 2) : 1
             width: Math.max(36, Math.min(frame.width - 28, Math.round(root.pillW * 0.52)))
@@ -563,9 +447,9 @@ PanelWindow {
             z: 5
         }
 
-        // Subtle inner top specular rim in detached floating modes for layered glass depth
+        // Subtle inner top specular rim in Islands/Capsule modes for layered glass depth
         Rectangle {
-            visible: !frame.customVectorBorder && frame.height > 24
+            visible: !root.flushToBar && frame.height > 24
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: Math.max(12, root.activeRad)

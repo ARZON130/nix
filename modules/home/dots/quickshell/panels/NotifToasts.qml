@@ -8,7 +8,7 @@ import "../services"
 // Native Material 3 Glass notification toast deck on the focused monitor.
 // - Generous clearance below top bar and from right screen edge so toasts never crowd bar pills.
 // - Dynamic height strictly computed from content with WrapAtWordBoundaryOrAnywhere (long paths never clip).
-// - Rounded urgency pill accent, circular hover close button, smooth 180Hz timeout bar pausing on hover.
+// - Clean uniform rounded border, circular hover close button, smooth 180Hz timeout bar pausing on hover.
 // - Expressive slide + jiggle/spring entrance and exit; completely unmapped (visible: false) when empty
 //   to preserve 180Hz direct_scanout under fullscreen games.
 Variants {
@@ -180,36 +180,6 @@ Variants {
                             color: Theme.alpha(Theme.text, 0.09)
                         }
 
-                        // Prominent left vertical urgency accent pill bar (cleanly spaced from text & bottom timeout bar)
-                        Rectangle {
-                            id: leftAccentBar
-                            anchors.left: parent.left
-                            anchors.leftMargin: 8
-                            anchors.top: parent.top
-                            anchors.topMargin: 12
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: toastSlot.hasTimeout ? 15 : 12
-                            width: 4
-                            radius: 2
-                            color: toastSlot.accentCol
-                            z: 2
-                        }
-
-                        // Subtle ambient glow along the left accent bar clipped cleanly inside card corners
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 1
-                            anchors.top: parent.top
-                            anchors.topMargin: 1
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: toastSlot.hasTimeout ? 11 : 1
-                            width: 24
-                            topLeftRadius: Math.max(0, card.radius - 1)
-                            bottomLeftRadius: toastSlot.hasTimeout ? 0 : Math.max(0, card.radius - 1)
-                            color: Theme.alpha(toastSlot.accentCol, toastSlot.modelData.critical ? 0.14 : 0.08)
-                            z: 0
-                        }
-
                         // Right-click anywhere on toast dismisses smoothly
                         MouseArea {
                             anchors.fill: parent
@@ -222,7 +192,7 @@ Variants {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.leftMargin: 22
+                            anchors.leftMargin: 14
                             anchors.rightMargin: 14
                             anchors.topMargin: 14
                             spacing: 6

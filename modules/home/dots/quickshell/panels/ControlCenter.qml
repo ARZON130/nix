@@ -408,82 +408,108 @@ PopupSurface {
                 }
             }
 
-            // === 3. 2x3 Quick Toggles Grid ===
-            Grid {
+            // === 3. Dynamic Customizable Quick Toggles Grid (responsive 2-col Flow; odd final tile spans full width) ===
+            Flow {
+                id: tilesFlow
+                readonly property var activeTileIds: Prefs.enabledCcTiles()
+                readonly property int halfW: Math.floor((width - 8) / 2)
+
+                visible: activeTileIds.length > 0
                 width: parent.width
-                columns: 2
-                columnSpacing: 8
-                rowSpacing: 8
+                spacing: 8
 
-                readonly property int tileW: Math.floor((width - 8) / 2)
+                Repeater {
+                    model: tilesFlow.activeTileIds
 
-                // Row 1 Left: Network / Wi-Fi (opens rich live telemetry & DNS subpage)
-                QuickTile {
-                    width: parent.tileW
-                    icon: NetworkService.connectionType === "wifi" ? "󰤨" : (NetworkService.connected ? "󰈀" : "󰤭")
-                    title: NetworkService.connectionType === "wifi" ? "Wi-Fi" : "Network"
-                    subtitle: NetworkService.connected
-                            ? NetworkService.activeConnName
-                            : (NetworkService.hasWifiRadio && NetworkService.wifiEnabled ? "Not connected" : "Offline")
-                    active: NetworkService.connected
-                    hasSubpage: true
-                    onClicked: root.page = "network"
-                    onSubpageClicked: root.page = "network"
-                }
+                    QuickTile {
+                        required property string modelData
+                        required property int index
 
-                // Row 1 Right: Bluetooth (backed by native BluetoothService)
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰂯"
-                    title: "Bluetooth"
-                    subtitle: BluetoothService.summary
-                    active: BluetoothService.powered
-                    hasSubpage: true
-                    onClicked: root.page = "bluetooth"
-                    onSubpageClicked: root.page = "bluetooth"
-                }
+                        readonly property bool isLastOdd: (tilesFlow.activeTileIds.length % 2 === 1)
+                            && (index === tilesFlow.activeTileIds.length - 1)
 
-                // Row 2 Left: Screen Rec
-                QuickTile {
-                    width: parent.tileW
-                    icon: HardwareService.recOn ? "󰻃" : "󰑋"
-                    title: "Screen Rec"
-                    subtitle: HardwareService.recOn ? ("Rec · " + HardwareService.recElapsed) : HardwareService.recSub
-                    active: HardwareService.recOn
-                    danger: HardwareService.recOn
-                    onClicked: HardwareService.toggleRecording()
-                }
+                        width: isLastOdd ? tilesFlow.width : tilesFlow.halfW
 
-                // Row 2 Right: Night Light
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰖔"
-                    title: "Night Light"
-                    subtitle: HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off"
-                    active: HardwareService.nightLightOn
-                    onClicked: HardwareService.toggleNightLight()
-                }
+                        icon: {
+                            switch (modelData) {
+                            case "network":    return NetworkService.connectionType === "wifi" ? "󰤨" : (NetworkService.connected ? "󰈀" : "󰤭");
+                            case "bluetooth":  return "󰂯";
+                            case "rec":        return HardwareService.recOn ? "󰻃" : "󰑋";
+                            case "nightlight": return "󰖔";
+                            case "dnd":        return Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚");
+                            case "huion":      return "󰏫";
+                            case "awake":      return IdleService.stayAwake ? "󰅶" : "󰛊";
+                            case "gamemode":   return "󰊗";
+                            default:           return "󰕮";
+                            }
+                        }
 
-                // Row 3 Left: Do Not Disturb
-                QuickTile {
-                    width: parent.tileW
-                    icon: Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚")
-                    title: "Do Not Disturb"
-                    subtitle: Prefs.notifMode === "dnd" ? "Silenced" : (Prefs.notifMode === "panel" ? "Panel only" : "Active")
-                    active: Prefs.notifMode === "dnd"
-                    onClicked: HardwareService.toggleDnd()
-                }
+                        title: {
+                            switch (modelData) {
+                            case "network":    return NetworkService.connectionType === "wifi" ? "Wi-Fi" : "Network";
+                            case "bluetooth":  return "Bluetooth";
+                            case "rec":        return "Screen Rec";
+                            case "nightlight": return "Night Light";
+                            case "dnd":        return "Do Not Disturb";
+                            case "huion":      return HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet";
+                            case "awake":      return "Keep Awake";
+                            case "gamemode":   return "Game Mode";
+                            default:           return modelData;
+                            }
+                        }
 
-                // Row 3 Right: Huion Tablet
-                QuickTile {
-                    width: parent.tileW
-                    icon: "󰏫"
-                    title: HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet"
-                    subtitle: HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus
-                    active: HardwareService.drawingMode || HardwareService.huionOn
-                    hasSubpage: true
-                    onClicked: HardwareService.toggleDrawingMode()
-                    onSubpageClicked: root.page = "huion"
+                        subtitle: {
+                            switch (modelData) {
+                            case "network":
+                                return NetworkService.connected
+                                    ? NetworkService.activeConnName
+                                    : (NetworkService.hasWifiRadio && NetworkService.wifiEnabled ? "Not connected" : "Offline");
+                            case "bluetooth":  return BluetoothService.summary;
+                            case "rec":        return HardwareService.recOn ? ("Rec · " + HardwareService.recElapsed) : HardwareService.recSub;
+                            case "nightlight": return HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off";
+                            case "dnd":        return Prefs.notifMode === "dnd" ? "Silenced" : (Prefs.notifMode === "panel" ? "Panel only" : "Active");
+                            case "huion":      return HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus;
+                            case "awake":      return IdleService.stayAwake ? "Display awake" : "Auto sleep";
+                            case "gamemode":   return HardwareService.gameMode ? "FX paused" : "Off";
+                            default:           return "";
+                            }
+                        }
+
+                        active: {
+                            switch (modelData) {
+                            case "network":    return NetworkService.connected;
+                            case "bluetooth":  return BluetoothService.powered;
+                            case "rec":        return HardwareService.recOn;
+                            case "nightlight": return HardwareService.nightLightOn;
+                            case "dnd":        return Prefs.notifMode === "dnd";
+                            case "huion":      return HardwareService.drawingMode || HardwareService.huionOn;
+                            case "awake":      return IdleService.stayAwake;
+                            case "gamemode":   return HardwareService.gameMode;
+                            default:           return false;
+                            }
+                        }
+
+                        danger: modelData === "rec" && HardwareService.recOn
+                        hasSubpage: modelData === "network" || modelData === "bluetooth" || modelData === "huion"
+
+                        onClicked: {
+                            switch (modelData) {
+                            case "network":    root.page = "network"; break;
+                            case "bluetooth":  root.page = "bluetooth"; break;
+                            case "rec":        HardwareService.toggleRecording(); break;
+                            case "nightlight": HardwareService.toggleNightLight(); break;
+                            case "dnd":        HardwareService.toggleDnd(); break;
+                            case "huion":      HardwareService.toggleDrawingMode(); break;
+                            case "awake":      IdleService.toggleStayAwake(true); break;
+                            case "gamemode":   HardwareService.toggleGameMode(); break;
+                            }
+                        }
+
+                        onSubpageClicked: {
+                            if (modelData === "network" || modelData === "bluetooth" || modelData === "huion")
+                                root.page = modelData;
+                        }
+                    }
                 }
             }
 

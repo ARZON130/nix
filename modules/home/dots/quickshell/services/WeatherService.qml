@@ -256,7 +256,7 @@ Singleton {
     FileView {
         id: remindersFile
         path: root.remindersPath
-        watchChanges: true
+        watchChanges: false
         printErrors: false
         onLoaded: {
             try {
@@ -266,7 +266,6 @@ Singleton {
             } catch (e) {
             }
         }
-        onFileChanged: remindersFile.reload()
     }
 
     Component.onCompleted: root.refreshWeather()

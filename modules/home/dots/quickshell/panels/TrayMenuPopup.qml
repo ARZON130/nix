@@ -472,13 +472,13 @@ PopupSurface {
                                     required property var modelData
                                     readonly property var entry: entryRow.modelData
                                     readonly property bool isSep: root.isSeparatorEntry(entryRow.entry)
-                                    readonly property bool isDisabled: !entryRow.isSep && !entryRow.entry.enabled
-                                    readonly property bool isSubmenu: !entryRow.isSep && entryRow.entry.hasChildren
-                                    readonly property bool isCheck: !entryRow.isSep && entryRow.entry.buttonType === QsMenuButtonType.CheckBox
-                                    readonly property bool isRadio: !entryRow.isSep && entryRow.entry.buttonType === QsMenuButtonType.RadioButton
-                                    readonly property bool isChecked: (entryRow.isCheck || entryRow.isRadio) && entryRow.entry.checkState !== Qt.Unchecked
-                                    readonly property string labelText: entryRow.isSep ? "" : root.cleanLabel(entryRow.entry.text)
-                                    readonly property string iconSrc: entryRow.isSep ? "" : root.resolveIcon(entryRow.entry.icon)
+                                    readonly property bool isDisabled: !entryRow.isSep && !!entryRow.entry && !entryRow.entry.enabled
+                                    readonly property bool isSubmenu: !entryRow.isSep && !!entryRow.entry && !!entryRow.entry.hasChildren
+                                    readonly property bool isCheck: !entryRow.isSep && !!entryRow.entry && entryRow.entry.buttonType === QsMenuButtonType.CheckBox
+                                    readonly property bool isRadio: !entryRow.isSep && !!entryRow.entry && entryRow.entry.buttonType === QsMenuButtonType.RadioButton
+                                    readonly property bool isChecked: (entryRow.isCheck || entryRow.isRadio) && !!entryRow.entry && entryRow.entry.checkState !== Qt.Unchecked
+                                    readonly property string labelText: (entryRow.isSep || !entryRow.entry) ? "" : root.cleanLabel(entryRow.entry.text)
+                                    readonly property string iconSrc: (entryRow.isSep || !entryRow.entry) ? "" : root.resolveIcon(entryRow.entry.icon)
                                     readonly property bool symbolic: entryRow.iconSrc.indexOf("symbolic") !== -1
 
                                     width: pageCol.width

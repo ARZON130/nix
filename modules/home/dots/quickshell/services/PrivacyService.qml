@@ -8,6 +8,12 @@ import ".."
 // 100% reactive PipeWire privacy monitor (zero polling, zero idle wakeups).
 // Tracks active Microphone capture, Camera capture, and Screen Share / Recording
 // while filtering out audio visualizers (Cava), output monitors, and loopback noise.
+//
+// CRITICAL STABILITY INVARIANT (Quickshell v0.3.0 + PipeWire 1.6.x):
+// PwObjectTracker.objects MUST ONLY depend on immutable registry traits (n.type, n.isStream, n.isSink)
+// and update asynchronously via a coalescing Timer — NEVER synchronously from node.properties / node.audio!
+// Mutating PwObjectTracker.objects inside PwNode::onInfo() causes a synchronous PwNode::unbind()
+// use-after-free SIGSEGV in PwNodeBoundAudio::onInfo().
 Singleton {
     id: root
 
@@ -16,13 +22,14 @@ Singleton {
     readonly property var allLinks: (Prefs.showPrivacy && Pipewire.linkGroups && Pipewire.linkGroups.values)
         ? Pipewire.linkGroups.values : []
 
-    function isAudioNode(node) {
+    // Immutable registry-level stream type checks (NEVER read node.audio or node.properties here)
+    function isAudioNodeType(node) {
         if (!node)
             return false;
-        return !!node.audio || ((node.type & PwNodeType.Audio) !== 0);
+        return (node.type & PwNodeType.Audio) !== 0;
     }
 
-    function isVideoNode(node) {
+    function isVideoNodeType(node) {
         if (!node)
             return false;
         return (node.type & PwNodeType.Video) !== 0;
@@ -40,7 +47,7 @@ Singleton {
             String(props["application.process.binary"] || "") + " " +
             String(props["media.name"] || "")
         ).toLowerCase();
-        if (/\b(cava|quickshell|pavucontrol|easyeffects|pw-top|helvum|qpwgraph|peak-detect)\b/.test(raw))
+        if (/\b(cava|quickshell|pavucontrol|easyeffects|pw-top|helvum|qpwgraph|peak-detect|gpu-screen-recorder)\b/.test(raw))
             return true;
         if (raw.indexOf("monitor of ") !== -1 || raw.indexOf("volume control") !== -1)
             return true;
@@ -112,14 +119,14 @@ Singleton {
         return out;
     }
 
-    // Candidate audio capture streams (input streams only)
-    readonly property var audioCaptureStreams: root.allNodes.filter((n) => {
-        return root.isAudioNode(n) && n.isStream && !n.isSink && !root.isNoiseApp(n);
+    // Raw candidate capture streams using ONLY immutable registry traits (safe for PwObjectTracker)
+    readonly property var rawAudioCaptureStreams: root.allNodes.filter((n) => {
+        return root.isAudioNodeType(n) && n.isStream && !n.isSink;
     })
 
     // Candidate video nodes (cameras & portal screen shares)
     readonly property var videoNodes: root.allNodes.filter((n) => {
-        return root.isVideoNode(n);
+        return root.isVideoNodeType(n);
     })
 
     readonly property var cameraSourceNodes: root.videoNodes.filter((n) => {
@@ -130,24 +137,68 @@ Singleton {
         return (n.type & PwNodeType.Source) !== 0 && !/^(v4l2|libcamera)_/.test(String(n.name || ""));
     })
 
-    readonly property var trackedNodes: {
-        if (!Prefs.showPrivacy)
-            return [];
-        const list = [];
-        for (let i = 0; i < root.audioCaptureStreams.length; i++)
-            list.push(root.audioCaptureStreams[i]);
-        for (let j = 0; j < root.videoNodes.length; j++) {
-            const vn = root.videoNodes[j];
-            if ((vn.type & PwNodeType.Stream) !== 0)
-                list.push(vn);
+    // Deferred, re-entrancy-safe tracker list (updated out-of-band via trackerSyncTimer, NEVER inside PwNode::onInfo)
+    property var trackedNodes: []
+
+    function _syncTrackedNodes() {
+        if (!Prefs.showPrivacy) {
+            if (root.trackedNodes.length > 0)
+                root.trackedNodes = [];
+            return;
         }
-        return list;
+        const next = [];
+        const aud = root.rawAudioCaptureStreams;
+        for (let i = 0; i < aud.length; i++) {
+            if (aud[i])
+                next.push(aud[i]);
+        }
+        const vid = root.videoNodes;
+        for (let j = 0; j < vid.length; j++) {
+            const vn = vid[j];
+            if (vn && (vn.type & PwNodeType.Stream) !== 0)
+                next.push(vn);
+        }
+        // Only reassign when the node set actually changed to avoid unnecessary bind/unbind churn
+        if (next.length === root.trackedNodes.length) {
+            let same = true;
+            for (let k = 0; k < next.length; k++) {
+                if (next[k] !== root.trackedNodes[k]) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same)
+                return;
+        }
+        root.trackedNodes = next;
     }
 
-    // Bind only active capture/video stream nodes so properties["application.name"] populates reactively
+    Timer {
+        id: trackerSyncTimer
+        interval: 60
+        repeat: false
+        onTriggered: root._syncTrackedNodes()
+    }
+
+    onAllNodesChanged: trackerSyncTimer.restart()
+    Component.onCompleted: trackerSyncTimer.restart()
+
+    Connections {
+        target: Prefs
+        function onShowPrivacyChanged() {
+            trackerSyncTimer.restart();
+        }
+    }
+
+    // Bind active capture/video stream nodes safely outside PipeWire callbacks
     PwObjectTracker {
         objects: root.trackedNodes
     }
+
+    // Filtered audio capture streams (downstream only — never feeds back into PwObjectTracker!)
+    readonly property var audioCaptureStreams: root.rawAudioCaptureStreams.filter((n) => {
+        return n && !root.isNoiseApp(n);
+    })
 
     // Active Microphone consumers: stream must be fed by a real non-stream, non-sink input source
     readonly property var micApps: {

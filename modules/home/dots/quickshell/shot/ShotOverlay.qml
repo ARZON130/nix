@@ -113,6 +113,7 @@ Item {
         const dir = Prefs.screenshotDir;
         const cp = Prefs.screenshotCopy ? "1" : "0";
         const sv = Prefs.screenshotSave ? "1" : "0";
+        SoundService.playScreenshot();
         Quickshell.execDetached([
             "sh", "-c",
             "mon=\"$1\"; dir=\"$2\"; cp_f=\"$3\"; sv_f=\"$4\"; " +
@@ -306,6 +307,7 @@ Item {
                         root.closeOverlay();
                         return;
                     }
+                    SoundService.playScreenshot();
                     const copyFlag = doCopy ? "1" : "0";
                     const saveFlag = doSave ? "1" : "0";
                     Quickshell.execDetached([
