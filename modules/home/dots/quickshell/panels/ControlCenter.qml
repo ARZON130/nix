@@ -16,7 +16,7 @@ PopupSurface {
     property string page: "main"   // "main" | "network" | "bluetooth" | "huion" | "kdeconnect" | "tailscale"
     property string wifiPromptSsid: ""
     // Unified keyboard focus across Control Center main sections:
-    // "sliders" (0=volume, 1=brightness) | "tiles" (0..N-1) | "utils" (0=Edit, 1=Game, 2=Phone) | "media" (0=Prev, 1=Play, 2=Next)
+    // "header" (0=Color Picker, 1=Settings, 2=Power) | "sliders" (0=volume, 1=brightness) | "tiles" (0..N-1) | "utils" (0=Edit, 1=Game, 2=Phone) | "media" (0=Prev, 1=Play, 2=Next)
     property string kbSection: "tiles"
     property int kbIdx: 0
     handleEscapeInternally: true
@@ -41,6 +41,9 @@ PopupSurface {
 
     function _ccFocusList() {
         const list = [
+            { sec: "header", idx: 0 },
+            { sec: "header", idx: 1 },
+            { sec: "header", idx: 2 },
             { sec: "sliders", idx: 0 },
             { sec: "sliders", idx: 1 }
         ];
@@ -71,7 +74,16 @@ PopupSurface {
     }
 
     function _activateFocusedControl(shiftHeld) {
-        if (root.kbSection === "sliders") {
+        if (root.kbSection === "header") {
+            if (root.kbIdx === 0) {
+                root.pickColorRequested();
+            } else if (root.kbIdx === 1) {
+                root.closeRequested();
+                root.openSettingsHub();
+            } else {
+                root.openPowerMenu();
+            }
+        } else if (root.kbSection === "sliders") {
             if (root.kbIdx === 0)
                 AudioService.toggleMasterMute();
             else
@@ -142,7 +154,9 @@ PopupSurface {
         }
         if (ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
             root.kbNavActive = true;
-            if (root.kbSection === "sliders") {
+            if (root.kbSection === "header") {
+                root.kbIdx = (root.kbIdx - 1 + 3) % 3;
+            } else if (root.kbSection === "sliders") {
                 if (root.kbIdx === 0)
                     AudioService.setMasterPct(Math.max(0, AudioService.masterVolumePct - 5));
                 else
@@ -159,7 +173,9 @@ PopupSurface {
         }
         if (ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
             root.kbNavActive = true;
-            if (root.kbSection === "sliders") {
+            if (root.kbSection === "header") {
+                root.kbIdx = (root.kbIdx + 1) % 3;
+            } else if (root.kbSection === "sliders") {
                 if (root.kbIdx === 0)
                     AudioService.setMasterPct(Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct + 5));
                 else
@@ -176,7 +192,10 @@ PopupSurface {
         }
         if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
             root.kbNavActive = true;
-            if (root.kbSection === "sliders") {
+            if (root.kbSection === "header") {
+                root.kbSection = "sliders";
+                root.kbIdx = 0;
+            } else if (root.kbSection === "sliders") {
                 if (root.kbIdx === 0) {
                     root.kbIdx = 1;
                 } else if (tileCount > 0) {
@@ -197,7 +216,7 @@ PopupSurface {
                 root.kbSection = "media";
                 root.kbIdx = Math.min(2, root.kbIdx);
             } else {
-                root.kbSection = "sliders";
+                root.kbSection = "header";
                 root.kbIdx = 0;
             }
             ev.accepted = true;
@@ -205,12 +224,15 @@ PopupSurface {
         }
         if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
             root.kbNavActive = true;
-            if (root.kbSection === "sliders") {
+            if (root.kbSection === "header") {
+                root.kbSection = "media";
+                root.kbIdx = 1;
+            } else if (root.kbSection === "sliders") {
                 if (root.kbIdx === 1) {
                     root.kbIdx = 0;
                 } else {
-                    root.kbSection = "media";
-                    root.kbIdx = 1;
+                    root.kbSection = "header";
+                    root.kbIdx = 0;
                 }
             } else if (root.kbSection === "tiles") {
                 if (root.kbIdx - 2 >= 0) {
@@ -247,6 +269,7 @@ PopupSurface {
     signal openDropZone()
     signal openSettingsHub()
     signal openEditMode()
+    signal pickColorRequested()
 
     readonly property int kdcContentHeight: {
         let h = 30 + 10 + 36 + 10; // header + drop zone button + spacings
@@ -517,7 +540,18 @@ PopupSurface {
                     spacing: 6
 
                     Chip {
+                        readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "header" && root.kbIdx === 0
+                        icon: "󰈊"
+                        active: kbFocused
+                        chipHeight: 26
+                        padX: 8
+                        onClicked: root.pickColorRequested()
+                    }
+
+                    Chip {
+                        readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "header" && root.kbIdx === 1
                         icon: "󰒓"
+                        active: kbFocused
                         chipHeight: 26
                         padX: 8
                         onClicked: {
@@ -527,8 +561,10 @@ PopupSurface {
                     }
 
                     Chip {
+                        readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "header" && root.kbIdx === 2
                         icon: "⏻"
                         danger: true
+                        active: kbFocused
                         chipHeight: 26
                         padX: 9
                         onClicked: root.openPowerMenu()

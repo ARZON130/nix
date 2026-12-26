@@ -30,6 +30,7 @@ Scope {
     property bool hubOpen: false
     property string hubPage: "appearance"
     property string shotPendingAction: ""   // "" | "begin" | "instant"
+    property bool pendingClipboardOpen: false
 
     readonly property bool dropzoneOpen: root.activePanel === "dropzone"
     readonly property bool paletteOpen: root.activePanel === "palette"
@@ -289,6 +290,37 @@ Scope {
         root.togglePanel("palette");
     }
 
+    function openClipboard(toggle) {
+        if (HyprService.hyprspaceOpen)
+            HyprService.closeHyprspace();
+        if (root.useMorphExperience) {
+            if (toggle && root.activePanel === "palette" && morphDockLauncher.clipboardModeActive) {
+                root.activePanel = "";
+                return;
+            }
+            root.hubOpen = false;
+            root.activePanel = "palette";
+            morphDockLauncher.openClipboard();
+            return;
+        }
+        if (toggle && root.activePanel === "palette" && paletteLoader.item && paletteLoader.item.clipboardModeActive) {
+            root.activePanel = "";
+            return;
+        }
+        root.hubOpen = false;
+        root.pendingClipboardOpen = true;
+        root.activePanel = "palette";
+        if (paletteLoader.item) {
+            root.pendingClipboardOpen = false;
+            paletteLoader.item.openClipboard();
+        }
+    }
+
+    function triggerColorPicker() {
+        root.closeAllPanels();
+        colorPickDelayTimer.restart();
+    }
+
     function executePaletteAction(actionId) {
         switch (actionId) {
         case "lock":
@@ -308,6 +340,12 @@ Scope {
             break;
         case "wallpapers":
             root.openWallpaperPicker(false);
+            break;
+        case "clipboard":
+            root.openClipboard(false);
+            break;
+        case "color-picker":
+            root.triggerColorPicker();
             break;
         case "hub":
             root.closeAllPanels();
@@ -370,6 +408,30 @@ Scope {
     Timer { id: editHold;     interval: 45000; repeat: false }
     Timer { id: shotHold;     interval: 45000; repeat: false }
     Timer { id: hubHold;      interval: 45000; repeat: false }
+
+    // One-shot Color Picker (waits 140ms so popups finish unmapping before sampling pixels)
+    Timer {
+        id: colorPickDelayTimer
+        interval: 140
+        repeat: false
+        onTriggered: {
+            if (colorPickProc.running)
+                return;
+            colorPickProc.command = ["hyprpicker", "-a"];
+            colorPickProc.running = true;
+        }
+    }
+
+    Process {
+        id: colorPickProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const m = /#[0-9a-fA-F]{6}\b/.exec(text.trim());
+                if (m)
+                    OsdService.showColor(m[0].toUpperCase());
+            }
+        }
+    }
 
     // Per-monitor top/bottom bars + desktop widget layers (DP-2 + HDMI-A-1)
     Variants {
@@ -437,6 +499,7 @@ Scope {
         onOpenPowerMenu: root.openPanel("power")
         onOpenDropZone: root.openPanel("dropzone")
         onOpenEditMode: root.openPanel("edit")
+        onPickColorRequested: root.triggerColorPicker()
         onOpenSettingsHub: {
             root.closeAllPanels();
             root.hubOpen = true;
@@ -545,6 +608,13 @@ Scope {
     LazyLoader {
         id: paletteLoader
         activeAsync: root.centeredPaletteOpen || paletteHold.running
+
+        onItemChanged: {
+            if (item && root.pendingClipboardOpen) {
+                root.pendingClipboardOpen = false;
+                item.openClipboard();
+            }
+        }
 
         CommandPalette {
             open: root.centeredPaletteOpen
@@ -802,6 +872,23 @@ Scope {
             if (root.activePanel === "wallpaper" || root.activePanel === "drawer")
                 root.closeAllPanels();
         }
+    }
+
+    IpcHandler {
+        target: "clipboard"
+
+        function toggle(): void { root.openClipboard(true); }
+        function open(): void { root.openClipboard(false); }
+        function close(): void {
+            if (root.activePanel === "palette")
+                root.closeAllPanels();
+        }
+    }
+
+    IpcHandler {
+        target: "colorpicker"
+
+        function pick(): void { root.triggerColorPicker(); }
     }
 
     IpcHandler {

@@ -31,8 +31,10 @@ PanelWindow {
 
     property int selectedIndex: 0
     property string armedConfirmId: ""
+    property bool wipeArmed: false
     property string toastText: ""
     property bool dockRevealed: false
+    readonly property bool clipboardModeActive: dispatcher.effectiveMode === "clipboard"
 
     // Unified Wallpaper Picker state
     property string wpQuery: ""
@@ -173,12 +175,55 @@ PanelWindow {
 
     readonly property string modeGlyph: {
         const m = dispatcher.effectiveMode;
+        if (m === "clipboard") return "󰅌";
         if (m === "run") return "";
         if (m === "actions") return "󱐋";
         if (m === "files") return "󰈔";
         if (m === "windows") return "󰖯";
         if (m === "apps") return "󰀻";
         return "󰍉";
+    }
+
+    function ensurePrefix(prefix) {
+        const term = dispatcher.searchTerm;
+        if (dispatcher.leadingChar === prefix) {
+            searchInput.text = term;
+        } else {
+            searchInput.text = prefix + term;
+        }
+        searchInput.cursorPosition = searchInput.text.length;
+        root.selectedIndex = 0;
+        root.armedConfirmId = "";
+        root.wipeArmed = false;
+        wipeResetTimer.stop();
+        searchInput.forceActiveFocus();
+    }
+
+    function openClipboard() {
+        root.armedConfirmId = "";
+        root.wipeArmed = false;
+        wipeResetTimer.stop();
+        root.toastText = "";
+        root.selectedIndex = 0;
+        dispatcher.filterTab = "all";
+        searchInput.text = ":";
+        searchInput.cursorPosition = 1;
+        wpSearchInput.focus = false;
+        focusTimer.restart();
+    }
+
+    function handleWipeClick() {
+        if (!root.wipeArmed) {
+            root.wipeArmed = true;
+            wipeResetTimer.restart();
+            return;
+        }
+        wipeResetTimer.stop();
+        root.wipeArmed = false;
+        ClipboardService.wipe();
+        root.selectedIndex = 0;
+        root.showToast("Clipboard history cleared");
+        searchInput.forceActiveFocus();
     }
 
     function normalizeKey(s) {
@@ -454,6 +499,11 @@ PanelWindow {
     }
 
     function handleEscape() {
+        if (root.wipeArmed) {
+            root.wipeArmed = false;
+            wipeResetTimer.stop();
+            return;
+        }
         if (root.armedConfirmId !== "") {
             root.armedConfirmId = "";
             root.toastText = "";
@@ -472,6 +522,7 @@ PanelWindow {
     function hintLabelFor(item, isArmed) {
         if (isArmed) return "↵ Confirm";
         if (!item) return "↵ Open";
+        if (item.kind === "clipboard") return "↵ Copy";
         if (item.kind === "run" || item.kind === "action") return "↵ Run";
         if (item.kind === "window") return "↵ Focus";
         if (item.kind === "math") return "↵ Copy";
@@ -558,6 +609,8 @@ PanelWindow {
         root.tooltipVisible = false;
         if (root.mode === "launcher") {
             root.armedConfirmId = "";
+            root.wipeArmed = false;
+            wipeResetTimer.stop();
             root.toastText = "";
             root.selectedIndex = 0;
             dispatcher.filterTab = "all";
@@ -566,6 +619,8 @@ PanelWindow {
             focusTimer.restart();
         } else if (root.mode === "wallpaper") {
             root.armedConfirmId = "";
+            root.wipeArmed = false;
+            wipeResetTimer.stop();
             root.toastText = "";
             root.wpQuery = "";
             wpSearchInput.text = "";
@@ -576,7 +631,9 @@ PanelWindow {
         } else {
             WallpaperService.commitLive();
             focusTimer.stop();
+            wipeResetTimer.stop();
             root.armedConfirmId = "";
+            root.wipeArmed = false;
             root.toastText = "";
             searchInput.focus = false;
             wpSearchInput.focus = false;
@@ -640,6 +697,7 @@ PanelWindow {
         focusTimer.stop();
         toastTimer.stop();
         peekHoldTimer.stop();
+        wipeResetTimer.stop();
     }
 
     LauncherDispatcher {
@@ -651,7 +709,12 @@ PanelWindow {
         onFeedback: (msg) => root.showToast(msg)
         onTriggerAction: (act) => root.actionTriggered(act)
         onResultsChanged: {
-            root.selectedIndex = 0;
+            if (dispatcher.effectiveMode === "clipboard") {
+                const len = dispatcher.results.length;
+                root.selectedIndex = len <= 0 ? 0 : Math.min(root.selectedIndex, len - 1);
+            } else {
+                root.selectedIndex = 0;
+            }
             root.armedConfirmId = "";
         }
     }
@@ -673,6 +736,13 @@ PanelWindow {
         interval: 2600
         repeat: false
         onTriggered: root.toastText = ""
+    }
+
+    Timer {
+        id: wipeResetTimer
+        interval: 3000
+        repeat: false
+        onTriggered: root.wipeArmed = false
     }
 
     Timer {
@@ -1365,38 +1435,63 @@ PanelWindow {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         visible: dispatcher.hasExplicitPrefix
-                        icon: dispatcher.effectiveMode === "files" ? "󰈔" : (dispatcher.effectiveMode === "run" ? "" : "󱐋")
-                        label: dispatcher.effectiveMode === "files" ? "; Files" : (dispatcher.effectiveMode === "run" ? "> Run" : "/ Actions")
+                        icon: dispatcher.effectiveMode === "clipboard"
+                            ? "󰅌"
+                            : (dispatcher.effectiveMode === "files" ? "󰈔" : (dispatcher.effectiveMode === "run" ? "" : "󱐋"))
+                        label: dispatcher.effectiveMode === "clipboard"
+                            ? ": Clipboard"
+                            : (dispatcher.effectiveMode === "files" ? "; Files" : (dispatcher.effectiveMode === "run" ? "> Run" : "/ Actions"))
                         active: true
                         iconSize: 11
                         fontSize: 11
                         chipHeight: 26
                         padX: 9
                         onClicked: {
+                            root.wipeArmed = false;
+                            wipeResetTimer.stop();
                             searchInput.text = "";
                             dispatcher.filterTab = "all";
                             searchInput.forceActiveFocus();
                         }
                     }
 
-                    Rectangle {
+                    Row {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 22
-                        width: resCountTxt.implicitWidth + 12
-                        radius: Theme.radiusPill
-                        color: Theme.accentTint
-                        border.width: 1
-                        border.color: Theme.accentBorder
+                        spacing: 6
 
-                        Text {
-                            id: resCountTxt
-                            anchors.centerIn: parent
-                            text: dispatcher.busy ? "..." : String(dispatcher.results.length)
-                            font.family: Theme.fontMono
-                            font.pixelSize: 10
-                            font.weight: Font.Bold
-                            color: Theme.accent
+                        Chip {
+                            visible: dispatcher.effectiveMode === "clipboard" && dispatcher.results.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: root.wipeArmed ? "󰀦" : "󰆴"
+                            label: root.wipeArmed ? "Confirm?" : "Wipe"
+                            danger: root.wipeArmed
+                            active: root.wipeArmed
+                            iconSize: 11
+                            fontSize: 10
+                            chipHeight: 24
+                            padX: 8
+                            onClicked: root.handleWipeClick()
+                        }
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 22
+                            width: resCountTxt.implicitWidth + 12
+                            radius: Theme.radiusPill
+                            color: Theme.accentTint
+                            border.width: 1
+                            border.color: Theme.accentBorder
+
+                            Text {
+                                id: resCountTxt
+                                anchors.centerIn: parent
+                                text: dispatcher.busy ? "..." : String(dispatcher.results.length)
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                color: Theme.accent
+                            }
                         }
                     }
                 }
@@ -1479,9 +1574,23 @@ PanelWindow {
                             readonly property bool isSelected: index === root.selectedIndex
                             readonly property bool isArmed: root.armedConfirmId === modelData.id
                             readonly property bool isRun: modelData.kind === "run"
+                            readonly property bool isClip: modelData.kind === "clipboard"
+                            readonly property var clipEntry: isClip && modelData.payload ? modelData.payload.entry : null
+                            readonly property bool isClipImage: !!(clipEntry && clipEntry.isImage)
+                            readonly property bool isClipPinned: !!(clipEntry && clipEntry.pinned)
+                            readonly property string clipThumbSrc: isClipImage ? ClipboardService.thumbSourceFor(clipEntry) : ""
+
+                            Component.onCompleted: {
+                                if (rowItem.isClipImage && rowItem.clipEntry)
+                                    ClipboardService.ensureThumb(rowItem.clipEntry);
+                            }
+                            onClipEntryChanged: {
+                                if (rowItem.isClipImage && rowItem.clipEntry)
+                                    ClipboardService.ensureThumb(rowItem.clipEntry);
+                            }
 
                             width: ListView.view.width
-                            height: 50
+                            height: isClipImage ? 76 : (isClip ? 54 : 50)
                             radius: Theme.radius
                             color: isArmed
                                 ? Theme.error
@@ -1493,13 +1602,40 @@ PanelWindow {
                             Behavior on color { ColorAnimation { duration: Theme.animFast } }
                             Behavior on scale { Anim { type: Anim.Jiggle } }
 
+                            MouseArea {
+                                id: rowMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onEntered: root.selectedIndex = rowItem.index
+                                onClicked: (mouse) => root.runItemAt(rowItem.index, !!(mouse.modifiers & Qt.ShiftModifier))
+                            }
+
                             Item {
                                 anchors.fill: parent
                                 anchors.leftMargin: 10
                                 anchors.rightMargin: 10
 
+                                // Lazy rounded image thumbnail for clipboard image entries (Qt6 MultiEffect)
+                                RoundedArt {
+                                    id: clipThumbArt
+                                    visible: rowItem.isClipImage
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 92
+                                    height: 58
+                                    radius: Theme.radiusSm
+                                    source: rowItem.clipThumbSrc
+                                    fallbackIcon: "󰋩"
+                                    iconSize: 18
+                                    maxSourceWidth: 220
+                                    maxSourceHeight: 120
+                                    borderColor: rowItem.isSelected ? Theme.alpha(Theme.accentText, 0.35) : Theme.borderSoft
+                                }
+
                                 Rectangle {
                                     id: leadBox
+                                    visible: !rowItem.isClipImage
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 34
@@ -1507,7 +1643,7 @@ PanelWindow {
                                     radius: Theme.radiusSm
                                     color: (rowItem.isSelected || rowItem.isArmed)
                                         ? Theme.alpha(rowItem.isArmed ? Theme.fgError : Theme.accentText, 0.16)
-                                        : Theme.alpha(Theme.surfaceHigh, 0.80)
+                                        : (rowItem.isClipPinned ? Theme.accentTint : Theme.alpha(Theme.surfaceHigh, 0.80))
 
                                     Image {
                                         id: rowAppImg
@@ -1534,36 +1670,119 @@ PanelWindow {
                                 }
 
                                 Column {
-                                    anchors.left: leadBox.right
+                                    anchors.left: rowItem.isClipImage ? clipThumbArt.right : leadBox.right
                                     anchors.leftMargin: 10
-                                    anchors.right: rightHint.left
+                                    anchors.right: rowItem.isClip ? clipActionsRow.left : rightHint.left
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 1
+                                    spacing: 2
 
                                     Text {
                                         width: parent.width
                                         text: rowItem.isArmed ? ("Confirm " + rowItem.modelData.title + "?") : rowItem.modelData.title
                                         font.family: rowItem.isRun ? Theme.fontMono : Theme.fontSans
-                                        font.pixelSize: 13
+                                        font.pixelSize: rowItem.isClip ? 12 : 13
                                         font.weight: (rowItem.isSelected || rowItem.isRun) ? Font.Bold : Font.DemiBold
                                         color: rowItem.isArmed
                                             ? Theme.fgError
                                             : (rowItem.isSelected ? Theme.accentText : Theme.text)
                                         elide: Text.ElideRight
-                                        maximumLineCount: 1
+                                        wrapMode: rowItem.isClip && !rowItem.isClipImage ? Text.Wrap : Text.NoWrap
+                                        maximumLineCount: rowItem.isClip && !rowItem.isClipImage ? 2 : 1
                                     }
 
-                                    Text {
+                                    Row {
+                                        visible: rowItem.isClipImage || rowItem.isClipPinned || !rowItem.isClip
                                         width: parent.width
-                                        text: rowItem.isArmed ? "Press Enter again to execute · Esc to cancel" : rowItem.modelData.subtitle
-                                        font.family: Theme.fontSans
-                                        font.pixelSize: 11
-                                        color: rowItem.isArmed
-                                            ? Theme.alpha(Theme.fgError, 0.85)
-                                            : (rowItem.isSelected ? Theme.alpha(Theme.accentText, 0.82) : Theme.inkMuted)
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 1
+                                        spacing: 6
+
+                                        Rectangle {
+                                            visible: rowItem.isClipPinned
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 16
+                                            width: pinBadgeTxt.implicitWidth + 8
+                                            radius: Theme.radiusPill
+                                            color: rowItem.isSelected
+                                                ? Theme.alpha(Theme.accentText, 0.22)
+                                                : Theme.accentTint
+
+                                            Text {
+                                                id: pinBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: "Pinned"
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                                color: rowItem.isSelected ? Theme.accentText : Theme.accent
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: rowItem.isClipImage && rowItem.modelData.badge !== ""
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 16
+                                            width: dimBadgeTxt.implicitWidth + 8
+                                            radius: Theme.radiusPill
+                                            color: rowItem.isSelected
+                                                ? Theme.alpha(Theme.accentText, 0.20)
+                                                : Theme.alpha(Theme.surfaceHighest, 0.78)
+
+                                            Text {
+                                                id: dimBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: rowItem.modelData.badge
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                                color: rowItem.isSelected ? Theme.accentText : Theme.subtext
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: !rowItem.isClip
+                                            width: parent.width
+                                            text: rowItem.isArmed ? "Press Enter again to execute · Esc to cancel" : rowItem.modelData.subtitle
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 11
+                                            color: rowItem.isArmed
+                                                ? Theme.alpha(Theme.fgError, 0.85)
+                                                : (rowItem.isSelected ? Theme.alpha(Theme.accentText, 0.82) : Theme.inkMuted)
+                                            elide: Text.ElideRight
+                                            maximumLineCount: 1
+                                        }
+                                    }
+                                }
+
+                                Row {
+                                    id: clipActionsRow
+                                    visible: rowItem.isClip
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 4
+                                    z: 2
+
+                                    Chip {
+                                        icon: "󰐃"
+                                        active: rowItem.isClipPinned
+                                        chipHeight: 24
+                                        padX: 6
+                                        iconSize: 12
+                                        onClicked: {
+                                            dispatcher.togglePinClipboardItem(rowItem.modelData);
+                                            searchInput.forceActiveFocus();
+                                        }
+                                    }
+
+                                    Chip {
+                                        icon: "󰆴"
+                                        danger: true
+                                        chipHeight: 24
+                                        padX: 6
+                                        iconSize: 12
+                                        onClicked: {
+                                            dispatcher.deleteClipboardItem(rowItem.modelData);
+                                            searchInput.forceActiveFocus();
+                                        }
                                     }
                                 }
 
@@ -1577,7 +1796,7 @@ PanelWindow {
                                     color: (rowItem.isSelected || rowItem.isArmed)
                                         ? Theme.alpha(rowItem.isArmed ? Theme.fgError : Theme.accentText, 0.18)
                                         : Theme.alpha(Theme.surfaceHighest, 0.65)
-                                    visible: rowItem.isSelected || rowItem.isArmed || rowItem.modelData.badge !== ""
+                                    visible: !rowItem.isClip && (rowItem.isSelected || rowItem.isArmed || rowItem.modelData.badge !== "")
 
                                     Text {
                                         id: hintTxt
@@ -1593,15 +1812,6 @@ PanelWindow {
                                             : (rowItem.isSelected ? Theme.accentText : Theme.subtext)
                                     }
                                 }
-                            }
-
-                            MouseArea {
-                                id: rowMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onEntered: root.selectedIndex = rowItem.index
-                                onClicked: (mouse) => root.runItemAt(rowItem.index, !!(mouse.modifiers & Qt.ShiftModifier))
                             }
                         }
                     }
@@ -1708,6 +1918,18 @@ PanelWindow {
                                 } else if ((ev.modifiers & Qt.AltModifier) && ev.key >= Qt.Key_1 && ev.key <= Qt.Key_9) {
                                     root.runItemAt(ev.key - Qt.Key_1, false);
                                     ev.accepted = true;
+                                } else if ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_P && dispatcher.effectiveMode === "clipboard") {
+                                    const list = dispatcher.results;
+                                    if (list && root.selectedIndex >= 0 && root.selectedIndex < list.length) {
+                                        if (dispatcher.togglePinClipboardItem(list[root.selectedIndex]))
+                                            ev.accepted = true;
+                                    }
+                                } else if (ev.key === Qt.Key_Delete && dispatcher.effectiveMode === "clipboard" && ((ev.modifiers & Qt.ShiftModifier) || (searchInput.selectedText === "" && searchInput.cursorPosition === searchInput.text.length))) {
+                                    const list = dispatcher.results;
+                                    if (list && root.selectedIndex >= 0 && root.selectedIndex < list.length) {
+                                        if (dispatcher.deleteClipboardItem(list[root.selectedIndex]))
+                                            ev.accepted = true;
+                                    }
                                 } else if ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_C && searchInput.selectedText === "") {
                                     const list = dispatcher.results;
                                     if (list && root.selectedIndex >= 0 && root.selectedIndex < list.length) {
@@ -1721,7 +1943,7 @@ PanelWindow {
                                 visible: searchInput.text === ""
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width
-                                text: "Search apps, files (;), cmds (>), actions (/)..."
+                                text: "Search apps, files (;), cmds (>), actions (/), clip (:)..."
                                 font.family: Theme.fontSans
                                 font.pixelSize: 13
                                 color: Theme.inkFaint
@@ -1745,6 +1967,15 @@ PanelWindow {
                                     searchInput.text = "";
                                     searchInput.forceActiveFocus();
                                 }
+                            }
+
+                            Chip {
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰅌"
+                                active: dispatcher.effectiveMode === "clipboard"
+                                chipHeight: 24
+                                padX: 7
+                                onClicked: root.ensurePrefix(":")
                             }
 
                             Chip {

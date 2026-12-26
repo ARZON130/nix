@@ -28,6 +28,7 @@ Item {
     property bool fileAvailable: true
     property bool fileBusy: false
     property string lastFileQuery: ""
+    property bool _clipRefreshedThisSession: false
 
     signal requestClose()
     signal feedback(string message)
@@ -36,12 +37,13 @@ Item {
     // Detect leading prefix or active tab
     readonly property string trimmedQuery: root.query.trim()
     readonly property string leadingChar: root.trimmedQuery.length > 0 ? root.trimmedQuery.charAt(0) : ""
-    readonly property bool hasExplicitPrefix: leadingChar === ";" || leadingChar === ">" || leadingChar === "/"
+    readonly property bool hasExplicitPrefix: leadingChar === ";" || leadingChar === ">" || leadingChar === "/" || leadingChar === ":"
 
     readonly property string effectiveMode: {
         if (leadingChar === ";") return "files";
         if (leadingChar === ">") return "run";
         if (leadingChar === "/") return "actions";
+        if (leadingChar === ":") return "clipboard";
         return root.filterTab;
     }
 
@@ -50,7 +52,7 @@ Item {
         : root.trimmedQuery
 
     readonly property bool isRestState: root.showRestDashboard && root.trimmedQuery === "" && root.filterTab === "all"
-    readonly property bool busy: root.fileBusy
+    readonly property bool busy: root.fileBusy || (root.effectiveMode === "clipboard" && ClipboardService.loading)
 
     // === FRECENCY STORE ===
     function frecencyScore(appId) {
@@ -158,6 +160,8 @@ Item {
 
     // === INTERNAL SYSTEM & SHELL ACTIONS CATALOG ===
     readonly property var actionCatalog: [
+        { id: "color-picker", title: "Color Picker",                    subtitle: "Sample any screen pixel to #HEX (hyprpicker)", icon: "󰈊", shortcut: "",               needsConfirm: false, keys: "pick color picker eyedropper hex hyprpicker sample" },
+        { id: "clipboard",    title: "Clipboard History",               subtitle: "Search, pin & copy text and image history",    icon: "󰅌", shortcut: ":",              needsConfirm: false, keys: "clipboard history copy paste cliphist snippets" },
         { id: "lock",         title: "Lock Screen",                     subtitle: "Lock Wayland session via PAM",           icon: "󰌾", shortcut: "Super+Ctrl+Shift+L", needsConfirm: false, keys: "lock screen pam session" },
         { id: "shot-region",  title: "Screenshot · Frozen Area",        subtitle: "Freeze monitors, crop and annotate",     icon: "󰹑", shortcut: "Print",              needsConfirm: false, keys: "screenshot region area crop annotate capture shot" },
         { id: "shot-full",    title: "Screenshot · Instant Fullscreen", subtitle: "Capture focused monitor immediately",    icon: "󰊓", shortcut: "Super+Print",        needsConfirm: false, keys: "screenshot fullscreen full print instant shot" },
@@ -237,8 +241,19 @@ Item {
     }
 
     function syncAsyncProviders() {
-        if (!root.active)
+        if (!root.active) {
+            root._clipRefreshedThisSession = false;
             return;
+        }
+        if (root.effectiveMode === "clipboard") {
+            fileDebounce.stop();
+            if (!root._clipRefreshedThisSession) {
+                root._clipRefreshedThisSession = true;
+                ClipboardService.refresh();
+            }
+            return;
+        }
+        root._clipRefreshedThisSession = false;
         if (root.effectiveMode === "files") {
             const t = root.searchTerm;
             if (t.length >= 1) {
@@ -258,12 +273,14 @@ Item {
     onActiveChanged: {
         if (root.active) {
             root.lastFileQuery = "";
+            root._clipRefreshedThisSession = false;
             root.syncAsyncProviders();
         } else {
             fileDebounce.stop();
             if (fdProc.running)
                 fdProc.running = false;
             root.fileBusy = false;
+            root._clipRefreshedThisSession = false;
         }
     }
 
@@ -652,6 +669,32 @@ Item {
         return out;
     }
 
+    function buildClipboardRows(term) {
+        void ClipboardService._rev;
+        const items = ClipboardService.filterEntries(term);
+        const out = [];
+        for (let i = 0; i < items.length; i++) {
+            const entry = items[i];
+            if (!entry)
+                continue;
+            out.push({
+                id: "clip:" + entry.id + ":" + (entry.pinned ? "1" : "0"),
+                kind: "clipboard",
+                title: entry.preview,
+                subtitle: entry.isImage
+                    ? (entry.imgWidth + "×" + entry.imgHeight + " · " + String(entry.format || "png").toUpperCase() + (entry.pinned ? " · Pinned" : ""))
+                    : (entry.pinned ? "Pinned · Enter copy · Ctrl+P unpin · Shift+Del remove" : "Enter copy · Ctrl+P pin · Shift+Del remove"),
+                badge: entry.isImage ? (entry.imgWidth + "×" + entry.imgHeight) : (entry.pinned ? "Pinned" : ""),
+                icon: entry.isImage ? "󰋩" : (entry.pinned ? "󰐃" : "󰅌"),
+                iconPath: "",
+                shortcut: "",
+                needsConfirm: false,
+                payload: { entry: entry }
+            });
+        }
+        return out;
+    }
+
     readonly property var results: {
         void root._rev;
         void root.frecencyMap;
@@ -660,6 +703,7 @@ Item {
         void HardwareService.recOn;
         void HardwareService.gameMode;
         void Prefs.notifMode;
+        void ClipboardService._rev;
 
         if (root.isRestState)
             return [];
@@ -667,6 +711,8 @@ Item {
         const m = root.effectiveMode;
         const t = root.searchTerm;
 
+        if (m === "clipboard")
+            return root.buildClipboardRows(t);
         if (m === "run")
             return root.buildRunRows(t);
         if (m === "actions")
@@ -678,7 +724,7 @@ Item {
         if (m === "windows")
             return root.buildWindowRows(t, 30);
 
-        // Unified "all" mode: inline math + matching apps + open windows
+        // Unified "all" mode: inline math + matching apps + open windows + quick utility actions
         const merged = [];
         if (t !== "") {
             const mathRows = root.buildMathRows(t);
@@ -691,12 +737,22 @@ Item {
         const wins = root.buildWindowRows(t, 8);
         for (let j = 0; j < wins.length; j++)
             merged.push(wins[j]);
+        if (t.length >= 2) {
+            const acts = root.buildActionRows(t);
+            const actLimit = Math.min(4, acts.length);
+            for (let a = 0; a < actLimit; a++)
+                merged.push(acts[a]);
+        }
         return merged;
     }
 
     readonly property string emptyHint: {
         if (root.busy) return "Searching...";
         const m = root.effectiveMode;
+        if (m === "clipboard") {
+            if (!ClipboardService.available) return "cliphist is not installed";
+            return root.searchTerm === "" ? "Clipboard history is empty" : ("No clipboard entries matching \"" + root.searchTerm + "\"");
+        }
         if (m === "run") return "Type a shell command (e.g. > htop or > pavucontrol)";
         if (m === "files") {
             if (!root.fileAvailable) return "fd is not installed";
@@ -720,6 +776,9 @@ Item {
 
     function copyItem(item) {
         if (!item || !item.payload) return false;
+        if (item.kind === "clipboard" && item.payload.entry) {
+            return ClipboardService.copy(item.payload.entry, true);
+        }
         if (item.kind === "math" && item.payload.value) {
             root.copyTextToClipboard(item.payload.value, item.payload.value);
             return true;
@@ -735,8 +794,29 @@ Item {
         return false;
     }
 
+    function togglePinClipboardItem(item) {
+        if (!item || item.kind !== "clipboard" || !item.payload || !item.payload.entry)
+            return false;
+        const pinnedNow = ClipboardService.togglePin(item.payload.entry);
+        root.feedback(pinnedNow ? "Pinned to top" : "Unpinned from clipboard");
+        return true;
+    }
+
+    function deleteClipboardItem(item) {
+        if (!item || item.kind !== "clipboard" || !item.payload || !item.payload.entry)
+            return false;
+        ClipboardService.deleteEntry(item.payload.entry);
+        root.feedback("Deleted clipboard entry");
+        return true;
+    }
+
     function executeItem(item, inTerminal) {
         if (!item) return false;
+        if (item.kind === "clipboard" && item.payload && item.payload.entry) {
+            ClipboardService.copy(item.payload.entry, true);
+            root.requestClose();
+            return true;
+        }
         if (item.kind === "math") {
             root.copyTextToClipboard(item.payload.value, item.payload.value);
             root.requestClose();
@@ -773,7 +853,7 @@ Item {
         }
         if (item.kind === "action") {
             const actId = item.payload.actionId;
-            if (actId !== "wallpapers" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
+            if (actId !== "wallpapers" && actId !== "clipboard" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
                 root.requestClose();
             root.triggerAction(actId);
             return true;

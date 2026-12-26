@@ -238,6 +238,7 @@ Singleton {
     property string wallpaperTransition: "grow"     // "wipe" | "grow" | "fade" | "center"
     property bool wallpaperLiveReload: true         // Live-apply wallpapers while browsing the picker
     property var favoriteWallpapers: []             // Persisted list of favorited wallpaper absolute paths
+    property var pinnedClipboard: []                // Persisted list of pinned clipboard items ({ key, preview, isImage })
 
     // Dynamic Nautilus folder icon tinting
     property bool dynamicFolders: true
@@ -579,6 +580,87 @@ Singleton {
         return added;
     }
 
+    function _normalizePinnedClipboard(raw) {
+        const out = [];
+        const seen = {};
+        if (!Array.isArray(raw))
+            return out;
+        for (let i = 0; i < raw.length; i++) {
+            const it = raw[i];
+            if (!it || typeof it !== "object")
+                continue;
+            const k = typeof it.key === "string" ? it.key.trim() : "";
+            const prev = typeof it.preview === "string" ? it.preview.slice(0, 4096) : "";
+            if (!k || seen[k])
+                continue;
+            seen[k] = true;
+            out.push({ key: k, preview: prev, isImage: !!it.isImage });
+            if (out.length >= 40)
+                break;
+        }
+        return out;
+    }
+
+    function isPinnedClipboard(key) {
+        const k = String(key || "").trim();
+        if (!k || !Array.isArray(root.pinnedClipboard))
+            return false;
+        for (let i = 0; i < root.pinnedClipboard.length; i++) {
+            if (root.pinnedClipboard[i] && root.pinnedClipboard[i].key === k)
+                return true;
+        }
+        return false;
+    }
+
+    function togglePinnedClipboard(item) {
+        if (!item || !item.key)
+            return false;
+        const k = String(item.key).trim();
+        const cur = root._normalizePinnedClipboard(root.pinnedClipboard);
+        let idx = -1;
+        for (let i = 0; i < cur.length; i++) {
+            if (cur[i].key === k) {
+                idx = i;
+                break;
+            }
+        }
+        let added = false;
+        if (idx >= 0) {
+            cur.splice(idx, 1);
+        } else {
+            cur.unshift({
+                key: k,
+                preview: String(item.preview || "").slice(0, 4096),
+                isImage: !!item.isImage
+            });
+            if (cur.length > 40)
+                cur.length = 40;
+            added = true;
+        }
+        root.pinnedClipboard = cur;
+        saveDebounce.restart();
+        return added;
+    }
+
+    function unpinClipboardKey(key) {
+        const k = String(key || "").trim();
+        if (!k)
+            return;
+        const cur = root._normalizePinnedClipboard(root.pinnedClipboard);
+        const next = cur.filter((it) => it && it.key !== k);
+        if (next.length !== cur.length) {
+            root.pinnedClipboard = next;
+            saveDebounce.restart();
+        }
+    }
+
+    function clearPinnedClipboard() {
+        if (!Array.isArray(root.pinnedClipboard) || root.pinnedClipboard.length === 0)
+            return;
+        root.pinnedClipboard = [];
+        saveDebounce.restart();
+    }
+
     function setAppBoost(appKey, enabled) {
         const k = String(appKey || "").trim().toLowerCase();
         if (!k)
@@ -658,6 +740,7 @@ Singleton {
         root.resetCcTiles();
         root.resetDockSlots();
         root.favoriteWallpapers = [];
+        root.pinnedClipboard = [];
         root.resetWidgetPositions();
         root._applyHyprVisualKeywords();
         saveDebounce.restart();
@@ -735,6 +818,7 @@ Singleton {
             wallpaperTransition: root.wallpaperTransition,
             wallpaperLiveReload: root.wallpaperLiveReload,
             favoriteWallpapers: root.favoriteWallpapers,
+            pinnedClipboard: root.pinnedClipboard,
             dynamicFolders: root.dynamicFolders,
             notifMode: root.notifMode,
             notifSound: root.notifSound,
@@ -919,6 +1003,8 @@ Singleton {
             root.wallpaperLiveReload = obj.wallpaperLiveReload;
         if (Array.isArray(obj.favoriteWallpapers))
             root.favoriteWallpapers = root._normalizeFavoriteWallpapers(obj.favoriteWallpapers);
+        if (Array.isArray(obj.pinnedClipboard))
+            root.pinnedClipboard = root._normalizePinnedClipboard(obj.pinnedClipboard);
         if (typeof obj.dynamicFolders === "boolean")
             root.dynamicFolders = obj.dynamicFolders;
         if (obj.notifMode === "popups" || obj.notifMode === "panel" || obj.notifMode === "dnd")

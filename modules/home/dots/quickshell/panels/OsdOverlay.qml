@@ -270,7 +270,11 @@ PanelWindow {
             radius: Theme.radiusPill
             color: Theme.alpha(Theme.mix(Theme.surfaceContainer, Theme.primaryContainer, 0.10), 0.94)
             border.width: 1
-            border.color: OsdService.danger ? Theme.error : (OsdService.warning ? Theme.warning : Theme.pillBorder)
+            border.color: OsdService.danger
+                ? Theme.error
+                : (OsdService.warning
+                    ? Theme.warning
+                    : (OsdService.swatchColor !== "" ? OsdService.swatchColor : Theme.pillBorder))
 
             Behavior on border.color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
 
@@ -364,13 +368,25 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 11
 
-                // Stabilized icon column
+                // Stabilized icon / color swatch column
                 Item {
                     width: root.iconColW
                     height: 24
                     anchors.verticalCenter: parent.verticalCenter
 
+                    Rectangle {
+                        visible: OsdService.swatchColor !== ""
+                        anchors.centerIn: parent
+                        width: 20
+                        height: 20
+                        radius: 10
+                        color: OsdService.swatchColor !== "" ? OsdService.swatchColor : "transparent"
+                        border.width: 2
+                        border.color: Theme.alpha(Theme.text, 0.35)
+                    }
+
                     Icon {
+                        visible: OsdService.swatchColor === ""
                         anchors.centerIn: parent
                         text: OsdService.icon
                         size: 20

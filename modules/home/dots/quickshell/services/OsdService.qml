@@ -20,9 +20,11 @@ Singleton {
     property bool warning: false
     property bool danger: false
     property int durationMs: 1400
+    property string swatchColor: ""
 
     function showBar(glyph, pct, maxPct, subtitle, isWarning, isDanger, dur) {
         root.icon = String(glyph || "󰕾");
+        root.swatchColor = "";
         root.maxValue = Math.max(1, Math.round(maxPct || 100));
         root.value = Math.max(0, Math.min(root.maxValue, Math.round(pct || 0)));
         root.hasProgress = true;
@@ -38,6 +40,7 @@ Singleton {
 
     function showMessage(glyph, title, subtitle, isWarning, isDanger, dur) {
         root.icon = String(glyph || "󰋼");
+        root.swatchColor = "";
         root.hasProgress = false;
         root.value = 0;
         root.maxValue = 100;
@@ -88,6 +91,25 @@ Singleton {
     function showDnd(enabled) {
         root.showMessage(enabled ? "󰂛" : "󰂚", enabled ? "Do Not Disturb On" : "Do Not Disturb Off",
             "", enabled, false, 1500);
+    }
+
+    function showColor(hex) {
+        const clean = String(hex || "").trim().toUpperCase();
+        if (!/^#[0-9A-F]{6}$/.test(clean))
+            return;
+        root.icon = "󰈊";
+        root.swatchColor = clean;
+        root.hasProgress = false;
+        root.value = 0;
+        root.maxValue = 100;
+        root.label = clean;
+        root.detail = "Copied to clipboard";
+        root.warning = false;
+        root.danger = false;
+        root.durationMs = 1900;
+        root.open = true;
+        hideTimer.interval = root.durationMs;
+        hideTimer.restart();
     }
 
     function showCapsLock() {
