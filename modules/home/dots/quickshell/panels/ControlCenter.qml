@@ -15,7 +15,10 @@ PopupSurface {
 
     property string page: "main"   // "main" | "network" | "bluetooth" | "huion" | "kdeconnect" | "tailscale"
     property string wifiPromptSsid: ""
-    property int focusedTileIdx: 0
+    // Unified keyboard focus across Control Center main sections:
+    // "sliders" (0=volume, 1=brightness) | "tiles" (0..N-1) | "utils" (0=Edit, 1=Game, 2=Phone) | "media" (0=Prev, 1=Play, 2=Next)
+    property string kbSection: "tiles"
+    property int kbIdx: 0
     handleEscapeInternally: true
 
     function triggerTileById(tileId, openSubpage) {
@@ -36,10 +39,77 @@ PopupSurface {
         }
     }
 
+    function _ccFocusList() {
+        const list = [
+            { sec: "sliders", idx: 0 },
+            { sec: "sliders", idx: 1 }
+        ];
+        const tileIds = tilesFlow.activeTileIds || [];
+        for (let i = 0; i < tileIds.length; i++)
+            list.push({ sec: "tiles", idx: i });
+        for (let u = 0; u < 3; u++)
+            list.push({ sec: "utils", idx: u });
+        for (let m = 0; m < 3; m++)
+            list.push({ sec: "media", idx: m });
+        return list;
+    }
+
+    function _stepFlatFocus(delta) {
+        const list = root._ccFocusList();
+        if (list.length === 0)
+            return;
+        let pos = 0;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].sec === root.kbSection && list[i].idx === root.kbIdx) {
+                pos = i;
+                break;
+            }
+        }
+        const next = list[(pos + delta + list.length) % list.length];
+        root.kbSection = next.sec;
+        root.kbIdx = next.idx;
+    }
+
+    function _activateFocusedControl(shiftHeld) {
+        if (root.kbSection === "sliders") {
+            if (root.kbIdx === 0)
+                AudioService.toggleMasterMute();
+            else
+                HardwareService.setBrightness(HardwareService.brightness >= 90 ? 50 : 100);
+        } else if (root.kbSection === "tiles") {
+            const ids = tilesFlow.activeTileIds || [];
+            if (ids.length > 0) {
+                const idx = Math.max(0, Math.min(ids.length - 1, root.kbIdx));
+                root.triggerTileById(ids[idx], !!shiftHeld);
+            }
+        } else if (root.kbSection === "utils") {
+            if (root.kbIdx === 0) {
+                root.closeRequested();
+                root.openEditMode();
+            } else if (root.kbIdx === 1) {
+                HardwareService.toggleGameMode();
+            } else if (root.kbIdx === 2) {
+                root.page = "kdeconnect";
+            }
+        } else if (root.kbSection === "media") {
+            if (root.kbIdx === 0)
+                MediaService.prev();
+            else if (root.kbIdx === 1)
+                MediaService.playPause();
+            else if (root.kbIdx === 2)
+                MediaService.next();
+        }
+    }
+
     onPopupKeyPressed: (ev) => {
         if (customDnsInput.activeFocus || wifiPwInput.activeFocus) {
             if (ev.key === Qt.Key_Escape) {
-                root.focusKeyScope();
+                if (customDnsInput.activeFocus && customDnsInput.text !== "")
+                    customDnsInput.text = "";
+                else if (wifiPwInput.activeFocus && wifiPwInput.text !== "")
+                    wifiPwInput.text = "";
+                else
+                    root.focusKeyScope();
                 ev.accepted = true;
             }
             return;
@@ -55,30 +125,118 @@ PopupSurface {
         }
         if (root.page !== "main")
             return;
-        const ids = tilesFlow.activeTileIds || [];
-        const n = ids.length;
-        if (n <= 0)
+
+        const tileCount = (tilesFlow.activeTileIds || []).length;
+
+        if (ev.key === Qt.Key_Tab) {
+            root.kbNavActive = true;
+            root._stepFlatFocus(1);
+            ev.accepted = true;
             return;
-        if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+        }
+        if (ev.key === Qt.Key_Backtab) {
             root.kbNavActive = true;
-            root.focusedTileIdx = (root.focusedTileIdx + 1) % n;
+            root._stepFlatFocus(-1);
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            return;
+        }
+        if (ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
             root.kbNavActive = true;
-            root.focusedTileIdx = (root.focusedTileIdx - 1 + n) % n;
+            if (root.kbSection === "sliders") {
+                if (root.kbIdx === 0)
+                    AudioService.setMasterPct(Math.max(0, AudioService.masterVolumePct - 5));
+                else
+                    HardwareService.setBrightness(Math.max(5, HardwareService.brightness - 5));
+            } else if (root.kbSection === "tiles" && tileCount > 0) {
+                root.kbIdx = (root.kbIdx - 1 + tileCount) % tileCount;
+            } else if (root.kbSection === "utils") {
+                root.kbIdx = (root.kbIdx - 1 + 3) % 3;
+            } else if (root.kbSection === "media") {
+                root.kbIdx = (root.kbIdx - 1 + 3) % 3;
+            }
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+            return;
+        }
+        if (ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
             root.kbNavActive = true;
-            root.focusedTileIdx = (root.focusedTileIdx + 2 < n) ? (root.focusedTileIdx + 2) : (root.focusedTileIdx % 2);
+            if (root.kbSection === "sliders") {
+                if (root.kbIdx === 0)
+                    AudioService.setMasterPct(Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct + 5));
+                else
+                    HardwareService.setBrightness(Math.min(100, HardwareService.brightness + 5));
+            } else if (root.kbSection === "tiles" && tileCount > 0) {
+                root.kbIdx = (root.kbIdx + 1) % tileCount;
+            } else if (root.kbSection === "utils") {
+                root.kbIdx = (root.kbIdx + 1) % 3;
+            } else if (root.kbSection === "media") {
+                root.kbIdx = (root.kbIdx + 1) % 3;
+            }
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+            return;
+        }
+        if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
             root.kbNavActive = true;
-            root.focusedTileIdx = (root.focusedTileIdx - 2 >= 0) ? (root.focusedTileIdx - 2) : Math.min(n - 1, Math.floor((n - 1) / 2) * 2 + (root.focusedTileIdx % 2));
+            if (root.kbSection === "sliders") {
+                if (root.kbIdx === 0) {
+                    root.kbIdx = 1;
+                } else if (tileCount > 0) {
+                    root.kbSection = "tiles";
+                    root.kbIdx = 0;
+                } else {
+                    root.kbSection = "utils";
+                    root.kbIdx = 0;
+                }
+            } else if (root.kbSection === "tiles") {
+                if (root.kbIdx + 2 < tileCount) {
+                    root.kbIdx += 2;
+                } else {
+                    root.kbSection = "utils";
+                    root.kbIdx = Math.min(2, root.kbIdx % 2);
+                }
+            } else if (root.kbSection === "utils") {
+                root.kbSection = "media";
+                root.kbIdx = Math.min(2, root.kbIdx);
+            } else {
+                root.kbSection = "sliders";
+                root.kbIdx = 0;
+            }
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_Space) {
+            return;
+        }
+        if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
             root.kbNavActive = true;
-            const idx = Math.max(0, Math.min(n - 1, root.focusedTileIdx));
-            root.triggerTileById(ids[idx], !!(ev.modifiers & Qt.ShiftModifier));
+            if (root.kbSection === "sliders") {
+                if (root.kbIdx === 1) {
+                    root.kbIdx = 0;
+                } else {
+                    root.kbSection = "media";
+                    root.kbIdx = 1;
+                }
+            } else if (root.kbSection === "tiles") {
+                if (root.kbIdx - 2 >= 0) {
+                    root.kbIdx -= 2;
+                } else {
+                    root.kbSection = "sliders";
+                    root.kbIdx = 1;
+                }
+            } else if (root.kbSection === "utils") {
+                if (tileCount > 0) {
+                    root.kbSection = "tiles";
+                    root.kbIdx = Math.max(0, tileCount - 1);
+                } else {
+                    root.kbSection = "sliders";
+                    root.kbIdx = 1;
+                }
+            } else {
+                root.kbSection = "utils";
+                root.kbIdx = Math.min(2, root.kbIdx);
+            }
+            ev.accepted = true;
+            return;
+        }
+        if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_Space) {
+            root.kbNavActive = true;
+            root._activateFocusedControl(!!(ev.modifiers & Qt.ShiftModifier));
             ev.accepted = true;
         }
     }
@@ -388,109 +546,131 @@ PopupSurface {
                     width: parent.width
                     spacing: 10
 
-                    // Volume slider row (150% chip anchored flush right)
-                    Item {
+                    // Volume slider row (150% chip anchored flush right; keyboard focus ring when active)
+                    Rectangle {
+                        readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "sliders" && root.kbIdx === 0
                         width: parent.width
-                        height: 26
+                        height: 30
+                        radius: Theme.radiusSm
+                        color: kbFocused ? Theme.accentTint : "transparent"
+                        border.width: kbFocused ? 2 : 0
+                        border.color: Theme.accent
 
-                        Chip {
-                            id: volMuteChip
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            icon: AudioService.masterMuted ? "󰝟" : (AudioService.masterVolumePct < 35 ? "󰕿" : (AudioService.masterVolumePct < 75 ? "󰖀" : "󰕾"))
-                            active: AudioService.masterMuted
-                            danger: AudioService.masterMuted
-                            chipHeight: 26
-                            padX: 7
-                            onClicked: AudioService.toggleMasterMute()
-                        }
+                        Item {
+                            anchors.fill: parent
+                            anchors.leftMargin: 3
+                            anchors.rightMargin: 3
 
-                        Chip {
-                            id: boostChip
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            label: "150%"
-                            fontSize: 10
-                            active: AudioService.masterBoostEnabled
-                            danger: AudioService.masterBoostEnabled
-                            chipHeight: 22
-                            padX: 7
-                            onClicked: AudioService.toggleMasterBoost()
-                        }
+                            Chip {
+                                id: volMuteChip
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: AudioService.masterMuted ? "󰝟" : (AudioService.masterVolumePct < 35 ? "󰕿" : (AudioService.masterVolumePct < 75 ? "󰖀" : "󰕾"))
+                                active: AudioService.masterMuted
+                                danger: AudioService.masterMuted
+                                chipHeight: 24
+                                padX: 7
+                                onClicked: AudioService.toggleMasterMute()
+                            }
 
-                        Text {
-                            id: volPctText
-                            anchors.right: boostChip.left
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 36
-                            horizontalAlignment: Text.AlignRight
-                            text: AudioService.masterMuted ? "MUTE" : (Math.round(ccVolSlider.effectiveValue) + "%")
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                            color: (AudioService.masterMuted || ccVolSlider.inWarning) ? Theme.error : Theme.text
-                        }
+                            Chip {
+                                id: boostChip
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                label: "150%"
+                                fontSize: 10
+                                active: AudioService.masterBoostEnabled
+                                danger: AudioService.masterBoostEnabled
+                                chipHeight: 22
+                                padX: 7
+                                onClicked: AudioService.toggleMasterBoost()
+                            }
 
-                        Slider {
-                            id: ccVolSlider
-                            anchors.left: volMuteChip.right
-                            anchors.leftMargin: 8
-                            anchors.right: volPctText.left
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            from: 0
-                            to: AudioService.masterMaxPct
-                            value: Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct)
-                            warningAbove: 100
-                            onDraggingChanged: AudioService.dragging = dragging
-                            onMoved: (v) => AudioService.setMasterPct(v)
-                            onCommitted: (v) => AudioService.setMasterPct(v)
+                            Text {
+                                id: volPctText
+                                anchors.right: boostChip.left
+                                anchors.rightMargin: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 36
+                                horizontalAlignment: Text.AlignRight
+                                text: AudioService.masterMuted ? "MUTE" : (Math.round(ccVolSlider.effectiveValue) + "%")
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                color: (AudioService.masterMuted || ccVolSlider.inWarning) ? Theme.error : Theme.text
+                            }
+
+                            Slider {
+                                id: ccVolSlider
+                                anchors.left: volMuteChip.right
+                                anchors.leftMargin: 8
+                                anchors.right: volPctText.left
+                                anchors.rightMargin: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                from: 0
+                                to: AudioService.masterMaxPct
+                                value: Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct)
+                                warningAbove: 100
+                                onDraggingChanged: AudioService.dragging = dragging
+                                onMoved: (v) => AudioService.setMasterPct(v)
+                                onCommitted: (v) => AudioService.setMasterPct(v)
+                            }
                         }
                     }
 
-                    // Brightness (DDC/CI) slider row (aligned flush right)
-                    Item {
+                    // Brightness (DDC/CI) slider row (aligned flush right; keyboard focus ring when active)
+                    Rectangle {
+                        readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "sliders" && root.kbIdx === 1
                         width: parent.width
-                        height: 26
+                        height: 30
+                        radius: Theme.radiusSm
+                        color: kbFocused ? Theme.accentTint : "transparent"
+                        border.width: kbFocused ? 2 : 0
+                        border.color: Theme.accent
 
-                        Chip {
-                            id: brightChip
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            icon: "󰃠"
-                            chipHeight: 26
-                            padX: 7
-                            onClicked: HardwareService.setBrightness(HardwareService.brightness >= 90 ? 50 : 100)
-                        }
+                        Item {
+                            anchors.fill: parent
+                            anchors.leftMargin: 3
+                            anchors.rightMargin: 3
 
-                        Text {
-                            id: brightPctText
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 36
-                            horizontalAlignment: Text.AlignRight
-                            text: Math.round(ccBrightSlider.effectiveValue) + "%"
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                            color: Theme.text
-                        }
+                            Chip {
+                                id: brightChip
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰃠"
+                                chipHeight: 24
+                                padX: 7
+                                onClicked: HardwareService.setBrightness(HardwareService.brightness >= 90 ? 50 : 100)
+                            }
 
-                        Slider {
-                            id: ccBrightSlider
-                            anchors.left: brightChip.right
-                            anchors.leftMargin: 8
-                            anchors.right: brightPctText.left
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            from: 5
-                            to: 100
-                            stepSize: 1
-                            value: HardwareService.brightness
-                            onDraggingChanged: HardwareService.draggingBrightness = dragging
-                            onMoved: (v) => HardwareService.setBrightness(v)
-                            onCommitted: (v) => HardwareService.setBrightness(v)
+                            Text {
+                                id: brightPctText
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 36
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(ccBrightSlider.effectiveValue) + "%"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                color: Theme.text
+                            }
+
+                            Slider {
+                                id: ccBrightSlider
+                                anchors.left: brightChip.right
+                                anchors.leftMargin: 8
+                                anchors.right: brightPctText.left
+                                anchors.rightMargin: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                from: 5
+                                to: 100
+                                stepSize: 1
+                                value: HardwareService.brightness
+                                onDraggingChanged: HardwareService.draggingBrightness = dragging
+                                onMoved: (v) => HardwareService.setBrightness(v)
+                                onCommitted: (v) => HardwareService.setBrightness(v)
+                            }
                         }
                     }
                 }
@@ -541,7 +721,7 @@ PopupSurface {
                             case "nightlight": return "Night Light";
                             case "dnd":        return "Do Not Disturb";
                             case "huion":      return HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet";
-                            case "tailscale":  return "Tailscale";
+                            case "tailscale":  return "VPN";
                             case "awake":      return "Keep Awake";
                             case "gamemode":   return "Game Mode";
                             default:           return modelData;
@@ -559,7 +739,11 @@ PopupSurface {
                             case "nightlight": return HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off";
                             case "dnd":        return Prefs.notifMode === "dnd" ? "Silenced" : (Prefs.notifMode === "panel" ? "Panel only" : "Active");
                             case "huion":      return HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus;
-                            case "tailscale":  return TailscaleService.summary;
+                            case "tailscale":
+                                return !TailscaleService.available ? "Unavailable"
+                                    : (TailscaleService.busy
+                                        ? (TailscaleService.connected ? "Disconnecting..." : "Connecting...")
+                                        : (TailscaleService.connected ? "Connected" : "Disconnected"));
                             case "awake":      return IdleService.stayAwake ? "Display awake" : "Auto sleep";
                             case "gamemode":   return HardwareService.gameMode ? "FX paused" : "Off";
                             default:           return "";
@@ -583,7 +767,7 @@ PopupSurface {
 
                         danger: modelData === "rec" && HardwareService.recOn
                         hasSubpage: modelData === "network" || modelData === "bluetooth" || modelData === "huion" || modelData === "tailscale"
-                        kbFocused: root.kbNavActive && root.page === "main" && index === root.focusedTileIdx
+                        kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "tiles" && index === root.kbIdx
 
                         onClicked: {
                             root.kbNavActive = false;
@@ -606,12 +790,15 @@ PopupSurface {
                 readonly property int chipW: Math.floor((width - 16) / 3)
 
                 Chip {
+                    readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "utils" && root.kbIdx === 0
                     width: parent.chipW
                     icon: "󰏫"
                     label: "Edit"
                     fontSize: 11
                     chipHeight: 28
                     padX: 8
+                    border.width: kbFocused ? 2 : 1
+                    border.color: kbFocused ? Theme.accent : Theme.borderSoft
                     onClicked: {
                         root.closeRequested();
                         root.openEditMode();
@@ -619,6 +806,7 @@ PopupSurface {
                 }
 
                 Chip {
+                    readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "utils" && root.kbIdx === 1
                     width: parent.chipW
                     icon: "󰊗"
                     label: "Game"
@@ -626,10 +814,13 @@ PopupSurface {
                     active: HardwareService.gameMode
                     chipHeight: 28
                     padX: 8
+                    border.width: kbFocused ? 2 : 1
+                    border.color: kbFocused ? Theme.accent : (HardwareService.gameMode ? Theme.accent : Theme.borderSoft)
                     onClicked: HardwareService.toggleGameMode()
                 }
 
                 Chip {
+                    readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "utils" && root.kbIdx === 2
                     width: parent.chipW
                     icon: "󰄜"
                     label: "Phone"
@@ -637,6 +828,8 @@ PopupSurface {
                     active: KdeConnectService.onlineCount > 0
                     chipHeight: 28
                     padX: 8
+                    border.width: kbFocused ? 2 : 1
+                    border.color: kbFocused ? Theme.accent : (KdeConnectService.onlineCount > 0 ? Theme.accent : Theme.borderSoft)
                     onClicked: root.page = "kdeconnect"
                 }
             }
@@ -710,24 +903,33 @@ PopupSurface {
                             spacing: 4
 
                             Chip {
+                                readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "media" && root.kbIdx === 0
                                 icon: "󰒮"
                                 chipHeight: 28
                                 padX: 7
+                                border.width: kbFocused ? 2 : 1
+                                border.color: kbFocused ? Theme.accent : Theme.borderSoft
                                 onClicked: MediaService.prev()
                             }
 
                             Chip {
+                                readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "media" && root.kbIdx === 1
                                 icon: MediaService.playing ? "󰏤" : "󰐊"
                                 active: MediaService.playing
                                 chipHeight: 28
                                 padX: 8
+                                border.width: kbFocused ? 2 : 1
+                                border.color: kbFocused ? Theme.accent : (MediaService.playing ? Theme.accent : Theme.borderSoft)
                                 onClicked: MediaService.playPause()
                             }
 
                             Chip {
+                                readonly property bool kbFocused: root.kbNavActive && root.page === "main" && root.kbSection === "media" && root.kbIdx === 2
                                 icon: "󰒭"
                                 chipHeight: 28
                                 padX: 7
+                                border.width: kbFocused ? 2 : 1
+                                border.color: kbFocused ? Theme.accent : Theme.borderSoft
                                 onClicked: MediaService.next()
                             }
                         }
@@ -2249,7 +2451,7 @@ PopupSurface {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Tailscale VPN"
+                    text: "VPN"
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fs(15)
                     font.weight: Font.Bold

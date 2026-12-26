@@ -15,13 +15,32 @@ PopupSurface {
 
     property string activeTab: "music"   // "player" | "music"
     property bool showLyrics: false
+    property int libFocusedIdx: -1
     handleEscapeInternally: true
+
+    function moveLibraryFocus(delta) {
+        const list = MediaService.filteredLibrary || [];
+        const n = list.length;
+        if (n <= 0) {
+            root.libFocusedIdx = -1;
+            return;
+        }
+        if (root.libFocusedIdx < 0) {
+            const act = MediaService.activeIndexInFiltered();
+            root.libFocusedIdx = act >= 0 ? act : 0;
+        } else {
+            root.libFocusedIdx = (root.libFocusedIdx + delta + n) % n;
+        }
+        libraryList.positionViewAtIndex(root.libFocusedIdx, ListView.Contain);
+    }
 
     onPopupKeyPressed: (ev) => {
         if (ytInput.activeFocus || filterInput.activeFocus) {
             if (ev.key === Qt.Key_Escape) {
                 if (filterInput.activeFocus && filterInput.text !== "")
                     filterInput.text = "";
+                else if (ytInput.activeFocus && ytInput.text !== "")
+                    ytInput.text = "";
                 else
                     root.focusKeyScope();
                 ev.accepted = true;
@@ -34,26 +53,73 @@ PopupSurface {
             else
                 root.closeRequested();
             ev.accepted = true;
+        } else if (ev.key === Qt.Key_1) {
+            root.kbNavActive = true;
+            root.showLyrics = false;
+            root.activeTab = "player";
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_2) {
+            root.kbNavActive = true;
+            root.showLyrics = false;
+            root.activeTab = "music";
+            ev.accepted = true;
         } else if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Backtab) {
             root.kbNavActive = true;
+            root.showLyrics = false;
             root.activeTab = (root.activeTab === "player") ? "music" : "player";
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_L) {
+            root.kbNavActive = true;
+            root.showLyrics = !root.showLyrics;
             ev.accepted = true;
         } else if (ev.key === Qt.Key_Space) {
             root.kbNavActive = true;
             MediaService.playPause();
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+        } else if (ev.key === Qt.Key_Left) {
             root.kbNavActive = true;
-            MediaService.prev();
+            if (MediaService.canSeek && MediaService.duration > 0)
+                MediaService.seek(Math.max(0, MediaService.position - 5));
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Right || (ev.key === Qt.Key_L && !(ev.modifiers & Qt.ShiftModifier))) {
+        } else if (ev.key === Qt.Key_Right) {
+            root.kbNavActive = true;
+            if (MediaService.canSeek && MediaService.duration > 0)
+                MediaService.seek(Math.min(MediaService.duration, MediaService.position + 5));
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_N) {
             root.kbNavActive = true;
             MediaService.next();
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_L && (ev.modifiers & Qt.ShiftModifier)) {
+        } else if (ev.key === Qt.Key_P) {
             root.kbNavActive = true;
-            root.showLyrics = !root.showLyrics;
+            MediaService.prev();
             ev.accepted = true;
+        } else if (ev.key === Qt.Key_Slash || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_F)) {
+            root.showLyrics = false;
+            root.activeTab = "music";
+            const useYt = (ev.key === Qt.Key_Slash && (ev.modifiers & Qt.ShiftModifier));
+            Qt.callLater(function() {
+                if (useYt)
+                    ytInput.forceActiveFocus();
+                else
+                    filterInput.forceActiveFocus();
+            });
+            ev.accepted = true;
+        } else if (root.activeTab === "music" && !root.showLyrics && (ev.key === Qt.Key_Down || ev.key === Qt.Key_J)) {
+            root.kbNavActive = true;
+            root.moveLibraryFocus(1);
+            ev.accepted = true;
+        } else if (root.activeTab === "music" && !root.showLyrics && (ev.key === Qt.Key_Up || ev.key === Qt.Key_K)) {
+            root.kbNavActive = true;
+            root.moveLibraryFocus(-1);
+            ev.accepted = true;
+        } else if (root.activeTab === "music" && !root.showLyrics && (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter)) {
+            const list = MediaService.filteredLibrary || [];
+            if (root.libFocusedIdx >= 0 && root.libFocusedIdx < list.length && list[root.libFocusedIdx]) {
+                root.kbNavActive = true;
+                MediaService.playFrom("library", list[root.libFocusedIdx].id);
+                ev.accepted = true;
+            }
         }
     }
 
@@ -572,6 +638,8 @@ PopupSurface {
                         stepSize: 1
                         value: Math.min(Math.max(1, MediaService.duration), MediaService.position)
                         enabled: MediaService.canSeek
+                        wavy: true
+                        wavyActive: root.open && MediaService.playing
                         onDraggingChanged: MediaService.seeking = dragging
                         onCommitted: (v) => MediaService.seek(v)
                     }
@@ -1209,13 +1277,16 @@ PopupSurface {
 
                     readonly property string currentTid: MediaService.trackId || (MediaService.activeTrack ? (MediaService.activeTrack.id || "") : "")
                     readonly property bool isCurrent: modelData.id === currentTid
+                    readonly property bool isKbFocused: root.kbNavActive && root.activeTab === "music" && !root.showLyrics && index === root.libFocusedIdx
 
                     width: ListView.view.width
                     height: 40
                     radius: Theme.radiusSm
-                    color: isCurrent ? Theme.accentTint : (rowMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHigh, 0.36))
-                    border.width: isCurrent ? 1 : 0
-                    border.color: Theme.accentBorder
+                    color: isKbFocused
+                        ? Theme.bgHover
+                        : (isCurrent ? Theme.accentTint : (rowMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHigh, 0.36)))
+                    border.width: isKbFocused ? 2 : (isCurrent ? 1 : 0)
+                    border.color: isKbFocused ? Theme.accent : Theme.accentBorder
 
                     Row {
                         anchors.fill: parent

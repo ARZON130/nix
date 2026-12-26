@@ -1,10 +1,11 @@
 import QtQuick
+import QtQuick.Shapes
 import ".."
 import "../ui"
 import "../services"
 
 // Unified Clock, Calendar & Time Suite popup:
-// - "today": Hero clock + quantized Solar Horizon Arc + Open-Meteo weather + reminders
+// - "today": Day Horizon (24h GPU curve + Week/Day/Remaining) + Time Pulse (7-day strip + Focus/Timer/Year bento) + Reminders
 // - "calendar": Crisp QML month calendar grid
 // - "pomodoro": Configurable Focus/Break cycles with safe Auto-DND
 // - "timers": Quick presets + custom countdown timers persisted across reloads
@@ -16,10 +17,19 @@ PopupSurface {
     property string activeTab: "today"   // "today" | "calendar" | "pomodoro" | "timers" | "stopwatch" | "world"
     handleEscapeInternally: true
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
+
     onPopupKeyPressed: (ev) => {
         if (remInput.activeFocus || timerLabelInput.activeFocus || worldInput.activeFocus) {
             if (ev.key === Qt.Key_Escape) {
-                root.focusKeyScope();
+                if (remInput.activeFocus && remInput.text !== "")
+                    remInput.text = "";
+                else if (timerLabelInput.activeFocus && timerLabelInput.text !== "")
+                    timerLabelInput.text = "";
+                else if (worldInput.activeFocus && worldInput.text !== "")
+                    worldInput.text = "";
+                else
+                    root.focusKeyScope();
                 ev.accepted = true;
             }
             return;
@@ -30,11 +40,110 @@ PopupSurface {
             return;
         }
         const n = root.tabList.length;
-        if (ev.key === Qt.Key_Tab || ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+        // Direct tab shortcuts: 1-6
+        if (ev.key >= Qt.Key_1 && ev.key <= Qt.Key_6) {
+            const idx = ev.key - Qt.Key_1;
+            if (idx >= 0 && idx < n) {
+                root.kbNavActive = true;
+                root.activeTab = root.tabList[idx].id;
+                ev.accepted = true;
+                return;
+            }
+        }
+        if (ev.key === Qt.Key_Tab) {
             root.kbNavActive = true;
             root.activeTab = root.tabList[(root.activeTabIndex + 1) % n].id;
             ev.accepted = true;
-        } else if (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            return;
+        }
+        if (ev.key === Qt.Key_Backtab) {
+            root.kbNavActive = true;
+            root.activeTab = root.tabList[(root.activeTabIndex - 1 + n) % n].id;
+            ev.accepted = true;
+            return;
+        }
+        // Quick jump shortcuts
+        if (ev.key === Qt.Key_F) {
+            root.kbNavActive = true;
+            root.activeTab = "pomodoro";
+            ev.accepted = true;
+            return;
+        }
+        if (ev.key === Qt.Key_T) {
+            root.kbNavActive = true;
+            root.activeTab = "timers";
+            ev.accepted = true;
+            return;
+        }
+        if (ev.key === Qt.Key_Slash || ev.key === Qt.Key_N) {
+            root.activeTab = "today";
+            Qt.callLater(function() { remInput.forceActiveFocus(); });
+            ev.accepted = true;
+            return;
+        }
+        // Calendar navigation (days/weeks/months) when on Cal tab
+        if (root.activeTab === "calendar") {
+            if ((ev.modifiers & Qt.ShiftModifier) && (ev.key === Qt.Key_Left || ev.key === Qt.Key_H)) {
+                root.kbNavActive = true;
+                root.shiftMonth(-1);
+                ev.accepted = true;
+                return;
+            }
+            if ((ev.modifiers & Qt.ShiftModifier) && (ev.key === Qt.Key_Right || ev.key === Qt.Key_L)) {
+                root.kbNavActive = true;
+                root.shiftMonth(1);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_BracketLeft) {
+                root.kbNavActive = true;
+                root.shiftMonth(-1);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_BracketRight) {
+                root.kbNavActive = true;
+                root.shiftMonth(1);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+                root.kbNavActive = true;
+                root.shiftCalendarDay(-1);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+                root.kbNavActive = true;
+                root.shiftCalendarDay(1);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+                root.kbNavActive = true;
+                root.shiftCalendarDay(-7);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+                root.kbNavActive = true;
+                root.shiftCalendarDay(7);
+                ev.accepted = true;
+                return;
+            }
+            if (ev.key === Qt.Key_Space || ev.key === Qt.Key_Home) {
+                root.kbNavActive = true;
+                root.jumpToday();
+                ev.accepted = true;
+                return;
+            }
+        }
+        // Left/Right tab switching on non-calendar tabs
+        if (ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+            root.kbNavActive = true;
+            root.activeTab = root.tabList[(root.activeTabIndex + 1) % n].id;
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
             root.kbNavActive = true;
             root.activeTab = root.tabList[(root.activeTabIndex - 1 + n) % n].id;
             ev.accepted = true;
@@ -42,6 +151,13 @@ PopupSurface {
             if (root.activeTab === "pomodoro") {
                 root.kbNavActive = true;
                 ChronoService.pomoToggle();
+                ev.accepted = true;
+            } else if (root.activeTab === "timers") {
+                root.kbNavActive = true;
+                if (ChronoService.timers.length > 0 && ChronoService.timers[0])
+                    ChronoService.toggleTimer(ChronoService.timers[0].id);
+                else
+                    ChronoService.addTimer(300, "");
                 ev.accepted = true;
             } else if (root.activeTab === "stopwatch") {
                 root.kbNavActive = true;
@@ -126,9 +242,80 @@ PopupSurface {
         if (h < 18) return "GOOD AFTERNOON";
         return "GOOD EVENING";
     }
-    readonly property var solarInfo: WeatherService.solarProgress(root.now)
-    readonly property string safeSunrise: (WeatherService.sunriseStr && WeatherService.sunriseStr !== "") ? WeatherService.sunriseStr : "05:48"
-    readonly property string safeSunset: (WeatherService.sunsetStr && WeatherService.sunsetStr !== "") ? WeatherService.sunsetStr : "18:04"
+
+    // 100% local Date() temporal metrics (updates strictly via root.now -> 0% idle cost)
+    readonly property int dayOfYear: {
+        const start = new Date(root.now.getFullYear(), 0, 0);
+        const diff = (root.now - start) + ((start.getTimezoneOffset() - root.now.getTimezoneOffset()) * 60000);
+        return Math.max(1, Math.floor(diff / 86400000));
+    }
+    readonly property int daysInYear: {
+        const y = root.now.getFullYear();
+        return ((y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0)) ? 366 : 365;
+    }
+    readonly property int isoWeek: {
+        const d = new Date(Date.UTC(root.now.getFullYear(), root.now.getMonth(), root.now.getDate()));
+        const dayNum = d.getUTCDay() || 7;
+        d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+        return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    }
+    readonly property real dayFrac: (root.now.getHours() * 3600 + root.now.getMinutes() * 60 + root.now.getSeconds()) / 86400.0
+    readonly property int dayPct: Math.round(root.dayFrac * 100)
+    readonly property string dayLeftStr: {
+        const leftMin = Math.max(0, 1440 - (root.now.getHours() * 60 + root.now.getMinutes()));
+        const lh = Math.floor(leftMin / 60);
+        const lm = leftMin % 60;
+        return lh > 0 ? (lh + "h " + lm + "m left") : (lm + "m left");
+    }
+    readonly property int yearPct: Math.min(100, Math.max(0, Math.round((root.dayOfYear / Math.max(1, root.daysInYear)) * 100)))
+    readonly property int yearDaysLeft: Math.max(0, root.daysInYear - root.dayOfYear)
+
+    readonly property var currentWeekDays: {
+        const letters = ["S", "M", "T", "W", "T", "F", "S"];
+        const todayY = root.now.getFullYear();
+        const todayM = root.now.getMonth();
+        const todayD = root.now.getDate();
+        const sunday = new Date(todayY, todayM, todayD - root.now.getDay());
+        const out = [];
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + i);
+            out.push({
+                letter: letters[i],
+                dayNum: d.getDate(),
+                month: d.getMonth(),
+                year: d.getFullYear(),
+                isToday: d.getFullYear() === todayY && d.getMonth() === todayM && d.getDate() === todayD
+            });
+        }
+        return out;
+    }
+
+    readonly property string focusBentoMain: ChronoService.pomoActive
+        ? ChronoService.formatCountdown(ChronoService.pomoRemainingMs)
+        : ("Ready · " + Prefs.pomoFocusMin + "m")
+    readonly property string focusBentoSub: ChronoService.pomoRunning
+        ? ChronoService.phaseLabel(ChronoService.pomoPhase)
+        : (ChronoService.pomoActive ? "Paused" : "Pomodoro")
+
+    readonly property string timerBentoMain: {
+        void ChronoService.nowMs;
+        let bestMs = -1;
+        for (let i = 0; i < ChronoService.timers.length; i++) {
+            const t = ChronoService.timers[i];
+            if (t && t.running) {
+                const rem = Math.max(0, t.endsAt - ChronoService.nowMs);
+                if (bestMs < 0 || rem < bestMs)
+                    bestMs = rem;
+            }
+        }
+        if (bestMs >= 0)
+            return ChronoService.formatCountdown(bestMs);
+        if (ChronoService.timers.length > 0)
+            return "Paused · " + ChronoService.timers.length;
+        return "Idle · Quick";
+    }
+    readonly property string timerBentoSub: ChronoService.anyTimerRunning ? "Running" : "Countdown"
 
     function formattedClockMain(dt) {
         let h = dt.getHours();
@@ -158,6 +345,13 @@ PopupSurface {
         while (m > 11) { m -= 12; y += 1; }
         root.viewYear = y;
         root.viewMonth = m;
+    }
+
+    function shiftCalendarDay(delta) {
+        const d = new Date(root.viewYear, root.viewMonth, root.selectedDay + delta);
+        root.viewYear = d.getFullYear();
+        root.viewMonth = d.getMonth();
+        root.selectedDay = d.getDate();
     }
 
     function jumpToday() {
@@ -370,7 +564,7 @@ PopupSurface {
             height: parent.height - 86
             clip: true
 
-            // === TAB 1: TODAY (Hero Clock + Quantized Solar Arc + Open-Meteo Weather + Reminders) ===
+            // === TAB 1: TODAY (Day Horizon + Time Pulse + Reminders — 100% local & offline) ===
             Flickable {
                 readonly property bool tabActive: root.activeTab === "today"
                 opacity: tabActive ? 1.0 : 0.0
@@ -389,54 +583,52 @@ PopupSurface {
                     width: parent.width
                     spacing: 10
 
-                    // === HERO CARD: GREETING + CLOCK + WEATHER + ANIMATED SOLAR ARC ===
+                    // === CARD 1: DAY HORIZON (Greeting + Clock + Week/Day/Remaining + 24h GPU Shape Curve) ===
                     Rectangle {
-                        id: solarHeroCard
+                        id: dayHorizonCard
                         width: parent.width
-                        height: 158
+                        height: 156
                         radius: Theme.radius
                         color: Theme.bgTile
                         border.width: 1
                         border.color: Theme.borderSoft
                         clip: true
 
-                        property real animFrac: 0.04
-                        readonly property real targetFrac: Math.round(Math.max(0.03, Math.min(0.97, root.solarInfo.frac)) * 1000) / 1000
-                        readonly property bool isDayPhase: root.solarInfo.isDay
-                        readonly property color phaseColor: isDayPhase ? Theme.accent : Theme.secondary
+                        property real animFrac: 0.03
+                        readonly property real targetFrac: Math.round(Math.max(0.01, Math.min(0.99, root.dayFrac)) * 1000) / 1000
 
                         Connections {
                             target: root
                             function onOpenChanged() {
                                 if (root.open) {
-                                    solarHeroCard.animFrac = Prefs.animSpeed === "off" ? solarHeroCard.targetFrac : 0.04;
-                                    if (Prefs.animSpeed !== "off")
-                                        solarRevealTimer.restart();
+                                    dayHorizonCard.animFrac = root.reducedMotion ? dayHorizonCard.targetFrac : 0.03;
+                                    if (!root.reducedMotion)
+                                        horizonRevealTimer.restart();
                                 } else {
-                                    solarRevealTimer.stop();
+                                    horizonRevealTimer.stop();
                                 }
                             }
                         }
 
                         onTargetFracChanged: {
-                            if (root.open && !solarRevealTimer.running && Math.abs(solarHeroCard.targetFrac - solarHeroCard.animFrac) >= 0.002)
-                                solarHeroCard.animFrac = solarHeroCard.targetFrac;
+                            if (root.open && !horizonRevealTimer.running && Math.abs(dayHorizonCard.targetFrac - dayHorizonCard.animFrac) >= 0.001)
+                                dayHorizonCard.animFrac = dayHorizonCard.targetFrac;
                         }
 
-                        Component.onCompleted: solarHeroCard.animFrac = solarHeroCard.targetFrac
+                        Component.onCompleted: dayHorizonCard.animFrac = dayHorizonCard.targetFrac
 
                         Timer {
-                            id: solarRevealTimer
+                            id: horizonRevealTimer
                             interval: 90
                             repeat: false
                             onTriggered: {
                                 if (root.open)
-                                    solarHeroCard.animFrac = solarHeroCard.targetFrac;
+                                    dayHorizonCard.animFrac = dayHorizonCard.targetFrac;
                             }
                         }
 
                         Behavior on animFrac {
-                            enabled: root.open && Prefs.animSpeed !== "off"
+                            enabled: root.open && !root.reducedMotion
                             Anim { type: Anim.SpatialSpring }
                         }
 
@@ -459,12 +651,13 @@ PopupSurface {
                             anchors.leftMargin: 14
                             anchors.rightMargin: 14
                             anchors.topMargin: 12
-                            height: 80
+                            height: 78
 
+                            // Left: Greeting + Live Clock + Date
                             Column {
                                 anchors.left: parent.left
                                 anchors.top: parent.top
-                                width: Math.max(130, Math.round(parent.width * 0.54))
+                                width: Math.max(136, Math.round(parent.width * 0.54))
                                 spacing: 4
 
                                 Text {
@@ -509,193 +702,201 @@ PopupSurface {
                                 }
                             }
 
+                            // Right: Local Week / Day-of-Year badge + Remaining Day + % of day
                             Column {
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 width: Math.max(120, Math.round(parent.width * 0.45))
-                                spacing: 3
+                                spacing: 5
 
-                                Row {
+                                Rectangle {
                                     anchors.right: parent.right
-                                    spacing: 6
-
-                                    Icon {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: WeatherService.icon
-                                        size: 20
-                                        color: Theme.accent
-                                    }
+                                    height: 22
+                                    width: Math.round(weekBadgeTxt.implicitWidth) + 14
+                                    radius: Theme.radiusPill
+                                    color: Theme.accentTint
+                                    border.width: 1
+                                    border.color: Theme.accentBorder
 
                                     Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: WeatherService.loaded
-                                            ? WeatherService.formatTemp(WeatherService.tempC)
-                                            : (Prefs.weatherUnit === "f" ? "--°F" : "--°C")
+                                        id: weekBadgeTxt
+                                        anchors.centerIn: parent
+                                        text: "W" + root.isoWeek + " · Day " + root.dayOfYear + "/" + root.daysInYear
                                         font.family: Theme.fontMono
-                                        font.pixelSize: 20
+                                        font.pixelSize: 10
                                         font.weight: Font.Bold
-                                        color: Theme.text
-                                    }
-
-                                    Chip {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        icon: "󰑐"
-                                        iconSize: 10
-                                        chipHeight: 20
-                                        padX: 5
-                                        onClicked: WeatherService.refreshWeather()
+                                        color: Theme.accent
                                     }
                                 }
 
                                 Text {
                                     width: parent.width
                                     horizontalAlignment: Text.AlignRight
-                                    text: WeatherService.conditionSubtitle
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: 10
-                                    font.weight: Font.Medium
-                                    color: Theme.subtext
+                                    text: root.dayLeftStr
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 13
+                                    font.weight: Font.Bold
+                                    color: Theme.text
                                     elide: Text.ElideRight
                                 }
 
                                 Text {
                                     width: parent.width
                                     horizontalAlignment: Text.AlignRight
-                                    text: "☀ " + root.safeSunrise + " · ☾ " + root.safeSunset
-                                    font.family: Theme.fontMono
+                                    text: root.dayPct + "% of day"
+                                    font.family: Theme.fontSans
                                     font.pixelSize: 10
+                                    font.weight: Font.Medium
                                     color: Theme.inkFaint
                                     elide: Text.ElideRight
                                 }
                             }
                         }
 
-                        // Bottom Band: Animated Solar Horizon Arc (static at rest -> 0% idle CPU)
+                        // Bottom Band: 24h Progress Curve via GPU Shape (CurveRenderer, 0% idle cost)
                         Item {
-                            id: solarArcBand
+                            id: horizonCurveBand
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
-                            height: 56
+                            height: 60
 
                             readonly property real padX: 18
-                            readonly property real span: Math.max(10, width - padX * 2)
-                            readonly property real baseY: height - 10
-                            readonly property real arcH: height - 22
-                            readonly property real orbX: padX + span * solarHeroCard.animFrac
-                            readonly property real orbY: baseY - Math.sin(solarHeroCard.animFrac * Math.PI) * arcH
+                            readonly property real span: Math.max(20, width - padX * 2)
+                            readonly property real baseY: height - 18
+                            readonly property real arcH: Math.max(14, height - 30)
+                            readonly property real orbX: padX + span * dayHorizonCard.animFrac
+                            readonly property real orbY: baseY - Math.sin(dayHorizonCard.animFrac * Math.PI) * arcH
 
-                            Canvas {
-                                id: solarArcCanvas
+                            readonly property string curveStrokeSvg: {
+                                const x0 = horizonCurveBand.padX;
+                                const x1 = x0 + horizonCurveBand.span;
+                                const by = horizonCurveBand.baseY;
+                                const ah = horizonCurveBand.arcH;
+                                const c1x = x0 + 0.4244 * horizonCurveBand.span;
+                                const c2x = x0 + 0.5756 * horizonCurveBand.span;
+                                const cy = by - 1.3333 * ah;
+                                return "M " + x0.toFixed(1) + " " + by.toFixed(1)
+                                     + " C " + c1x.toFixed(1) + " " + cy.toFixed(1)
+                                     + " " + c2x.toFixed(1) + " " + cy.toFixed(1)
+                                     + " " + x1.toFixed(1) + " " + by.toFixed(1);
+                            }
+
+                            readonly property string curveFillSvg: horizonCurveBand.curveStrokeSvg
+                                + " L " + (horizonCurveBand.padX + horizonCurveBand.span).toFixed(1) + " " + horizonCurveBand.baseY.toFixed(1)
+                                + " L " + horizonCurveBand.padX.toFixed(1) + " " + horizonCurveBand.baseY.toFixed(1) + " Z"
+
+                            // Full 24h muted baseline + remaining curve track
+                            Shape {
                                 anchors.fill: parent
-                                readonly property real frac: solarHeroCard.animFrac
-                                readonly property color phaseCol: solarHeroCard.phaseColor
+                                preferredRendererType: Shape.CurveRenderer
+                                antialiasing: true
 
-                                onFracChanged: if (root.open && visible) requestPaint()
-                                onPhaseColChanged: if (visible) requestPaint()
-                                onWidthChanged: if (visible) requestPaint()
-                                onVisibleChanged: if (visible) requestPaint()
-
-                                Connections {
-                                    target: Theme
-                                    function onRecoloured() { solarArcCanvas.requestPaint(); }
+                                ShapePath {
+                                    fillColor: "transparent"
+                                    strokeColor: Theme.alpha(Theme.border, 0.42)
+                                    strokeWidth: 1
+                                    startX: horizonCurveBand.padX
+                                    startY: horizonCurveBand.baseY
+                                    PathLine {
+                                        x: horizonCurveBand.padX + horizonCurveBand.span
+                                        y: horizonCurveBand.baseY
+                                    }
                                 }
 
-                                function rgba(c, a) {
-                                    return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + a + ")";
-                                }
-
-                                onPaint: {
-                                    const ctx = getContext("2d");
-                                    ctx.reset();
-                                    const w = width;
-                                    const h = height;
-                                    if (w <= 16 || h <= 12)
-                                        return;
-
-                                    const padX = solarArcBand.padX;
-                                    const span = solarArcBand.span;
-                                    const baseY = solarArcBand.baseY;
-                                    const arcH = solarArcBand.arcH;
-                                    const steps = 56;
-                                    const curU = Math.max(0.02, Math.min(0.98, solarArcCanvas.frac));
-
-                                    function arcY(u) {
-                                        return baseY - Math.sin(u * Math.PI) * arcH;
-                                    }
-
-                                    const grad = ctx.createLinearGradient(0, baseY - arcH, 0, h);
-                                    grad.addColorStop(0, solarArcCanvas.rgba(solarArcCanvas.phaseCol, 0.24));
-                                    grad.addColorStop(1, solarArcCanvas.rgba(solarArcCanvas.phaseCol, 0.02));
-                                    ctx.beginPath();
-                                    ctx.moveTo(padX, h);
-                                    for (let i = 0; i <= steps; i++) {
-                                        const u = (i / steps) * curU;
-                                        ctx.lineTo(padX + span * u, arcY(u));
-                                    }
-                                    ctx.lineTo(padX + span * curU, h);
-                                    ctx.closePath();
-                                    ctx.fillStyle = grad;
-                                    ctx.fill();
-
-                                    ctx.beginPath();
-                                    ctx.strokeStyle = solarArcCanvas.rgba(Theme.border, 0.35);
-                                    ctx.lineWidth = 1;
-                                    ctx.moveTo(padX, baseY);
-                                    ctx.lineTo(padX + span, baseY);
-                                    ctx.stroke();
-
-                                    ctx.beginPath();
-                                    ctx.strokeStyle = solarArcCanvas.rgba(Theme.subtext, 0.30);
-                                    ctx.lineWidth = 1.5;
-                                    if (typeof ctx.setLineDash === "function")
-                                        ctx.setLineDash([4, 4]);
-                                    for (let j = 0; j <= steps; j++) {
-                                        const u = curU + (1 - curU) * (j / steps);
-                                        const x = padX + span * u;
-                                        const y = arcY(u);
-                                        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-                                    }
-                                    ctx.stroke();
-                                    if (typeof ctx.setLineDash === "function")
-                                        ctx.setLineDash([]);
-
-                                    ctx.beginPath();
-                                    ctx.strokeStyle = solarArcCanvas.rgba(solarArcCanvas.phaseCol, 0.92);
-                                    ctx.lineWidth = 2.2;
-                                    ctx.lineCap = "round";
-                                    for (let k = 0; k <= steps; k++) {
-                                        const u = (k / steps) * curU;
-                                        const x = padX + span * u;
-                                        const y = arcY(u);
-                                        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-                                    }
-                                    ctx.stroke();
+                                ShapePath {
+                                    fillColor: "transparent"
+                                    strokeColor: Theme.alpha(Theme.subtext, 0.30)
+                                    strokeWidth: 1.5
+                                    strokeStyle: ShapePath.DashLine
+                                    dashPattern: [3, 3]
+                                    PathSvg { path: horizonCurveBand.curveStrokeSvg }
                                 }
                             }
 
+                            // Active elapsed portion (GPU-clipped static Shape -> zero path rebuilds)
+                            Item {
+                                x: 0
+                                y: 0
+                                width: Math.max(0, Math.min(parent.width, Math.round(horizonCurveBand.orbX)))
+                                height: parent.height
+                                clip: true
+
+                                Shape {
+                                    width: horizonCurveBand.width
+                                    height: horizonCurveBand.height
+                                    preferredRendererType: Shape.CurveRenderer
+                                    antialiasing: true
+
+                                    ShapePath {
+                                        strokeWidth: 0
+                                        strokeColor: "transparent"
+                                        fillGradient: LinearGradient {
+                                            x1: 0
+                                            y1: horizonCurveBand.baseY - horizonCurveBand.arcH
+                                            x2: 0
+                                            y2: horizonCurveBand.baseY
+                                            GradientStop { position: 0.0; color: Theme.alpha(Theme.accent, 0.24) }
+                                            GradientStop { position: 1.0; color: Theme.alpha(Theme.accent, 0.02) }
+                                        }
+                                        PathSvg { path: horizonCurveBand.curveFillSvg }
+                                    }
+
+                                    ShapePath {
+                                        fillColor: "transparent"
+                                        strokeColor: Theme.accent
+                                        strokeWidth: 2.2
+                                        capStyle: ShapePath.RoundCap
+                                        PathSvg { path: horizonCurveBand.curveStrokeSvg }
+                                    }
+                                }
+                            }
+
+                            // Discreet 24h hour markers (00 · 06 · 12 · 18 · 24)
+                            Repeater {
+                                model: [
+                                    { label: "00", frac: 0.0 },
+                                    { label: "06", frac: 0.25 },
+                                    { label: "12", frac: 0.5 },
+                                    { label: "18", frac: 0.75 },
+                                    { label: "24", frac: 1.0 }
+                                ]
+
+                                Text {
+                                    required property var modelData
+                                    x: Math.round(horizonCurveBand.padX + horizonCurveBand.span * modelData.frac - implicitWidth * 0.5)
+                                    y: Math.round(horizonCurveBand.baseY + 4)
+                                    text: modelData.label
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 9
+                                    font.weight: Font.Medium
+                                    color: Theme.inkFaint
+                                }
+                            }
+
+                            // Luminous marker dot for the exact current moment
                             Rectangle {
-                                x: solarArcBand.orbX - width / 2
-                                y: solarArcBand.orbY - height / 2
-                                width: 24
-                                height: 24
-                                radius: 12
-                                color: Theme.alpha(solarHeroCard.phaseColor, 0.24)
+                                x: Math.round(horizonCurveBand.orbX - width / 2)
+                                y: Math.round(horizonCurveBand.orbY - height / 2)
+                                width: 20
+                                height: 20
+                                radius: 10
+                                color: Theme.alpha(Theme.accent, 0.26)
                             }
                             Rectangle {
-                                x: solarArcBand.orbX - width / 2
-                                y: solarArcBand.orbY - height / 2
-                                width: 12
-                                height: 12
-                                radius: 6
-                                color: solarHeroCard.phaseColor
+                                x: Math.round(horizonCurveBand.orbX - width / 2)
+                                y: Math.round(horizonCurveBand.orbY - height / 2)
+                                width: 10
+                                height: 10
+                                radius: 5
+                                color: Theme.accent
                                 border.width: 2
                                 border.color: Theme.surface
                             }
                         }
                     }
 
-                    // === COMPACT 3-DAY FORECAST & DETAILS CARD ===
+                    // === CARD 2: TIME PULSE (7-Day Week Strip + 3 M3 Expressive Bento Mini-Cards) ===
                     Card {
                         width: parent.width
                         padX: 12
@@ -707,79 +908,345 @@ PopupSurface {
 
                             Item {
                                 width: parent.width
-                                height: 18
+                                height: 16
 
                                 Text {
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "FORECAST"
-                                    font.family: Theme.fontFamily
+                                    text: "TIME PULSE"
+                                    font.family: Theme.fontSans
                                     font.pixelSize: 10
                                     font.weight: Font.Bold
+                                    font.letterSpacing: 0.8
                                     color: Theme.subtext
                                 }
 
                                 Text {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: WeatherService.loaded
-                                        ? ("↑" + WeatherService.tempNum(WeatherService.todayHigh) + "° ↓" + WeatherService.tempNum(WeatherService.todayLow) + "° · 󰖎 " + WeatherService.humidity + "% · " + WeatherService.windKmh + "km/h")
-                                        : (WeatherService.errorMsg || "Loading...")
-                                    font.family: Theme.fontFamily
+                                    text: root.monthNames[root.now.getMonth()] + " " + root.now.getFullYear()
+                                    font.family: Theme.fontSans
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
-                                    color: Theme.subtext
+                                    color: Theme.inkFaint
                                 }
                             }
 
+                            // 7-day compact strip (S M T W T F S) -> click any day to jump directly to Cal tab
                             Row {
-                                visible: WeatherService.forecast.length > 0
                                 width: parent.width
-                                spacing: 6
+                                spacing: 4
+
+                                readonly property int dayW: Math.floor((width - 24) / 7)
 
                                 Repeater {
-                                    model: WeatherService.forecast
+                                    model: root.currentWeekDays
 
                                     Rectangle {
+                                        id: wkCell
                                         required property var modelData
-                                        width: Math.floor((parent.width - 12) / 3)
-                                        height: 52
-                                        radius: Theme.radiusSm
-                                        color: Theme.alpha(Theme.surfaceLow, 0.72)
-                                        border.width: 1
-                                        border.color: Theme.borderSoft
+                                        width: parent.dayW
+                                        height: 36
+                                        radius: wkMa.pressed
+                                            ? Math.max(4, Theme.radiusSm - 3)
+                                            : (modelData.isToday ? Theme.radiusPill : Theme.radiusSm)
+                                        color: modelData.isToday
+                                            ? Theme.accent
+                                            : (wkMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceLow, 0.72))
+                                        border.width: modelData.isToday ? 0 : 1
+                                        border.color: wkMa.containsMouse ? Theme.accentBorder : Theme.borderSoft
+
+                                        Behavior on radius {
+                                            NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic }
+                                        }
+                                        Behavior on color {
+                                            ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
+                                        }
+
+                                        StateLayer {
+                                            id: wkState
+                                            autoRipple: false
+                                            hovered: wkMa.containsMouse
+                                            pressed: wkMa.pressed
+                                            radius: wkCell.radius
+                                            tint: wkCell.modelData.isToday ? Theme.fgAccent : Theme.accent
+                                            z: 1
+                                        }
 
                                         Column {
                                             anchors.centerIn: parent
-                                            spacing: 2
+                                            spacing: 1
+                                            z: 2
 
                                             Text {
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                text: modelData.day
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 10
-                                                font.weight: Font.DemiBold
-                                                color: Theme.subtext
+                                                text: wkCell.modelData.letter
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                                color: wkCell.modelData.isToday ? Theme.fgAccent : Theme.inkMuted
                                             }
 
-                                            Row {
+                                            Text {
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                spacing: 4
+                                                text: String(wkCell.modelData.dayNum)
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 11
+                                                font.weight: wkCell.modelData.isToday ? Font.Bold : Font.DemiBold
+                                                color: wkCell.modelData.isToday ? Theme.fgAccent : Theme.text
+                                            }
+                                        }
 
-                                                Icon {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: modelData.icon
-                                                    size: 13
-                                                    color: Theme.accent
-                                                }
+                                        MouseArea {
+                                            id: wkMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => wkState.triggerRipple(mouse.x, mouse.y)
+                                            onClicked: {
+                                                root.viewYear = wkCell.modelData.year;
+                                                root.viewMonth = wkCell.modelData.month;
+                                                root.selectedDay = wkCell.modelData.dayNum;
+                                                root.activeTab = "calendar";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
-                                                Text {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: WeatherService.tempNum(modelData.high) + "°/" + WeatherService.tempNum(modelData.low) + "°"
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: 11
-                                                    color: Theme.text
-                                                }
+                            // 3 M3 Expressive Bento Mini-Cards side-by-side (Focus | Timer | Year Horizon)
+                            Row {
+                                width: parent.width
+                                spacing: 6
+
+                                readonly property int bentoW: Math.floor((width - 12) / 3)
+
+                                // Bento 1: Focus (Pomodoro)
+                                Rectangle {
+                                    id: focusBento
+                                    width: parent.bentoW
+                                    height: 54
+                                    radius: focusBentoMa.pressed ? Math.max(4, Theme.radiusSm - 3) : Theme.radiusSm
+                                    color: ChronoService.pomoRunning
+                                        ? Theme.accentTint
+                                        : (focusBentoMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceLow, 0.78))
+                                    border.width: 1
+                                    border.color: ChronoService.pomoRunning
+                                        ? Theme.accentBorder
+                                        : (focusBentoMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                                    Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
+                                    Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+
+                                    StateLayer {
+                                        id: focusBentoState
+                                        autoRipple: false
+                                        hovered: focusBentoMa.containsMouse
+                                        pressed: focusBentoMa.pressed
+                                        radius: focusBento.radius
+                                        tint: Theme.accent
+                                        z: 1
+                                    }
+
+                                    Column {
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        spacing: 3
+                                        z: 2
+
+                                        Row {
+                                            spacing: 4
+
+                                            Icon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "󱎬"
+                                                size: 11
+                                                color: Theme.accent
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Focus"
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 10
+                                                font.weight: Font.Bold
+                                                color: Theme.subtext
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.focusBentoMain
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                            color: ChronoService.pomoRunning ? Theme.accent : Theme.text
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.focusBentoSub
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 9
+                                            color: Theme.inkFaint
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: focusBentoMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onPressed: (mouse) => focusBentoState.triggerRipple(mouse.x, mouse.y)
+                                        onClicked: root.activeTab = "pomodoro"
+                                    }
+                                }
+
+                                // Bento 2: Timer
+                                Rectangle {
+                                    id: timerBento
+                                    width: parent.bentoW
+                                    height: 54
+                                    radius: timerBentoMa.pressed ? Math.max(4, Theme.radiusSm - 3) : Theme.radiusSm
+                                    color: ChronoService.anyTimerRunning
+                                        ? Theme.accentTint
+                                        : (timerBentoMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceLow, 0.78))
+                                    border.width: 1
+                                    border.color: ChronoService.anyTimerRunning
+                                        ? Theme.accentBorder
+                                        : (timerBentoMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                                    Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
+                                    Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+
+                                    StateLayer {
+                                        id: timerBentoState
+                                        autoRipple: false
+                                        hovered: timerBentoMa.containsMouse
+                                        pressed: timerBentoMa.pressed
+                                        radius: timerBento.radius
+                                        tint: Theme.accent
+                                        z: 1
+                                    }
+
+                                    Column {
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        spacing: 3
+                                        z: 2
+
+                                        Row {
+                                            spacing: 4
+
+                                            Icon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "󱎫"
+                                                size: 11
+                                                color: Theme.secondary
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Timer"
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 10
+                                                font.weight: Font.Bold
+                                                color: Theme.subtext
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.timerBentoMain
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                            color: ChronoService.anyTimerRunning ? Theme.accent : Theme.text
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.timerBentoSub
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 9
+                                            color: Theme.inkFaint
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: timerBentoMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onPressed: (mouse) => timerBentoState.triggerRipple(mouse.x, mouse.y)
+                                        onClicked: root.activeTab = "timers"
+                                    }
+                                }
+
+                                // Bento 3: Year Horizon (with Material 3 micro-progress bar)
+                                Rectangle {
+                                    id: yearBento
+                                    width: parent.bentoW
+                                    height: 54
+                                    radius: Theme.radiusSm
+                                    color: Theme.alpha(Theme.surfaceLow, 0.78)
+                                    border.width: 1
+                                    border.color: Theme.borderSoft
+
+                                    Column {
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        spacing: 4
+
+                                        Row {
+                                            spacing: 4
+
+                                            Icon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "󰃮"
+                                                size: 11
+                                                color: Theme.tertiary
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Year"
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: 10
+                                                font.weight: Font.Bold
+                                                color: Theme.subtext
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.yearPct + "% · " + root.yearDaysLeft + "d left"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                            color: Theme.text
+                                            elide: Text.ElideRight
+                                        }
+
+                                        // Material 3 micro progress bar
+                                        Rectangle {
+                                            width: parent.width
+                                            height: 4
+                                            radius: 2
+                                            color: Theme.bgTrack
+                                            clip: true
+
+                                            Rectangle {
+                                                anchors.left: parent.left
+                                                anchors.top: parent.top
+                                                anchors.bottom: parent.bottom
+                                                width: Math.max(4, Math.round(parent.width * (root.yearPct / 100.0)))
+                                                radius: 2
+                                                color: Theme.tertiary
                                             }
                                         }
                                     }

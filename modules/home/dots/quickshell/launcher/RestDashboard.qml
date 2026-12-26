@@ -35,7 +35,31 @@ Column {
         return days[root.now.getDay()] + ", " + months[root.now.getMonth()] + " " + root.now.getDate();
     }
 
-    readonly property var solar: WeatherService.solarProgress(root.now)
+    readonly property int dayOfYear: {
+        const start = new Date(root.now.getFullYear(), 0, 0);
+        const diff = (root.now - start) + ((start.getTimezoneOffset() - root.now.getTimezoneOffset()) * 60000);
+        return Math.max(1, Math.floor(diff / 86400000));
+    }
+    readonly property int daysInYear: {
+        const y = root.now.getFullYear();
+        return ((y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0)) ? 366 : 365;
+    }
+    readonly property int isoWeek: {
+        const d = new Date(Date.UTC(root.now.getFullYear(), root.now.getMonth(), root.now.getDate()));
+        const dayNum = d.getUTCDay() || 7;
+        d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+        return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    }
+    readonly property real dayFrac: (root.now.getHours() * 3600 + root.now.getMinutes() * 60 + root.now.getSeconds()) / 86400.0
+    readonly property int dayPct: Math.round(root.dayFrac * 100)
+    readonly property string dayLeftStr: {
+        const leftMin = Math.max(0, 1440 - (root.now.getHours() * 60 + root.now.getMinutes()));
+        const lh = Math.floor(leftMin / 60);
+        const lm = leftMin % 60;
+        return lh > 0 ? (lh + "h " + lm + "m left") : (lm + "m left");
+    }
+    readonly property var solar: ({ isDay: true, frac: root.dayFrac })
 
     spacing: 12
 
@@ -206,49 +230,47 @@ Column {
             }
         }
 
-        // Right: Weather Glance + Sunrise / Sunset
+        // Right: Local Day Horizon Glance (100% offline)
         Column {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.rightMargin: 16
             anchors.topMargin: 14
-            spacing: 3
+            spacing: 4
 
-            Row {
+            Rectangle {
                 anchors.right: parent.right
-                spacing: 8
-
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: WeatherService.icon
-                    size: 24
-                    color: Theme.accent
-                }
+                height: 20
+                width: Math.round(restWeekTxt.implicitWidth) + 14
+                radius: Theme.radiusPill
+                color: Theme.accentTint
+                border.width: 1
+                border.color: Theme.accentBorder
 
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: WeatherService.loaded
-                        ? WeatherService.formatTemp(WeatherService.tempC)
-                        : (Prefs.weatherUnit === "f" ? "--°F" : "--°C")
+                    id: restWeekTxt
+                    anchors.centerIn: parent
+                    text: "W" + root.isoWeek + " · Day " + root.dayOfYear + "/" + root.daysInYear
                     font.family: Theme.fontMono
-                    font.pixelSize: 22
+                    font.pixelSize: 10
                     font.weight: Font.Bold
-                    color: Theme.text
+                    color: Theme.accent
                 }
             }
 
             Text {
                 anchors.right: parent.right
-                text: WeatherService.conditionSubtitle
-                font.family: Theme.fontSans
-                font.pixelSize: 11
-                color: Theme.inkMuted
+                text: root.dayLeftStr
+                font.family: Theme.fontMono
+                font.pixelSize: 13
+                font.weight: Font.Bold
+                color: Theme.text
             }
 
             Text {
                 anchors.right: parent.right
-                text: "󰖜 " + WeatherService.sunriseStr + "  ·  󰖛 " + WeatherService.sunsetStr
-                font.family: Theme.fontMono
+                text: root.dayPct + "% of day"
+                font.family: Theme.fontSans
                 font.pixelSize: 10
                 color: Theme.inkFaint
             }

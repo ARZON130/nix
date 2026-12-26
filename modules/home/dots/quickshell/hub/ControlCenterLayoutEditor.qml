@@ -51,7 +51,7 @@ Item {
         case "nightlight": return { icon: "󰖔", label: "Night Light", sub: "Warm" };
         case "dnd":        return { icon: "󰂛", label: "DND",         sub: "Active" };
         case "huion":      return { icon: "󰏫", label: "Huion",       sub: "Tablet" };
-        case "tailscale":  return { icon: "󰖂", label: "Tailscale",   sub: "VPN" };
+        case "tailscale":  return { icon: "󰖂", label: "VPN",         sub: "Tunnel" };
         case "awake":      return { icon: "󰅶", label: "Keep Awake",  sub: "Idle" };
         case "gamemode":   return { icon: "󰊗", label: "Game Mode",   sub: "180Hz" };
         default:           return { icon: "󰕮", label: String(tileId || ""), sub: "" };

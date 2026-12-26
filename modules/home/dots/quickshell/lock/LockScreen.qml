@@ -11,6 +11,9 @@ import "../services"
 // Native Quickshell Wayland session lock screen (WlSessionLock + PamContext using /etc/pam.d/hyprlock).
 // Signature animation: morphs smoothly out of the top-center ClockPill into fullscreen on lock,
 // covers all connected monitors, and reverse-morphs back into ClockPill upon successful authentication.
+// Block 3 polish: dual-tone optically aligned hero clock, dynamic password pill with pure-QML
+// diamond->dot character animations & reveal toggle, stable layout state/error feedback with
+// double opacity pulse, and a full-bleed album-art media card (zero idle cost at 180Hz).
 Scope {
     id: root
 
@@ -34,8 +37,11 @@ Scope {
     property string _pendingPassword: ""
     property int shakeTick: 0
     property bool capsLock: false
+    property bool numLock: false
+    property string kbLayout: ""
     readonly property date now: root.locked ? ClockService.secondDate : ClockService.date
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001
     readonly property bool busy: root.phase === "checking"
     readonly property bool granted: root.phase === "granted"
     readonly property bool acceptsInput: root.locked && !root.busy && !root.granted && !root.unlocking
@@ -59,12 +65,13 @@ Scope {
         root.pillY = Prefs.barBottom ? -1 : Prefs.effectiveTopMargin;
 
         root.locked = true;
-        root.probeCapsLock();
+        root.probeKbState();
         expandTimer.restart();
     }
 
     function resetAuth() {
         authTimeout.stop();
+        kbProbeDelay.stop();
         if (pam.active)
             pam.abort();
         root._pendingPassword = "";
@@ -123,26 +130,50 @@ Scope {
         reverseMorphDelay.stop();
         releaseLockTimer.stop();
         failsafeUnlock.stop();
+        kbProbeDelay.stop();
         root.expanded = false;
         root.unlocking = false;
         root.locked = false;
         root.resetAuth();
     }
 
+    // Event-driven one-shot probe for Caps Lock, Num Lock & multi-layout keyboard name (zero polling)
+    function probeKbState() {
+        if (!kbStateProc.running)
+            kbStateProc.running = true;
+    }
+
     function probeCapsLock() {
-        if (!capsProc.running)
-            capsProc.running = true;
+        root.probeKbState();
+    }
+
+    function scheduleKbProbe() {
+        kbProbeDelay.restart();
     }
 
     function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
-    function formatClock(dt) {
+    function formatHours(dt) {
         const h24 = dt.getHours();
-        const m = root.pad2(dt.getMinutes());
         if (Prefs.clock24h)
-            return root.pad2(h24) + ":" + m;
+            return root.pad2(h24);
         const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-        return root.pad2(h12) + ":" + m + (h24 >= 12 ? " PM" : " AM");
+        return root.pad2(h12);
+    }
+
+    function formatMinutes(dt) {
+        return root.pad2(dt.getMinutes());
+    }
+
+    function formatAmPm(dt) {
+        if (Prefs.clock24h)
+            return "";
+        return dt.getHours() >= 12 ? "PM" : "AM";
+    }
+
+    function formatClock(dt) {
+        const hm = root.formatHours(dt) + ":" + root.formatMinutes(dt);
+        return Prefs.clock24h ? hm : (hm + " " + root.formatAmPm(dt));
     }
 
     function formatDate(dt) {
@@ -154,8 +185,16 @@ Scope {
     onLockedChanged: {
         ClockService.setSecondPrecision("lock-screen", root.locked);
         HyprService.setScreenLocked(root.locked);
+        if (!root.locked)
+            kbProbeDelay.stop();
     }
     Component.onDestruction: {
+        expandTimer.stop();
+        reverseMorphDelay.stop();
+        releaseLockTimer.stop();
+        failsafeUnlock.stop();
+        authTimeout.stop();
+        kbProbeDelay.stop();
         ClockService.setSecondPrecision("lock-screen", false);
         HyprService.setScreenLocked(false);
     }
@@ -207,14 +246,38 @@ Scope {
         }
     }
 
+    // Brief 35ms one-shot delay after Caps/Num/Layout keypress so compositor LED/keymap state settles
+    Timer {
+        id: kbProbeDelay
+        interval: 35
+        repeat: false
+        onTriggered: {
+            if (root.locked)
+                root.probeKbState();
+        }
+    }
+
     Process {
-        id: capsProc
+        id: kbStateProc
         command: [
             "sh", "-c",
-            "for f in /sys/class/leds/*capslock*/brightness; do [ -r \"$f\" ] && [ \"$(cat \"$f\" 2>/dev/null)\" = '1' ] && { printf '1\\n'; exit 0; }; done; printf '0\\n'"
+            "if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then " +
+            "  out=$(hyprctl -j devices 2>/dev/null | jq -r '([.keyboards[] | select(.main == true)][0] // .keyboards[0]) | \"\\(if .capsLock then 1 else 0 end)|\\(if .numLock then 1 else 0 end)|\\(if ((.layout // \"\") | contains(\",\")) then (.active_keymap // \"\") else \"\" end)\"' 2>/dev/null); " +
+            "  if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; exit 0; fi; " +
+            "fi; " +
+            "c=0; for f in /sys/class/leds/*capslock*/brightness; do [ -r \"$f\" ] && [ \"$(cat \"$f\" 2>/dev/null)\" = '1' ] && { c=1; break; }; done; " +
+            "n=0; for f in /sys/class/leds/*numlock*/brightness; do [ -r \"$f\" ] && [ \"$(cat \"$f\" 2>/dev/null)\" = '1' ] && { n=1; break; }; done; " +
+            "printf '%s|%s|\\n' \"$c\" \"$n\""
         ]
         stdout: StdioCollector {
-            onStreamFinished: root.capsLock = (text.trim() === "1")
+            onStreamFinished: {
+                if (!root.locked)
+                    return;
+                const parts = text.trim().split("|");
+                root.capsLock = (parts[0] === "1");
+                root.numLock = (parts.length > 1 && parts[1] === "1");
+                root.kbLayout = (parts.length > 2 && parts[2]) ? String(parts[2]).trim() : "";
+            }
         }
     }
 
@@ -261,6 +324,10 @@ Scope {
         surface: WlSessionLockSurface {
             id: pane
 
+            property bool showPassword: false
+            property int _dotSeq: 0
+            property bool _bulkRemoving: false
+
             readonly property bool isPrimary: {
                 if (!pane.screen)
                     return true;
@@ -279,6 +346,40 @@ Scope {
                 : (pane.height - startH - Prefs.effectiveTopMargin)
             readonly property int startRad: Prefs.barFull ? 0 : Math.min(Theme.radius + 2, Math.round(startH / 2))
 
+            function syncDots(targetLen) {
+                const want = Math.max(0, Math.round(targetLen));
+                const diff = dotModel.count - want;
+                pane._bulkRemoving = (want === 0 || diff > 3);
+                while (dotModel.count < want) {
+                    pane._dotSeq += 1;
+                    dotModel.append({ uid: pane._dotSeq });
+                }
+                while (dotModel.count > want) {
+                    dotModel.remove(dotModel.count - 1);
+                }
+                pane._bulkRemoving = false;
+                if (dotList.count > 0)
+                    dotList.positionViewAtEnd();
+                else
+                    dotList.contentX = 0;
+            }
+
+            function clearInputAndFocus() {
+                pane.showPassword = false;
+                if (pwInput.text !== "")
+                    pwInput.text = "";
+                pane.syncDots(0);
+                if (pane.isPrimary && root.locked && root.expanded) {
+                    pwInput.forceActiveFocus();
+                    Qt.callLater(pane.keepInputFocus);
+                }
+            }
+
+            function keepInputFocus() {
+                if (pane.isPrimary && root.locked && root.expanded)
+                    pwInput.forceActiveFocus();
+            }
+
             color: "transparent"
 
             // Ambient backdrop scrim behind the morphing pill so secondary & edges never flash raw desktop
@@ -288,7 +389,7 @@ Scope {
                 Behavior on color { ColorAnimation { duration: root.expanded ? 340 : 220; easing.type: Easing.OutCubic } }
             }
 
-            // Secondary monitor clean blurred wallpaper + clock
+            // Secondary monitor clean blurred wallpaper + dual-tone clock
             Item {
                 visible: !pane.isPrimary
                 anchors.fill: parent
@@ -323,15 +424,35 @@ Scope {
 
                 Column {
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: 8
 
-                    Text {
+                    Row {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: root.formatClock(root.now)
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 64
-                        font.weight: Font.Bold
-                        color: Theme.text
+                        spacing: 4
+
+                        Text {
+                            text: root.formatHours(root.now)
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 64
+                            font.weight: Font.Bold
+                            color: Theme.primary
+                        }
+
+                        Text {
+                            text: ":"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 60
+                            font.weight: Font.Bold
+                            color: Theme.alpha(Theme.text, 0.45)
+                        }
+
+                        Text {
+                            text: root.formatMinutes(root.now)
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 64
+                            font.weight: Font.Bold
+                            color: Theme.secondary
+                        }
                     }
 
                     Text {
@@ -340,7 +461,7 @@ Scope {
                         font.family: Theme.fontFamily
                         font.pixelSize: 16
                         font.weight: Font.Medium
-                        color: Theme.accent
+                        color: Theme.subtext
                     }
                 }
             }
@@ -454,7 +575,7 @@ Scope {
                     }
                 }
 
-                // Fullscreen Lock Content (Hero Clock + User + Password Field + Media Pill)
+                // Fullscreen Lock Content (Dual-Tone Hero Clock + Auth Card + Full-Bleed Media Card)
                 Item {
                     id: lockContent
                     anchors.fill: parent
@@ -478,7 +599,7 @@ Scope {
                     // Clicking anywhere keeps password field focused
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: pwInput.forceActiveFocus()
+                        onClicked: pane.keepInputFocus()
                     }
 
                     // Center hero column
@@ -487,42 +608,112 @@ Scope {
                         spacing: 18
                         width: 360
 
-                        // Hero Clock & Date
+                        // 1. DUAL-TONE HERO CLOCK WITH OPTICAL ALIGNMENT (TextMetrics.tightBoundingRect)
                         Column {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 4
+                            spacing: 10
 
-                            Text {
+                            Item {
+                                id: heroClock
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.formatClock(root.now)
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 76
-                                font.weight: Font.Bold
-                                color: Theme.text
+                                width: Math.round(heroClockRow.implicitWidth)
+                                height: Math.max(60, Math.ceil(heroDigitMetrics.tightBoundingRect.height))
+
+                                readonly property int opticalTopOffset: Math.round(
+                                    heroDigitMetrics.tightBoundingRect.y - heroDigitMetrics.boundingRect.y
+                                )
+
+                                TextMetrics {
+                                    id: heroDigitMetrics
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 80
+                                    font.weight: Font.Bold
+                                    text: "00"
+                                }
+
+                                Row {
+                                    id: heroClockRow
+                                    spacing: 4
+
+                                    Text {
+                                        id: heroHours
+                                        y: -heroClock.opticalTopOffset
+                                        text: root.formatHours(root.now)
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 80
+                                        font.weight: Font.Bold
+                                        color: Theme.primary
+                                    }
+
+                                    Text {
+                                        id: heroColon
+                                        y: -heroClock.opticalTopOffset - 4
+                                        text: ":"
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 72
+                                        font.weight: Font.Bold
+                                        color: Theme.alpha(Theme.text, 0.42)
+                                    }
+
+                                    Text {
+                                        id: heroMinutes
+                                        y: -heroClock.opticalTopOffset
+                                        text: root.formatMinutes(root.now)
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 80
+                                        font.weight: Font.Bold
+                                        color: Theme.secondary
+                                    }
+
+                                    Rectangle {
+                                        visible: !Prefs.clock24h
+                                        y: Math.max(0, heroClock.height - height)
+                                        width: Math.round(amPmTxt.implicitWidth) + 14
+                                        height: 24
+                                        radius: Theme.radiusSm
+                                        color: Theme.alpha(Theme.surfaceHigh, 0.86)
+                                        border.width: 1
+                                        border.color: Theme.borderSoft
+
+                                        Text {
+                                            id: amPmTxt
+                                            anchors.centerIn: parent
+                                            text: root.formatAmPm(root.now)
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Bold
+                                            color: Theme.text
+                                        }
+                                    }
+                                }
                             }
 
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: root.formatDate(root.now)
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 17
-                                font.weight: Font.Medium
-                                color: Theme.accent
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                                color: Theme.subtext
                             }
                         }
 
-                        // Auth glass card
+                        // 2. AUTH GLASS CARD (Dynamic Password Pill + Animated Dots + Compact Stable State Band)
                         Rectangle {
                             id: authCard
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: 336
-                            height: authCol.implicitHeight + 32
+                            height: authCol.implicitHeight + 22
                             radius: Theme.radius + 6
                             color: Theme.alpha(Theme.surfaceContainer, 0.86)
                             border.width: 1
                             border.color: root.phase === "failed" || root.phase === "error"
                                         ? Theme.error
                                         : (root.granted ? Theme.success : Theme.pillBorder)
+
+                            Behavior on border.color {
+                                ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
+                            }
 
                             property real shakeX: 0
                             transform: Translate { x: authCard.shakeX }
@@ -536,19 +727,47 @@ Scope {
                                 NumberAnimation { target: authCard; property: "shakeX"; to: 0;   duration: 45; easing.type: Easing.OutQuad }
                             }
 
+                            // Double opacity pulse on repeated auth errors (zero infinite loops; preserves binding)
+                            SequentialAnimation {
+                                id: errorFlashAnim
+                                NumberAnimation { target: authStatusRow; property: "flashOpacity"; to: 0.28; duration: 85; easing.type: Easing.InOutQuad }
+                                NumberAnimation { target: authStatusRow; property: "flashOpacity"; to: 1.0;  duration: 95; easing.type: Easing.InOutQuad }
+                                NumberAnimation { target: authStatusRow; property: "flashOpacity"; to: 0.28; duration: 85; easing.type: Easing.InOutQuad }
+                                NumberAnimation { target: authStatusRow; property: "flashOpacity"; to: 1.0;  duration: 95; easing.type: Easing.InOutQuad }
+                            }
+
                             Connections {
                                 target: root
                                 function onShakeTickChanged() {
                                     if (root.shakeTick > 0) {
-                                        pwInput.text = "";
-                                        shakeAnim.restart();
-                                        pwInput.forceActiveFocus();
+                                        pane.clearInputAndFocus();
+                                        if (!root.reducedMotion) {
+                                            shakeAnim.restart();
+                                            errorFlashAnim.restart();
+                                        }
                                     }
                                 }
                                 function onExpandedChanged() {
                                     if (root.expanded && pane.isPrimary) {
-                                        pwInput.text = "";
-                                        pwInput.forceActiveFocus();
+                                        pane.clearInputAndFocus();
+                                    } else if (!root.expanded) {
+                                        errorFlashAnim.stop();
+                                        authStatusRow.flashOpacity = 1.0;
+                                        shakeAnim.stop();
+                                        authCard.shakeX = 0;
+                                        pane.showPassword = false;
+                                    }
+                                }
+                                function onLockedChanged() {
+                                    if (!root.locked) {
+                                        errorFlashAnim.stop();
+                                        authStatusRow.flashOpacity = 1.0;
+                                        shakeAnim.stop();
+                                        authCard.shakeX = 0;
+                                        pane.showPassword = false;
+                                        if (pwInput.text !== "")
+                                            pwInput.text = "";
+                                        pane.syncDots(0);
                                     }
                                 }
                             }
@@ -557,10 +776,11 @@ Scope {
                                 id: authCol
                                 anchors.left: parent.left
                                 anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.top: parent.top
+                                anchors.topMargin: 14
                                 anchors.leftMargin: 18
                                 anchors.rightMargin: 18
-                                spacing: 12
+                                spacing: 9
 
                                 // User identity row
                                 Row {
@@ -604,58 +824,330 @@ Scope {
                                     }
                                 }
 
-                                // Password input pill + submit button
+                                // Dynamic-width Password Pill (compact when empty, expands smoothly while typing)
                                 Rectangle {
-                                    width: parent.width
-                                    height: 40
-                                    radius: Theme.radiusPill
+                                    id: pwPill
+                                    anchors.horizontalCenter: parent.horizontalCenter
+
+                                    readonly property int maxPillW: authCol.width
+                                    readonly property int compactPillW: Math.max(
+                                        196,
+                                        Math.min(maxPillW, Math.ceil(pwPlaceholderMetrics.advanceWidth) + 96)
+                                    )
+
+                                    implicitWidth: pwInput.text.length > 0 ? maxPillW : compactPillW
+                                    width: implicitWidth
+                                    height: 42
+                                    radius: Math.round(height / 2)
                                     color: Theme.alpha(Theme.surfaceLow, 0.94)
                                     border.width: 1
                                     border.color: root.phase === "failed" || root.phase === "error"
                                                 ? Theme.error
                                                 : (pwInput.activeFocus ? Theme.accent : Theme.borderSoft)
 
-                                    TextInput {
-                                        id: pwInput
+                                    Behavior on implicitWidth {
+                                        NumberAnimation {
+                                            duration: root.reducedMotion ? 0 : Theme.durFastSpatial
+                                            easing.type: Easing.OutCubic
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
+                                    }
+
+                                    TextMetrics {
+                                        id: pwPlaceholderMetrics
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 13
+                                        text: root.busy ? "Verifying..." : "Enter password"
+                                    }
+
+                                    // Smart Left Icon: PAM spinner while checking, or 1-click Reveal Password toggle
+                                    Rectangle {
+                                        id: revealBtn
                                         anchors.left: parent.left
+                                        anchors.leftMargin: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 30
+                                        height: 30
+                                        radius: revealMa.pressed ? 8 : 15
+                                        color: pane.showPassword
+                                            ? Theme.accentTint
+                                            : (revealMa.containsMouse ? Theme.bgHover : "transparent")
+                                        border.width: pane.showPassword ? 1 : 0
+                                        border.color: Theme.accentBorder
+
+                                        Behavior on radius {
+                                            NumberAnimation {
+                                                duration: root.reducedMotion ? 0 : Theme.durFastEffects
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+                                        Behavior on color {
+                                            ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
+                                        }
+
+                                        StateLayer {
+                                            id: revealState
+                                            autoRipple: false
+                                            hovered: revealMa.containsMouse
+                                            pressed: revealMa.pressed
+                                            radius: revealBtn.radius
+                                            tint: Theme.accent
+                                            z: 1
+                                        }
+
+                                        // PAM checking spinner (runs strictly while busy & locked, 0% cost when idle)
+                                        Icon {
+                                            id: busySpinner
+                                            visible: root.busy
+                                            anchors.centerIn: parent
+                                            text: "󰑐"
+                                            size: 14
+                                            color: Theme.accent
+                                            z: 2
+
+                                            RotationAnimator on rotation {
+                                                running: root.busy && root.locked && !root.reducedMotion
+                                                from: 0
+                                                to: 360
+                                                duration: 900
+                                                loops: Animation.Infinite
+                                            }
+                                        }
+
+                                        // Password visibility toggle icon
+                                        Icon {
+                                            visible: !root.busy
+                                            anchors.centerIn: parent
+                                            text: pane.showPassword ? "󰈈" : (pwInput.text.length > 0 ? "󰈉" : "󰌾")
+                                            size: 14
+                                            color: pane.showPassword
+                                                ? Theme.accent
+                                                : (revealMa.containsMouse ? Theme.text : Theme.subtext)
+                                            z: 2
+                                        }
+
+                                        MouseArea {
+                                            id: revealMa
+                                            anchors.fill: parent
+                                            enabled: !root.busy && !root.granted
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => revealState.triggerRipple(mouse.x, mouse.y)
+                                            onClicked: {
+                                                pane.showPassword = !pane.showPassword;
+                                                pane.keepInputFocus();
+                                            }
+                                        }
+                                    }
+
+                                    // Input stage holding both the real TextInput and pure-QML animated dots
+                                    Item {
+                                        id: inputStage
+                                        anchors.left: revealBtn.right
                                         anchors.right: submitChip.left
                                         anchors.top: parent.top
                                         anchors.bottom: parent.bottom
-                                        anchors.leftMargin: 14
-                                        anchors.rightMargin: 8
-                                        verticalAlignment: Text.AlignVCenter
-                                        echoMode: TextInput.Password
-                                        passwordCharacter: "•"
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 14
-                                        color: Theme.text
-                                        selectionColor: Theme.accent
-                                        selectedTextColor: Theme.fgAccent
-                                        enabled: root.acceptsInput
-                                        focus: pane.isPrimary && root.locked
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 6
                                         clip: true
 
-                                        onAccepted: root.submitPassword(pwInput.text)
-                                        onTextChanged: {
-                                            if ((root.phase === "failed" || root.phase === "error") && text.length > 0) {
-                                                root.phase = "idle";
-                                                root.statusMsg = "";
-                                            }
-                                        }
-                                        Keys.onPressed: (ev) => {
-                                            if (ev.key === Qt.Key_CapsLock)
-                                                root.probeCapsLock();
-                                            else if (ev.key === Qt.Key_Escape)
-                                                pwInput.text = "";
+                                        ListModel {
+                                            id: dotModel
                                         }
 
+                                        // Placeholder text (fades cleanly out as soon as user types)
                                         Text {
-                                            visible: pwInput.text === ""
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: root.busy ? "Checking..." : "Password..."
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            text: root.busy ? "Verifying..." : "Enter password"
                                             font.family: Theme.fontFamily
                                             font.pixelSize: 13
-                                            color: Theme.subtext
+                                            color: root.busy ? Theme.accent : Theme.subtext
+                                            elide: Text.ElideRight
+                                            opacity: pwInput.text.length === 0 ? 1.0 : 0.0
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: root.reducedMotion ? 0 : Theme.animFast
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                            }
+                                        }
+
+                                        // Pure-QML animated character dots (diamond -> circle morph + delayRemove exit)
+                                        ListView {
+                                            id: dotList
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 18
+                                            orientation: ListView.Horizontal
+                                            spacing: 2
+                                            interactive: false
+                                            clip: true
+                                            model: dotModel
+                                            opacity: (!pane.showPassword && pwInput.text.length > 0) ? 1.0 : 0.0
+                                            visible: opacity > 0.01
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: root.reducedMotion ? 0 : Theme.animFast
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                            }
+
+                                            delegate: Item {
+                                                id: dotDel
+                                                width: 11
+                                                height: dotList.height
+
+                                                ListView.onRemove: {
+                                                    initDotAnim.stop();
+                                                    if (!root.reducedMotion && !pane._bulkRemoving)
+                                                        removeDotAnim.start();
+                                                }
+
+                                                SequentialAnimation {
+                                                    id: initDotAnim
+                                                    running: !root.reducedMotion
+
+                                                    ParallelAnimation {
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "opacity"
+                                                            from: 0.0
+                                                            to: 1.0
+                                                            duration: Math.round(100 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "scale"
+                                                            from: 0.25
+                                                            to: 1.20
+                                                            duration: Math.round(120 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                    }
+                                                    PauseAnimation {
+                                                        duration: Math.round(85 * Theme.animScale)
+                                                    }
+                                                    ParallelAnimation {
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "radius"
+                                                            to: 4
+                                                            duration: Math.round(135 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "rotation"
+                                                            to: 0
+                                                            duration: Math.round(135 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "scale"
+                                                            to: 1.0
+                                                            duration: Math.round(135 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                        ColorAnimation {
+                                                            target: dotShape
+                                                            property: "color"
+                                                            to: Theme.text
+                                                            duration: Math.round(135 * Theme.animScale)
+                                                        }
+                                                    }
+                                                }
+
+                                                SequentialAnimation {
+                                                    id: removeDotAnim
+                                                    PropertyAction { target: dotDel; property: "ListView.delayRemove"; value: true }
+                                                    ParallelAnimation {
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "opacity"
+                                                            to: 0.0
+                                                            duration: Math.round(105 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                        NumberAnimation {
+                                                            target: dotShape
+                                                            property: "scale"
+                                                            to: 0.35
+                                                            duration: Math.round(105 * Theme.animScale)
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                    }
+                                                    PropertyAction { target: dotDel; property: "ListView.delayRemove"; value: false }
+                                                }
+
+                                                Rectangle {
+                                                    id: dotShape
+                                                    anchors.centerIn: parent
+                                                    width: 8
+                                                    height: 8
+                                                    radius: root.reducedMotion ? 4 : 2
+                                                    rotation: root.reducedMotion ? 0 : 45
+                                                    scale: 1.0
+                                                    opacity: 1.0
+                                                    color: root.reducedMotion ? Theme.text : Theme.accent
+                                                }
+                                            }
+                                        }
+
+                                        // Real focused TextInput (single source of truth for PAM)
+                                        TextInput {
+                                            id: pwInput
+                                            anchors.fill: parent
+                                            verticalAlignment: Text.AlignVCenter
+                                            echoMode: pane.showPassword ? TextInput.Normal : TextInput.Password
+                                            passwordCharacter: "•"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 14
+                                            color: Theme.text
+                                            selectionColor: Theme.accent
+                                            selectedTextColor: Theme.fgAccent
+                                            cursorVisible: pane.showPassword && activeFocus
+                                            opacity: pane.showPassword ? 1.0 : 0.0
+                                            enabled: root.acceptsInput
+                                            focus: pane.isPrimary && root.locked
+                                            clip: true
+
+                                            onActiveFocusChanged: {
+                                                if (!activeFocus && pane.isPrimary && root.locked && root.expanded && !root.unlocking) {
+                                                    Qt.callLater(function() {
+                                                        pane.keepInputFocus();
+                                                    });
+                                                }
+                                            }
+
+                                            onAccepted: root.submitPassword(pwInput.text)
+                                            onTextChanged: {
+                                                pane.syncDots(text.length);
+                                                if (text.length === 0 && pane.showPassword)
+                                                    pane.showPassword = false;
+                                                if ((root.phase === "failed" || root.phase === "error") && text.length > 0) {
+                                                    root.phase = "idle";
+                                                    root.statusMsg = "";
+                                                }
+                                            }
+                                            Keys.onPressed: (ev) => {
+                                                if (ev.key === Qt.Key_CapsLock || ev.key === Qt.Key_NumLock
+                                                    || ev.key === Qt.Key_Mode_switch || ev.key === Qt.Key_ISO_Next_Group) {
+                                                    root.scheduleKbProbe();
+                                                } else if (ev.key === Qt.Key_Escape) {
+                                                    pwInput.text = "";
+                                                    pane.showPassword = false;
+                                                    ev.accepted = true;
+                                                }
+                                            }
                                         }
                                     }
 
@@ -666,111 +1158,388 @@ Scope {
                                         anchors.verticalCenter: parent.verticalCenter
                                         icon: root.busy ? "󰑐" : (root.granted ? "󰄬" : "󰁔")
                                         active: pwInput.text.length > 0 || root.granted
-                                        chipHeight: 30
+                                        chipHeight: 32
                                         padX: 10
-                                        onClicked: root.submitPassword(pwInput.text)
+                                        onClicked: {
+                                            root.submitPassword(pwInput.text);
+                                            pane.keepInputFocus();
+                                        }
                                     }
                                 }
 
-                                // Status / Caps Lock feedback row
-                                Row {
-                                    visible: root.statusMsg !== "" || root.capsLock
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    spacing: 8
+                                // 3. COMPACT FIXED-HEIGHT STATE / ERROR FEEDBACK BAND (zero layout jitter)
+                                Item {
+                                    id: statusBand
+                                    width: parent.width
+                                    height: 18
 
-                                    Rectangle {
-                                        visible: root.capsLock
-                                        height: 20
-                                        width: capsTxt.implicitWidth + 12
-                                        radius: Theme.radiusPill
-                                        color: Theme.alpha(Theme.warning, 0.22)
-                                        border.width: 1
-                                        border.color: Theme.warning
-
-                                        Text {
-                                            id: capsTxt
-                                            anchors.centerIn: parent
-                                            text: "󰪛 CAPS LOCK"
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 10
-                                            font.weight: Font.Bold
-                                            color: Theme.warning
-                                        }
+                                    readonly property bool hasAuthMsg: root.statusMsg !== ""
+                                    readonly property bool hasKbNotice: root.capsLock || root.numLock || root.kbLayout !== ""
+                                    readonly property string kbSummary: {
+                                        const items = [];
+                                        if (root.capsLock)
+                                            items.push("Caps Lock ON");
+                                        if (root.numLock)
+                                            items.push("Num Lock ON");
+                                        if (root.kbLayout !== "")
+                                            items.push(root.kbLayout);
+                                        return items.join(" · ");
                                     }
 
-                                    Text {
-                                        visible: root.statusMsg !== ""
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: root.statusMsg
+                                    TextMetrics {
+                                        id: statusMsgMetrics
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 11
                                         font.weight: Font.DemiBold
-                                        color: root.granted ? Theme.success
-                                             : ((root.phase === "failed" || root.phase === "error") ? Theme.error : Theme.subtext)
+                                        text: root.statusMsg
+                                    }
+
+                                    TextMetrics {
+                                        id: kbSummaryMetrics
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: root.capsLock ? Font.DemiBold : Font.Medium
+                                        text: statusBand.kbSummary
+                                    }
+
+                                    // Auth error / status message (double opacity pulse via errorFlashAnim)
+                                    Row {
+                                        id: authStatusRow
+                                        property real flashOpacity: 1.0
+
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        opacity: (statusBand.hasAuthMsg ? 1.0 : 0.0) * authStatusRow.flashOpacity
+                                        scale: statusBand.hasAuthMsg ? 1.0 : 0.92
+                                        visible: opacity > 0.01
+
+                                        Behavior on opacity {
+                                            NumberAnimation {
+                                                duration: root.reducedMotion ? 0 : Theme.animFast
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+                                        Behavior on scale {
+                                            NumberAnimation {
+                                                duration: root.reducedMotion ? 0 : Theme.animFast
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: root.capsLock
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 16
+                                            width: Math.round(inlineCapsTxt.implicitWidth) + 10
+                                            radius: Theme.radiusPill
+                                            color: Theme.alpha(Theme.warning, 0.22)
+                                            border.width: 1
+                                            border.color: Theme.warning
+
+                                            Text {
+                                                id: inlineCapsTxt
+                                                anchors.centerIn: parent
+                                                text: "󰪛 CAPS"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                                color: Theme.warning
+                                            }
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.statusMsg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                            color: root.granted ? Theme.success
+                                                 : ((root.phase === "failed" || root.phase === "error") ? Theme.error : Theme.subtext)
+                                            elide: Text.ElideRight
+                                            width: Math.min(Math.ceil(statusMsgMetrics.advanceWidth) + 2, statusBand.width - (root.capsLock ? 68 : 8))
+                                            horizontalAlignment: Text.AlignHCenter
+                                        }
+                                    }
+
+                                    // Discreet combined Caps / Num / Layout notice when no auth message is shown
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        opacity: (!statusBand.hasAuthMsg && statusBand.hasKbNotice) ? 1.0 : 0.0
+                                        scale: (!statusBand.hasAuthMsg && statusBand.hasKbNotice) ? 1.0 : 0.92
+                                        visible: opacity > 0.01
+
+                                        Behavior on opacity {
+                                            NumberAnimation {
+                                                duration: root.reducedMotion ? 0 : Theme.animFast
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+                                        Behavior on scale {
+                                            NumberAnimation {
+                                                duration: root.reducedMotion ? 0 : Theme.animFast
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.capsLock ? "󰪛" : (root.numLock ? "󰎠" : "󰌌")
+                                            size: 12
+                                            color: root.capsLock ? Theme.warning : Theme.subtext
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: statusBand.kbSummary
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: root.capsLock ? Font.DemiBold : Font.Medium
+                                            color: root.capsLock ? Theme.warning : Theme.subtext
+                                            elide: Text.ElideRight
+                                            width: Math.min(Math.ceil(kbSummaryMetrics.advanceWidth) + 2, statusBand.width - 24)
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Discrete Now Playing pill (controlled by Prefs.lockShowMedia)
+                        // 4. FULL-BLEED ALBUM-ART MEDIA CARD (controlled by Prefs.lockShowMedia)
                         Rectangle {
-                            visible: Prefs.lockShowMedia && MediaService.hasPlayer && MediaService.playing
+                            id: lockMediaCard
+                            visible: Prefs.lockShowMedia && MediaService.hasPlayer && (MediaService.playing || MediaService.title !== "")
                             anchors.horizontalCenter: parent.horizontalCenter
-                            height: 44
-                            width: Math.min(336, Math.max(200, lockMediaRow.implicitWidth + 24))
-                            radius: Theme.radiusPill
-                            color: Theme.alpha(Theme.surfaceContainer, 0.80)
+                            width: 336
+                            height: 82
+                            radius: Theme.radius + 4
+                            color: Theme.alpha(Theme.surfaceContainer, 0.86)
                             border.width: 1
                             border.color: Theme.pillBorder
+                            clip: true
 
-                            Row {
-                                id: lockMediaRow
-                                anchors.centerIn: parent
-                                spacing: 10
+                            // Full-bleed album art bounded in VRAM (strict int sourceSize)
+                            Image {
+                                id: lockMediaBg
+                                anchors.fill: parent
+                                source: (root.locked && lockMediaCard.visible && MediaService.art !== "") ? MediaService.art : ""
+                                sourceSize: Qt.size(360, 140)
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                cache: true
+                                retainWhileLoading: true
+                                visible: false
+                            }
 
-                                RoundedArt {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 28
-                                    height: 28
-                                    radius: 14
-                                    source: MediaService.art
-                                    iconSize: 12
+                            Rectangle {
+                                id: lockMediaMask
+                                anchors.fill: parent
+                                radius: lockMediaCard.radius
+                                color: "#ffffff"
+                                layer.enabled: true
+                                layer.smooth: true
+                                visible: false
+                            }
+
+                            MultiEffect {
+                                anchors.fill: parent
+                                source: lockMediaBg
+                                visible: lockMediaBg.status === Image.Ready
+                                opacity: lockMediaBg.status === Image.Ready ? 1.0 : 0.0
+                                maskEnabled: true
+                                maskSource: lockMediaMask
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 1.0
+                                blurEnabled: true
+                                blur: 0.20
+                                blurMax: 14
+
+                                Behavior on opacity {
+                                    NumberAnimation {
+                                        duration: root.reducedMotion ? 0 : Theme.animNormal
+                                        easing.type: Easing.OutCubic
+                                    }
                                 }
+                            }
+
+                            // Readable dark surface scrim over full-bleed cover (~0.70)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: lockMediaCard.radius
+                                color: Theme.alpha(Theme.surface, 0.70)
+                            }
+
+                            // Foreground metadata + Prev / Play-Pause / Next controls
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 12
+                                spacing: 10
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.min(180, Math.max(80, lmTitle.implicitWidth))
-                                    spacing: 0
+                                    width: Math.max(80, parent.width - lockMediaBtns.width - 10)
+                                    spacing: 3
 
                                     Text {
-                                        id: lmTitle
                                         width: parent.width
-                                        text: MediaService.title
+                                        text: MediaService.title !== "" ? MediaService.title : "Now Playing"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 11
+                                        font.pixelSize: 13
                                         font.weight: Font.Bold
                                         color: Theme.text
                                         elide: Text.ElideRight
                                     }
 
                                     Text {
-                                        visible: MediaService.artist !== ""
                                         width: parent.width
-                                        text: MediaService.artist
+                                        text: MediaService.artist !== "" ? MediaService.artist : MediaService.playerLabel
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
                                         color: Theme.subtext
                                         elide: Text.ElideRight
                                     }
                                 }
 
-                                Chip {
+                                Row {
+                                    id: lockMediaBtns
                                     anchors.verticalCenter: parent.verticalCenter
-                                    icon: MediaService.playing ? "󰏤" : "󰐊"
-                                    active: MediaService.playing
-                                    chipHeight: 26
-                                    padX: 8
-                                    onClicked: MediaService.playPause()
+                                    spacing: 6
+
+                                    // Previous track
+                                    Rectangle {
+                                        id: lmPrevBtn
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 30
+                                        height: 30
+                                        radius: lmPrevMa.pressed ? 8 : 15
+                                        color: lmPrevMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHighest, 0.62)
+                                        border.width: 1
+                                        border.color: lmPrevMa.containsMouse ? Theme.accentBorder : Theme.borderSoft
+
+                                        Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+
+                                        StateLayer {
+                                            id: lmPrevState
+                                            autoRipple: false
+                                            hovered: lmPrevMa.containsMouse
+                                            pressed: lmPrevMa.pressed
+                                            radius: lmPrevBtn.radius
+                                            tint: Theme.accent
+                                            z: 1
+                                        }
+
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            text: "󰒮"
+                                            size: 13
+                                            color: Theme.text
+                                            z: 2
+                                        }
+
+                                        MouseArea {
+                                            id: lmPrevMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => lmPrevState.triggerRipple(mouse.x, mouse.y)
+                                            onClicked: {
+                                                MediaService.prev();
+                                                pane.keepInputFocus();
+                                            }
+                                        }
+                                    }
+
+                                    // Play / Pause (accented M3 pill)
+                                    Rectangle {
+                                        id: lmPlayBtn
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 38
+                                        height: 32
+                                        radius: lmPlayMa.pressed ? 8 : (MediaService.playing ? 11 : 16)
+                                        color: MediaService.playing ? Theme.accent : Theme.alpha(Theme.surfaceHighest, 0.78)
+                                        border.width: 1
+                                        border.color: MediaService.playing ? Theme.accent : (lmPlayMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                                        Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+
+                                        StateLayer {
+                                            id: lmPlayState
+                                            autoRipple: false
+                                            hovered: lmPlayMa.containsMouse
+                                            pressed: lmPlayMa.pressed
+                                            radius: lmPlayBtn.radius
+                                            tint: MediaService.playing ? Theme.fgAccent : Theme.accent
+                                            z: 1
+                                        }
+
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            text: MediaService.playing ? "󰏤" : "󰐊"
+                                            size: 14
+                                            color: MediaService.playing ? Theme.fgAccent : Theme.accent
+                                            z: 2
+                                        }
+
+                                        MouseArea {
+                                            id: lmPlayMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => lmPlayState.triggerRipple(mouse.x, mouse.y)
+                                            onClicked: {
+                                                MediaService.playPause();
+                                                pane.keepInputFocus();
+                                            }
+                                        }
+                                    }
+
+                                    // Next track
+                                    Rectangle {
+                                        id: lmNextBtn
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 30
+                                        height: 30
+                                        radius: lmNextMa.pressed ? 8 : 15
+                                        color: lmNextMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHighest, 0.62)
+                                        border.width: 1
+                                        border.color: lmNextMa.containsMouse ? Theme.accentBorder : Theme.borderSoft
+
+                                        Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+
+                                        StateLayer {
+                                            id: lmNextState
+                                            autoRipple: false
+                                            hovered: lmNextMa.containsMouse
+                                            pressed: lmNextMa.pressed
+                                            radius: lmNextBtn.radius
+                                            tint: Theme.accent
+                                            z: 1
+                                        }
+
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            text: "󰒭"
+                                            size: 13
+                                            color: Theme.text
+                                            z: 2
+                                        }
+
+                                        MouseArea {
+                                            id: lmNextMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => lmNextState.triggerRipple(mouse.x, mouse.y)
+                                            onClicked: {
+                                                MediaService.next();
+                                                pane.keepInputFocus();
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

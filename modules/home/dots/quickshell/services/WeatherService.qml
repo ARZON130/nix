@@ -283,11 +283,13 @@ Singleton {
         onLoaded: root.parseWeatherJson(weatherCache.text())
     }
 
+    // Weather network polling intentionally disabled (Today tab uses 100% local Day Horizon & Time Pulse).
+    // Preserves properties, manual refreshWeather(), and persistent Reminders without idle network cost.
     Timer {
         id: weatherTimer
         interval: 30 * 60 * 1000
         repeat: true
-        running: !HyprService.screenLocked && !HardwareService.gameMode
+        running: false
         onTriggered: root.refreshWeather()
     }
 
@@ -346,16 +348,6 @@ Singleton {
         }
     }
 
-    Connections {
-        target: Prefs
-        function onLoadedChanged() {
-            if (Prefs.loaded)
-                root.refreshWeather();
-        }
-    }
-
-    Component.onCompleted: {
-        if (Prefs.loaded)
-            root.refreshWeather();
-    }
+    // Auto-fetch disabled on startup so zero background weather network requests run while idle.
+    Component.onCompleted: {}
 }

@@ -17,7 +17,7 @@ PanelWindow {
 
     readonly property bool anyWidgetEnabled: Prefs.widgetClock || Prefs.widgetAnalogClock
         || Prefs.widgetClockRings || Prefs.widgetShape
-        || Prefs.widgetWeather || Prefs.widgetMedia || Prefs.widgetCava
+        || Prefs.widgetMedia || Prefs.widgetCava
         || Prefs.widgetCalendar || Prefs.widgetSystem || Prefs.widgetNotes
 
     readonly property bool showAny: (Prefs.widgetsEnabled || root.editMode)
@@ -402,11 +402,11 @@ PanelWindow {
         }
     }
 
-    // 3) WEATHER WIDGET
+    // 3) WEATHER WIDGET (hidden globally; replaced by offline Day Horizon & Time Pulse in Clock suite)
     WidgetBox {
         id: weatherCard
         widgetId: "weather"
-        visible: Prefs.widgetWeather
+        visible: false
 
         readonly property int tempPx: Math.max(20, Math.min(44, Math.round(Math.min(width * 0.11, height * 0.21))))
         readonly property int iconPx: Math.max(26, Math.min(54, Math.round(Math.min(width * 0.14, height * 0.28))))

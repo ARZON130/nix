@@ -1,10 +1,13 @@
 import QtQuick
+import QtQuick.Shapes
 import ".."
 import "../services"
 
-// Material 3 Expressive split-track horizontal slider (pure Rectangles, zero idle cost).
+// Material 3 Expressive split-track horizontal slider (180Hz-safe, zero idle cost).
 // Features active track + 4px clean gaps around a vertical pill handle that grows subtly on drag
-// + inactive track + M3 end stop-dot. Preserves warningAbove (150% boost) & full drag/wheel API.
+// + inactive track + M3 end stop-dot. Optional GPU-only wavy active track (`wavy: true`) for
+// media progress: pre-built static sine Shape translated horizontally strictly while playing & visible,
+// flattening smoothly into a straight line when paused, closed, or in Game Mode.
 Item {
     id: root
 
@@ -18,7 +21,14 @@ Item {
     property int trackHeight: 6
     property int thumbSize: 16
 
+    // Optional Material 3 wavy progress mode (disabled by default for volume/brightness sliders)
+    property bool wavy: false
+    property bool wavyActive: false
+    property int waveLength: 24
+    property real waveAmplitude: 2.8
+
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
+    readonly property bool waveAnimating: root.wavy && root.wavyActive && root.visible && !root.reducedMotion
     readonly property bool dragging: ma.pressed
     readonly property real effectiveValue: root.dragging ? root._dragVal : root.value
     readonly property real span: Math.max(0.0001, root.to - root.from)
@@ -33,8 +43,17 @@ Item {
     readonly property int handleDragH: root.handleRestH + 4
     readonly property real trackSpan: Math.max(1, root.width - root.handleWidth - root.edgePad * 2)
     readonly property real handleX: root.edgePad + root.fraction * root.trackSpan
+    readonly property int activeSegW: Math.max(0, Math.round(root.handleX - root.handleGap))
 
     property real _dragVal: 0
+    property real _waveBlend: root.waveAnimating ? 1.0 : 0.0
+
+    Behavior on _waveBlend {
+        NumberAnimation {
+            duration: root.reducedMotion ? 0 : Theme.durFastEffects
+            easing.type: Easing.OutCubic
+        }
+    }
 
     signal moved(real newValue)
     signal committed(real newValue)
@@ -53,22 +72,97 @@ Item {
         return Math.max(root.from, Math.min(root.to, raw));
     }
 
-    // Active track (left of handle with 4px gap)
+    function _buildSineSvg(totalW, wavelength, amp, centerY) {
+        const wl = Math.max(12, wavelength);
+        const half = wl * 0.5;
+        const periods = Math.max(2, Math.ceil(totalW / wl) + 1);
+        const kx = 0.4244 * half;
+        const ky = 1.3333 * amp;
+        let d = "M 0 " + centerY.toFixed(2);
+        for (let i = 0; i < periods; i++) {
+            const x0 = i * wl;
+            const xm = x0 + half;
+            const x1 = x0 + wl;
+            d += " C " + (x0 + kx).toFixed(2) + " " + (centerY - ky).toFixed(2)
+               + " " + (xm - kx).toFixed(2) + " " + (centerY - ky).toFixed(2)
+               + " " + xm.toFixed(2) + " " + centerY.toFixed(2);
+            d += " C " + (xm + kx).toFixed(2) + " " + (centerY + ky).toFixed(2)
+               + " " + (x1 - kx).toFixed(2) + " " + (centerY + ky).toFixed(2)
+               + " " + x1.toFixed(2) + " " + centerY.toFixed(2);
+        }
+        return d;
+    }
+
+    // Active track (straight M3 segment — full opacity when not wavy or when wavy is paused/flat)
     Rectangle {
         id: activeTrack
         anchors.verticalCenter: parent.verticalCenter
         x: 0
-        width: Math.max(0, Math.round(root.handleX - root.handleGap))
+        width: root.activeSegW
         height: root.trackHeight
         topLeftRadius: Math.round(height / 2)
         bottomLeftRadius: Math.round(height / 2)
         topRightRadius: 2
         bottomRightRadius: 2
         color: root.activeColor
-        visible: width > 1
+        opacity: root.wavy ? (1.0 - root._waveBlend) : 1.0
+        visible: width > 1 && opacity > 0.01
 
         Behavior on color {
             ColorAnimation { duration: root.reducedMotion ? 0 : 140 }
+        }
+    }
+
+    // Optional GPU-only wavy active track (static CurveRenderer Shape translated via `x`)
+    Item {
+        id: wavyClip
+        anchors.verticalCenter: parent.verticalCenter
+        x: 0
+        width: root.activeSegW
+        height: Math.max(root.trackHeight + 4, Math.ceil(root.waveAmplitude * 2 + root.trackHeight + 4))
+        clip: true
+        visible: root.wavy && width > 1 && root._waveBlend > 0.01
+
+        Shape {
+            id: wavyShape
+            readonly property int shapeW: Math.max(root.waveLength * 3, Math.ceil(root.width) + root.waveLength * 2)
+            readonly property real centerY: height * 0.5
+
+            x: 0
+            y: 0
+            width: shapeW
+            height: wavyClip.height
+            opacity: root._waveBlend
+            preferredRendererType: Shape.CurveRenderer
+            antialiasing: true
+            transform: Scale {
+                origin.x: 0
+                origin.y: wavyShape.centerY
+                yScale: 0.25 + 0.75 * root._waveBlend
+            }
+
+            NumberAnimation on x {
+                id: waveScrollAnim
+                running: root.waveAnimating
+                from: 0
+                to: -root.waveLength
+                duration: 1350
+                loops: Animation.Infinite
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: root.activeColor
+                strokeWidth: Math.max(3, Math.round(root.trackHeight * 0.68))
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+
+                PathSvg {
+                    path: root.wavy
+                        ? root._buildSineSvg(wavyShape.shapeW, root.waveLength, root.waveAmplitude, wavyShape.centerY)
+                        : ""
+                }
+            }
         }
     }
 
