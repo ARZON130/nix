@@ -449,10 +449,10 @@ PanelWindow {
                                     } else if (ev.key === Qt.Key_Right || (emptyQuery && ev.key === Qt.Key_L)) {
                                         wpView.moveSelection(1);
                                         ev.accepted = true;
-                                    } else if (ev.key === Qt.Key_Home) {
+                                    } else if (ev.key === Qt.Key_Home && (emptyQuery || (ev.modifiers & Qt.ControlModifier))) {
                                         wpView.jumpTo(0, true);
                                         ev.accepted = true;
-                                    } else if (ev.key === Qt.Key_End) {
+                                    } else if (ev.key === Qt.Key_End && (emptyQuery || (ev.modifiers & Qt.ControlModifier))) {
                                         wpView.jumpTo(wpView.filteredWallpapers.length - 1, true);
                                         ev.accepted = true;
                                     } else if ((emptyQuery && ev.key === Qt.Key_F) || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_F)) {
@@ -493,7 +493,7 @@ PanelWindow {
                     query: searchInput.text
                     favoritesOnly: root.favoritesOnly
                     viewMode: Prefs.wallpaperViewMode
-                    onApplied: {}
+                    onApplied: root.closeRequested()
                 }
             }
         }

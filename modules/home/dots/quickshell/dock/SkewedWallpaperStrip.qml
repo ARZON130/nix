@@ -12,6 +12,7 @@ Item {
     property var items: []
     property int selectedIndex: 0
     property string activeBadgeText: "󰄬 Active"
+    property color edgeFadeColor: Theme.bg
     property int sliceWidth: 112
     property int expandedWidth: 456
     property int skewOffset: 26
@@ -19,6 +20,7 @@ Item {
     property int cornerRadius: Math.min(12, Math.max(6, Theme.radiusSm))
     property int footerHeight: 26
 
+    signal itemFocused(int index)
     signal itemActivated(int index, string path)
     signal wheelStep(int delta)
 
@@ -27,15 +29,35 @@ Item {
     readonly property int effectiveExpandedW: root.width > 0
         ? Math.max(240, Math.min(root.expandedWidth, Math.round(root.width * 0.60)))
         : root.expandedWidth
+    readonly property int edgeVignetteW: Math.max(36, Math.min(68, Math.round(root.width * 0.08)))
     readonly property var currentItem: (root.items && root.items.length > 0)
         ? root.items[Math.max(0, Math.min(root.items.length - 1, root.selectedIndex))]
         : null
+    readonly property string currentTitle: root.cleanTitle(root.currentItem ? root.currentItem.name : "")
+
+    function cleanTitle(rawName) {
+        return String(rawName || "").replace(/\.(jpe?g|png|webp|avif|bmp)$/i, "");
+    }
 
     function centerOn(idx) {
         if (!root.active || sliceList.count <= 0)
             return;
         const clamped = Math.max(0, Math.min(sliceList.count - 1, Math.round(idx)));
         sliceList.positionViewAtIndex(clamped, ListView.Center);
+    }
+
+    function jumpToActiveOrFirst() {
+        const list = root.items || [];
+        if (list.length <= 0)
+            return;
+        let targetIdx = 0;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].path === WallpaperService.activePath) {
+                targetIdx = i;
+                break;
+            }
+        }
+        root.itemFocused(targetIdx);
     }
 
     onActiveChanged: {
@@ -116,14 +138,13 @@ Item {
                     ? 90
                     : Math.max(1, 50 - Math.min(49, Math.abs(sliceDel.index - root.selectedIndex))))
 
-            // Smooth lateral fade toward viewport edges without hard cutoff
+            // Smoothstep lateral fade starting early so slanted edges dissolve organically before viewport bounds
             readonly property real viewCenterX: sliceList.contentX + sliceList.width * 0.5
             readonly property real itemCenterX: sliceDel.x + sliceDel.width * 0.5
             readonly property real halfView: Math.max(1, sliceList.width * 0.5)
             readonly property real normDist: Math.abs(itemCenterX - viewCenterX) / halfView
-            readonly property real edgeOpacity: normDist <= 0.72
-                ? 1.0
-                : Math.max(0.0, 1.0 - (normDist - 0.72) / 0.36)
+            readonly property real _fadeT: Math.max(0.0, Math.min(1.0, (normDist - 0.46) / 0.48))
+            readonly property real edgeOpacity: 1.0 - (_fadeT * _fadeT * (3.0 - 2.0 * _fadeT))
             opacity: sliceDel.isSelected ? 1.0 : sliceDel.edgeOpacity
 
             Behavior on width {
@@ -142,9 +163,11 @@ Item {
             SkewedArt {
                 id: sliceArt
                 anchors.fill: parent
-                anchors.topMargin: 4
-                anchors.bottomMargin: 8
+                anchors.topMargin: 5
+                anchors.bottomMargin: 9
                 source: "file://" + (sliceDel.modelData.thumb || sliceDel.modelData.path)
+                focused: sliceDel.isSelected
+                zoomDuration: root.moveDuration
                 skewOffset: root.skewOffset
                 cornerRadius: root.cornerRadius
                 sourceWidth: 480
@@ -156,6 +179,8 @@ Item {
                 shadowOffsetX: sliceDel.isSelected ? 3 : 2
                 shadowOffsetY: sliceDel.isSelected ? 6 : 3
                 shadowOpacity: sliceDel.isSelected ? 0.34 : 0.16
+                showHalo: sliceDel.isSelected
+                haloColor: Theme.accent
                 dimOpacity: sliceDel.isSelected ? 0.0 : (sliceDel.isHovered ? 0.14 : 0.42)
                 showBorder: true
                 borderWidth: sliceDel.isSelected ? 2 : (sliceDel.isActive ? 2 : 1)
@@ -172,21 +197,34 @@ Item {
                 }
             }
 
-            // Safe hover/click hit area clipped to parallelogram geometry (hover never changes selection or triggers live preview)
+            // Geometric parallelogram hit area:
+            // - Left-click inactive slice: focus/center
+            // - Left-click focused slice: apply & close (Enter parity)
+            // - Right-click any slice: toggle favorite immediately
+            // - Hover: visual highlight only (never changes selection or triggers live preview)
             MouseArea {
                 id: sliceMa
                 anchors.fill: sliceArt
                 hoverEnabled: true
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
                 containmentMask: Item {
                     function contains(point) {
                         return sliceDel.pointInParallelogram(point.x, point.y, sliceMa.width, sliceMa.height);
                     }
                 }
-                onClicked: root.itemActivated(sliceDel.index, sliceDel.modelData.path)
+                onClicked: (mouse) => {
+                    if (mouse.button === Qt.RightButton) {
+                        WallpaperService.toggleFavorite(sliceDel.modelData.path);
+                    } else if (sliceDel.isSelected) {
+                        root.itemActivated(sliceDel.index, sliceDel.modelData.path);
+                    } else {
+                        root.itemFocused(sliceDel.index);
+                    }
+                }
             }
 
-            // 1-click Favorite star offset past the top-left skew slant
+            // 1-click Favorite star offset past the top-left skew slant (isolated above sliceMa)
             Rectangle {
                 id: sliceFavBtn
                 anchors.top: sliceArt.top
@@ -223,6 +261,7 @@ Item {
                     id: sliceFavMa
                     anchors.fill: parent
                     hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
                     onClicked: WallpaperService.toggleFavorite(sliceDel.modelData.path)
                 }
@@ -236,7 +275,7 @@ Item {
                 anchors.topMargin: 8
                 anchors.rightMargin: 10
                 height: 20
-                width: sliceActLbl.implicitWidth + 12
+                width: Math.round(sliceActLbl.implicitWidth) + 12
                 radius: Theme.radiusPill
                 z: 5
                 color: Theme.alpha(Theme.surface, 0.88)
@@ -256,7 +295,40 @@ Item {
         }
     }
 
-    // Discreet footer bar: wallpaper name + X / N counter + Active pill
+    // Soft passive lateral edge vignettes so outer slices melt smoothly into the panel surface
+    Rectangle {
+        anchors.left: sliceList.left
+        anchors.top: sliceList.top
+        anchors.bottom: sliceList.bottom
+        width: root.edgeVignetteW
+        z: 150
+        enabled: false
+        visible: root.active
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: root.edgeFadeColor }
+            GradientStop { position: 0.55; color: Theme.alpha(root.edgeFadeColor, 0.42) }
+            GradientStop { position: 1.0; color: "transparent" }
+        }
+    }
+
+    Rectangle {
+        anchors.right: sliceList.right
+        anchors.top: sliceList.top
+        anchors.bottom: sliceList.bottom
+        width: root.edgeVignetteW
+        z: 150
+        enabled: false
+        visible: root.active
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: "transparent" }
+            GradientStop { position: 0.45; color: Theme.alpha(root.edgeFadeColor, 0.42) }
+            GradientStop { position: 1.0; color: root.edgeFadeColor }
+        }
+    }
+
+    // Discreet footer bar: clean wallpaper title + clickable X / N counter + Active pill
     Item {
         id: stripFooter
         anchors.left: parent.left
@@ -264,29 +336,53 @@ Item {
         anchors.bottom: parent.bottom
         height: root.footerHeight
 
+        readonly property bool showActiveBadge: root.currentItem !== null && root.currentItem.path === WallpaperService.activePath
+        readonly property int badgeReserve: showActiveBadge ? (Math.round(stripActBadge.implicitWidth) + 26) : 0
+        readonly property int counterReserve: Math.round(stripCounterTxt.implicitWidth) + 26
+        readonly property int maxTitleW: Math.max(220, Math.min(440, Math.round(stripFooter.width) - counterReserve - badgeReserve - 32))
+
+        TextMetrics {
+            id: titleMetrics
+            font: stripTitleTxt.font
+            text: root.currentTitle
+        }
+
         Row {
             anchors.centerIn: parent
             spacing: 10
 
             Text {
+                id: stripTitleTxt
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.currentItem ? (root.currentItem.name || "") : ""
+                text: root.currentTitle
                 font.family: Theme.fontSans
                 font.pixelSize: 13
                 font.weight: Font.Bold
                 color: Theme.text
-                elide: Text.ElideRight
-                width: Math.min(Math.round(implicitWidth), Math.max(120, Math.round(stripFooter.width) - 240))
+                elide: Text.ElideMiddle
+                width: Math.min(Math.ceil(titleMetrics.width) + 2, stripFooter.maxTitleW)
             }
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 height: 20
-                width: Math.round(stripCounterTxt.implicitWidth) + 12
+                width: Math.round(stripCounterTxt.implicitWidth) + 14
                 radius: Theme.radiusPill
-                color: Theme.alpha(Theme.surfaceHighest, 0.72)
+                color: counterMa.pressed
+                    ? Theme.accentTint
+                    : (counterMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHighest, 0.72))
                 border.width: 1
-                border.color: Theme.borderSoft
+                border.color: counterMa.containsMouse ? Theme.accentBorder : Theme.borderSoft
+                scale: counterMa.pressed ? 0.94 : 1.0
+
+                Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+                Behavior on border.color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: root.reducedMotion ? 0 : Math.round(110 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Text {
                     id: stripCounterTxt
@@ -297,12 +393,20 @@ Item {
                     font.family: Theme.fontMono
                     font.pixelSize: 10
                     font.weight: Font.Bold
-                    color: Theme.subtext
+                    color: counterMa.containsMouse ? Theme.text : Theme.subtext
+                }
+
+                MouseArea {
+                    id: counterMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.jumpToActiveOrFirst()
                 }
             }
 
             Rectangle {
-                visible: root.currentItem !== null && root.currentItem.path === WallpaperService.activePath
+                visible: stripFooter.showActiveBadge
                 anchors.verticalCenter: parent.verticalCenter
                 height: 20
                 width: Math.round(stripActBadge.implicitWidth) + 14

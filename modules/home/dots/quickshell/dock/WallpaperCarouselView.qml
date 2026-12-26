@@ -160,10 +160,11 @@ Item {
             items: root.filteredWallpapers
             selectedIndex: root.selectedIndex
             activeBadgeText: "󰄬 Active"
+            edgeFadeColor: Theme.bg
             footerHeight: 24
             onWheelStep: (delta) => root.moveSelection(delta)
+            onItemFocused: (idx) => root.jumpTo(idx, true)
             onItemActivated: (idx, path) => {
-                root.jumpTo(idx, false);
                 WallpaperService.apply(path);
                 root.applied(path);
             }

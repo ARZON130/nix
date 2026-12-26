@@ -509,8 +509,10 @@ PanelWindow {
 
     function applySelectedWallpaper() {
         const it = root.wpCurrentItem;
-        if (it && it.path)
+        if (it && it.path) {
             WallpaperService.apply(it.path);
+            root.closeRequested();
+        }
     }
 
     function applyRandomWallpaper() {
@@ -1981,11 +1983,12 @@ PanelWindow {
                                 items: root.wpFiltered
                                 selectedIndex: root.wpSelectedIndex
                                 activeBadgeText: "󰄬 On this desktop"
+                                edgeFadeColor: morphCard.color
                                 onWheelStep: (delta) => root.moveWpSelection(delta)
+                                onItemFocused: (idx) => root.jumpWpSelection(idx, true)
                                 onItemActivated: (idx, path) => {
-                                    if (idx !== root.wpSelectedIndex)
-                                        root.jumpWpSelection(idx, false);
                                     WallpaperService.apply(path);
+                                    root.closeRequested();
                                 }
                             }
 
@@ -2444,10 +2447,10 @@ PanelWindow {
                                 } else if (ev.key === Qt.Key_Right || (emptyQuery && ev.key === Qt.Key_L)) {
                                     root.moveWpSelection(1);
                                     ev.accepted = true;
-                                } else if (ev.key === Qt.Key_Home) {
+                                } else if (ev.key === Qt.Key_Home && (emptyQuery || (ev.modifiers & Qt.ControlModifier))) {
                                     root.jumpWpSelection(0, true);
                                     ev.accepted = true;
-                                } else if (ev.key === Qt.Key_End) {
+                                } else if (ev.key === Qt.Key_End && (emptyQuery || (ev.modifiers & Qt.ControlModifier))) {
                                     root.jumpWpSelection(root.wpFiltered.length - 1, true);
                                     ev.accepted = true;
                                 } else if ((emptyQuery && ev.key === Qt.Key_F) || ((ev.modifiers & Qt.ControlModifier) && ev.key === Qt.Key_F)) {

@@ -4,14 +4,16 @@ import QtQuick.Effects
 import ".."
 
 // Skewed parallelogram art container for Qt 6.11 (180Hz-safe, zero Canvas):
-// - Keeps skewMask's layer.enabled statically true (visible: false) so MultiEffect always has a valid
-//   mask texture when asynchronous Images finish loading.
-// - Applies MultiEffect exclusively to the Image (never an outer container with overlays).
+// - Keeps skewMask's and artSource's layer.enabled statically true (visible: false) so MultiEffect
+//   always has valid textures when asynchronous Images finish loading.
+// - Applies MultiEffect exclusively to the Image wrapper (never an outer container with overlays),
+//   enabling smooth internal micro-zoom (1.06 -> 1.0) inside the parallelogram mask.
 // - Uses fixed strict-int sourceSize (480x270) matching wp-thumbs.sh WebP thumbnails 1:1.
 Item {
     id: root
 
     property string source: ""
+    property bool focused: false
     property int skewOffset: 26
     property int cornerRadius: 10
     property int iconSize: 22
@@ -22,11 +24,14 @@ Item {
     property bool showBorder: true
     property color borderColor: Theme.borderSoft
     property int borderWidth: 1
+    property bool showHalo: false
+    property color haloColor: Theme.accent
     property real dimOpacity: 0.0
     property bool showShadow: false
     property int shadowOffsetX: 3
     property int shadowOffsetY: 6
     property real shadowOpacity: 0.30
+    property int zoomDuration: Theme.animScale <= 0.001 ? 0 : Math.round(240 * Theme.animScale)
 
     readonly property bool ready: artImg.status === Image.Ready
     readonly property bool useMask: root.ready && root.width > 4 && root.height > 4
@@ -61,7 +66,7 @@ Item {
     // Lightweight GPU-vector elevation shadow (zero Canvas, zero FBO)
     Shape {
         visible: root.showShadow && root.shadowOpacity > 0.005
-        z: -1
+        z: -2
         x: root.shadowOffsetX
         y: root.shadowOffsetY
         width: root.width
@@ -70,14 +75,48 @@ Item {
         antialiasing: true
         preferredRendererType: Shape.CurveRenderer
 
-        Behavior on x { NumberAnimation { duration: Theme.animScale <= 0.001 ? 0 : Theme.animFast; easing.type: Easing.OutCubic } }
-        Behavior on y { NumberAnimation { duration: Theme.animScale <= 0.001 ? 0 : Theme.animFast; easing.type: Easing.OutCubic } }
-        Behavior on opacity { NumberAnimation { duration: Theme.animScale <= 0.001 ? 0 : Theme.animFast; easing.type: Easing.OutCubic } }
+        Behavior on x { NumberAnimation { duration: root.zoomDuration; easing.type: Easing.OutCubic } }
+        Behavior on y { NumberAnimation { duration: root.zoomDuration; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: root.zoomDuration; easing.type: Easing.OutCubic } }
 
         ShapePath {
             fillColor: Theme.scrim
             strokeColor: "transparent"
             strokeWidth: 0
+            startX: root._tlOutX
+            startY: 0
+            PathLine { x: root._trInX; y: 0 }
+            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: 0 }
+            PathLine { x: root._brInX; y: root._brInY }
+            PathQuad { x: root._brOutX; y: root._h; controlX: root._botRight; controlY: root._h }
+            PathLine { x: root._blInX; y: root._h }
+            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._h }
+            PathLine { x: root._tlInX; y: root._tlInY }
+            PathQuad { x: root._tlOutX; y: 0; controlX: root._topLeft; controlY: 0 }
+        }
+    }
+
+    // Subtle GPU-vector outer focus halo in Theme.accent (zero Canvas, zero blur)
+    Shape {
+        id: focusHalo
+        anchors.fill: parent
+        z: -1
+        opacity: root.showHalo ? 1.0 : 0.0
+        visible: opacity > 0.01
+        antialiasing: true
+        preferredRendererType: Shape.CurveRenderer
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: root.zoomDuration
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: Theme.alpha(root.haloColor, 0.22)
+            strokeWidth: 7
             startX: root._tlOutX
             startY: 0
             PathLine { x: root._trInX; y: 0 }
@@ -122,23 +161,41 @@ Item {
         visible: !root.ready
     }
 
-    Image {
-        id: artImg
+    // Dedicated image-only source wrapper enabling internal micro-zoom inside the parallelogram mask
+    Item {
+        id: artSource
         anchors.fill: parent
-        source: root.source
-        sourceSize: Qt.size(root.sourceWidth, root.sourceHeight)
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        retainWhileLoading: true
-        cache: true
-        smooth: true
+        clip: true
         visible: false
+        layer.enabled: true
+        layer.smooth: true
+
+        Image {
+            id: artImg
+            anchors.fill: parent
+            source: root.source
+            sourceSize: Qt.size(root.sourceWidth, root.sourceHeight)
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            retainWhileLoading: true
+            cache: true
+            smooth: true
+            transformOrigin: Item.Center
+            scale: root.focused ? 1.0 : 1.06
+
+            Behavior on scale {
+                NumberAnimation {
+                    duration: root.zoomDuration
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
     }
 
     // Static layer.enabled: true guarantees a valid mask texture on Qt 6.11
     Item {
         id: skewMask
-        anchors.fill: artImg
+        anchors.fill: artSource
         visible: false
         layer.enabled: true
         layer.smooth: true
@@ -166,10 +223,10 @@ Item {
         }
     }
 
-    // MultiEffect applied exclusively to artImg
+    // MultiEffect applied exclusively to the image wrapper
     MultiEffect {
-        anchors.fill: artImg
-        source: artImg
+        anchors.fill: artSource
+        source: artSource
         visible: root.useMask
         maskEnabled: true
         maskSource: skewMask
@@ -187,7 +244,7 @@ Item {
 
         Behavior on opacity {
             NumberAnimation {
-                duration: Theme.animScale <= 0.001 ? 0 : Theme.animFast
+                duration: root.zoomDuration
                 easing.type: Easing.OutCubic
             }
         }
