@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import ".."
 import "../ui"
 import "../services"
@@ -56,6 +57,7 @@ PopupSurface {
         }
     }
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property string layoutMode: Prefs.mediaLayout
     readonly property bool isVinyl: root.layoutMode === "vinyl"
     readonly property bool isMini: root.layoutMode === "mini"
@@ -224,6 +226,7 @@ PopupSurface {
                         width: (root.activeTab === "player" && !root.showLyrics) ? 72 : 52
                         height: (root.activeTab === "player" && !root.showLyrics) ? 72 : 52
                         source: MediaService.art
+                        crossfade: true
                         iconSize: (root.activeTab === "player" && !root.showLyrics) ? 26 : 18
                     }
 
@@ -233,6 +236,7 @@ PopupSurface {
                         spacing: 3
 
                         Text {
+                            id: cardTitleTxt
                             width: parent.width
                             text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
                             font.family: Theme.fontFamily
@@ -240,15 +244,34 @@ PopupSurface {
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
+
+                            Behavior on text {
+                                enabled: root.open && root.layoutMode === "card" && !root.reducedMotion
+                                SequentialAnimation {
+                                    NumberAnimation { target: cardTitleTxt; property: "opacity"; to: 0.0; duration: Math.round(75 * Theme.animScale); easing.type: Easing.OutCubic }
+                                    PropertyAction {}
+                                    NumberAnimation { target: cardTitleTxt; property: "opacity"; to: 1.0; duration: Math.round(135 * Theme.animScale); easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
 
                         Text {
+                            id: cardArtistTxt
                             width: parent.width
                             text: MediaService.artist !== "" ? MediaService.artist : (MediaService.hasPlayer ? MediaService.playerLabel : "Pick a track below")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fs(11)
                             color: Theme.subtext
                             elide: Text.ElideRight
+
+                            Behavior on text {
+                                enabled: root.open && root.layoutMode === "card" && !root.reducedMotion
+                                SequentialAnimation {
+                                    NumberAnimation { target: cardArtistTxt; property: "opacity"; to: 0.0; duration: Math.round(75 * Theme.animScale); easing.type: Easing.OutCubic }
+                                    PropertyAction {}
+                                    NumberAnimation { target: cardArtistTxt; property: "opacity"; to: 1.0; duration: Math.round(135 * Theme.animScale); easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
 
                         Row {
@@ -354,6 +377,7 @@ PopupSurface {
                                 borderWidth: 1
                                 borderColor: Theme.alpha("#ffffff", 0.22)
                                 source: MediaService.art
+                                crossfade: true
                                 iconSize: vinylWrap.discSize >= 100 ? 20 : 14
                             }
 
@@ -385,6 +409,7 @@ PopupSurface {
                         }
 
                         Text {
+                            id: vinylTitleTxt
                             width: parent.width
                             text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
                             font.family: Theme.fontFamily
@@ -392,15 +417,34 @@ PopupSurface {
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
+
+                            Behavior on text {
+                                enabled: root.open && root.isVinyl && !root.reducedMotion
+                                SequentialAnimation {
+                                    NumberAnimation { target: vinylTitleTxt; property: "opacity"; to: 0.0; duration: Math.round(75 * Theme.animScale); easing.type: Easing.OutCubic }
+                                    PropertyAction {}
+                                    NumberAnimation { target: vinylTitleTxt; property: "opacity"; to: 1.0; duration: Math.round(135 * Theme.animScale); easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
 
                         Text {
+                            id: vinylArtistTxt
                             width: parent.width
                             text: MediaService.artist !== "" ? MediaService.artist : (MediaService.hasPlayer ? MediaService.playerLabel : "Pick a track below")
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
                             color: Theme.subtext
                             elide: Text.ElideRight
+
+                            Behavior on text {
+                                enabled: root.open && root.isVinyl && !root.reducedMotion
+                                SequentialAnimation {
+                                    NumberAnimation { target: vinylArtistTxt; property: "opacity"; to: 0.0; duration: Math.round(75 * Theme.animScale); easing.type: Easing.OutCubic }
+                                    PropertyAction {}
+                                    NumberAnimation { target: vinylArtistTxt; property: "opacity"; to: 1.0; duration: Math.round(135 * Theme.animScale); easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
 
                         Row {
@@ -426,6 +470,7 @@ PopupSurface {
                         height: 38
                         radius: 8
                         source: MediaService.art
+                        crossfade: true
                         iconSize: 15
                     }
 
@@ -435,6 +480,7 @@ PopupSurface {
                         spacing: 1
 
                         Text {
+                            id: miniTitleTxt
                             width: parent.width
                             text: MediaService.hasPlayer ? MediaService.title : "Nothing playing"
                             font.family: Theme.fontFamily
@@ -442,15 +488,34 @@ PopupSurface {
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
+
+                            Behavior on text {
+                                enabled: root.open && root.isMini && !root.reducedMotion
+                                SequentialAnimation {
+                                    NumberAnimation { target: miniTitleTxt; property: "opacity"; to: 0.0; duration: Math.round(75 * Theme.animScale); easing.type: Easing.OutCubic }
+                                    PropertyAction {}
+                                    NumberAnimation { target: miniTitleTxt; property: "opacity"; to: 1.0; duration: Math.round(135 * Theme.animScale); easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
 
                         Text {
+                            id: miniArtistTxt
                             width: parent.width
                             text: MediaService.artist !== "" ? MediaService.artist : MediaService.playerLabel
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fs(10)
                             color: Theme.subtext
                             elide: Text.ElideRight
+
+                            Behavior on text {
+                                enabled: root.open && root.isMini && !root.reducedMotion
+                                SequentialAnimation {
+                                    NumberAnimation { target: miniArtistTxt; property: "opacity"; to: 0.0; duration: Math.round(75 * Theme.animScale); easing.type: Easing.OutCubic }
+                                    PropertyAction {}
+                                    NumberAnimation { target: miniArtistTxt; property: "opacity"; to: 1.0; duration: Math.round(135 * Theme.animScale); easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
                     }
 
@@ -464,24 +529,44 @@ PopupSurface {
                     }
                 }
 
-                // BAR 1: Music Progress (MM:SS / MM:SS)
+                // BAR 1: Music Progress (MM:SS / MM:SS) with TextMetrics-stabilized width & scrub preview
                 Row {
+                    id: progressRow
                     width: parent.width
                     spacing: 8
 
+                    readonly property int timeColW: Math.max(36, Math.ceil(timeMetrics.advanceWidth) + 2)
+
+                    TextMetrics {
+                        id: timeMetrics
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.fs(11)
+                        font.weight: Font.Bold
+                        text: {
+                            const sample = MediaService.formatTime(Math.max(MediaService.duration, MediaService.position));
+                            return (sample || "00:00").replace(/[1-9]/g, "0");
+                        }
+                    }
+
                     Text {
+                        id: elapsedTxt
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 36
+                        width: progressRow.timeColW
                         text: MediaService.formatTime(seekSlider.effectiveValue)
                         font.family: Theme.fontMono
                         font.pixelSize: Theme.fs(11)
-                        color: Theme.subtext
+                        font.weight: seekSlider.dragging ? Font.Bold : Font.Normal
+                        color: seekSlider.dragging ? Theme.accent : Theme.subtext
+
+                        Behavior on color {
+                            ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
+                        }
                     }
 
                     Slider {
                         id: seekSlider
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 88
+                        width: Math.max(60, parent.width - (progressRow.timeColW * 2 + 16))
                         from: 0
                         to: Math.max(1, MediaService.duration)
                         stepSize: 1
@@ -493,7 +578,7 @@ PopupSurface {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 36
+                        width: progressRow.timeColW
                         horizontalAlignment: Text.AlignRight
                         text: MediaService.durStr
                         font.family: Theme.fontMono
@@ -668,68 +753,115 @@ PopupSurface {
                     }
                 }
 
-                // Scrollable synced / plain lyrics list
-                ListView {
-                    id: lyricsList
+                // Scrollable synced / plain lyrics list with 10% top/bottom alpha fade mask & active glow
+                Item {
+                    id: lyricsViewport
                     visible: LyricsService.status === "found"
                     width: parent.width
                     height: Math.max(100, parent.height - 34)
-                    clip: true
-                    spacing: 6
-                    boundsBehavior: Flickable.StopAtBounds
-                    model: LyricsService.lines
-                    preferredHighlightBegin: Math.round(height * 0.36)
-                    preferredHighlightEnd: Math.round(height * 0.56)
-                    highlightRangeMode: LyricsService.synced ? ListView.ApplyRange : ListView.NoHighlightRange
-                    highlightMoveDuration: Theme.animNormal
-                    currentIndex: LyricsService.synced ? Math.max(0, LyricsService.currentIndex) : -1
 
-                    delegate: Rectangle {
-                        id: lyricRow
-                        required property var modelData
-                        required property int index
+                    Rectangle {
+                        id: lyricsFadeMask
+                        anchors.fill: parent
+                        visible: false
+                        layer.enabled: true
+                        gradient: Gradient {
+                            orientation: Gradient.Vertical
+                            GradientStop { position: 0.0;  color: Qt.rgba(0, 0, 0, 0) }
+                            GradientStop { position: 0.10; color: Qt.rgba(0, 0, 0, 1) }
+                            GradientStop { position: 0.90; color: Qt.rgba(0, 0, 0, 1) }
+                            GradientStop { position: 1.0;  color: Qt.rgba(0, 0, 0, 0) }
+                        }
+                    }
 
-                        readonly property bool isCurrent: LyricsService.synced && index === LyricsService.currentIndex
-                        readonly property bool isPast: LyricsService.synced && LyricsService.currentIndex >= 0 && index < LyricsService.currentIndex
+                    ListView {
+                        id: lyricsList
+                        anchors.fill: parent
+                        topMargin: Math.round(height * 0.08)
+                        bottomMargin: Math.round(height * 0.08)
+                        clip: true
+                        spacing: 6
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: LyricsService.lines
+                        preferredHighlightBegin: Math.round(height * 0.36)
+                        preferredHighlightEnd: Math.round(height * 0.56)
+                        highlightRangeMode: LyricsService.synced ? ListView.ApplyRange : ListView.NoHighlightRange
+                        highlightMoveDuration: Theme.animNormal
+                        currentIndex: LyricsService.synced ? Math.max(0, LyricsService.currentIndex) : -1
 
-                        width: ListView.view.width
-                        height: lyricTxt.implicitHeight + 10
-                        radius: Theme.radiusSm
-                        color: isCurrent ? Theme.accentTint
-                             : (lyricMa.containsMouse && LyricsService.synced ? Theme.bgHover : "transparent")
-
-                        Behavior on color {
-                            ColorAnimation { duration: 150 }
+                        layer.enabled: root.open && root.showLyrics && LyricsService.status === "found"
+                        layer.effect: MultiEffect {
+                            maskEnabled: true
+                            maskSource: lyricsFadeMask
+                            maskThresholdMin: 0.5
+                            maskSpreadAtMin: 1.0
                         }
 
-                        Text {
-                            id: lyricTxt
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            text: modelData.text || ""
-                            wrapMode: Text.WordWrap
-                            font.family: Theme.fontSans
-                            font.pixelSize: lyricRow.isCurrent ? 14 : 12
-                            font.weight: lyricRow.isCurrent ? Font.Bold : Font.Medium
-                            color: lyricRow.isCurrent ? Theme.accent
-                                 : (lyricRow.isPast ? Theme.inkFaint : Theme.text)
+                        delegate: Rectangle {
+                            id: lyricRow
+                            required property var modelData
+                            required property int index
+
+                            readonly property bool isCurrent: LyricsService.synced && index === LyricsService.currentIndex
+                            readonly property bool isPast: LyricsService.synced && LyricsService.currentIndex >= 0 && index < LyricsService.currentIndex
+
+                            width: ListView.view.width
+                            height: lyricTxt.implicitHeight + 10
+                            radius: Theme.radiusSm
+                            color: isCurrent ? Theme.accentTint
+                                 : (lyricMa.containsMouse && LyricsService.synced ? Theme.bgHover : "transparent")
 
                             Behavior on color {
-                                ColorAnimation { duration: 160 }
+                                ColorAnimation { duration: root.reducedMotion ? 0 : 150 }
                             }
-                        }
 
-                        MouseArea {
-                            id: lyricMa
-                            anchors.fill: parent
-                            hoverEnabled: LyricsService.synced && MediaService.canSeek
-                            cursorShape: (LyricsService.synced && MediaService.canSeek) ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: {
-                                if (LyricsService.synced && MediaService.canSeek)
-                                    LyricsService.seekToLine(lyricRow.index);
+                            Text {
+                                id: lyricTxt
+                                property real glowScale: (lyricRow.isCurrent && !root.reducedMotion) ? 1.0 : 0.0
+
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                text: modelData.text || ""
+                                wrapMode: Text.WordWrap
+                                font.family: Theme.fontSans
+                                font.pixelSize: lyricRow.isCurrent ? 14 : 12
+                                font.weight: lyricRow.isCurrent ? Font.Bold : Font.Medium
+                                color: lyricRow.isCurrent ? Theme.accent
+                                     : (lyricRow.isPast ? Theme.inkFaint : Theme.text)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: root.reducedMotion ? 0 : 160 }
+                                }
+                                Behavior on glowScale {
+                                    NumberAnimation {
+                                        duration: root.reducedMotion ? 0 : Theme.animNormal
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+
+                                layer.enabled: lyricTxt.glowScale > 0.01 && root.open && root.showLyrics && !root.reducedMotion
+                                layer.effect: MultiEffect {
+                                    shadowEnabled: true
+                                    shadowColor: Theme.accent
+                                    shadowOpacity: 0.48 * lyricTxt.glowScale
+                                    shadowBlur: 0.55 * lyricTxt.glowScale
+                                    shadowHorizontalOffset: 0
+                                    shadowVerticalOffset: 0
+                                }
+                            }
+
+                            MouseArea {
+                                id: lyricMa
+                                anchors.fill: parent
+                                hoverEnabled: LyricsService.synced && MediaService.canSeek
+                                cursorShape: (LyricsService.synced && MediaService.canSeek) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: {
+                                    if (LyricsService.synced && MediaService.canSeek)
+                                        LyricsService.seekToLine(lyricRow.index);
+                                }
                             }
                         }
                     }

@@ -13,10 +13,12 @@ PopupSurface {
     signal reloadShellRequested()
 
     property bool altHeld: false
+    property int focusedIndex: 0
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
 
     align: "right"
-    panelWidth: 264
-    panelHeight: 298
+    panelWidth: 268
+    panelHeight: 300
     layerNamespace: "arzon-qs-power"
 
     readonly property var actions: [
@@ -41,9 +43,28 @@ PopupSurface {
         }
     }
 
+    function moveFocus(delta) {
+        const n = root.actions.length;
+        if (n <= 0)
+            return;
+        const cur = root.focusedIndex >= 0 ? root.focusedIndex : 0;
+        root.focusedIndex = (cur + delta + n) % n;
+    }
+
+    function executeFocused(withAltModifier) {
+        const n = root.actions.length;
+        if (n <= 0)
+            return;
+        const idx = Math.max(0, Math.min(n - 1, root.focusedIndex));
+        const item = root.actions[idx];
+        const useAlt = (root.altHeld || !!withAltModifier) && item.altId !== "";
+        root.executeAction(useAlt ? item.altId : item.id);
+    }
+
     onOpenChanged: {
         if (root.open) {
             root.altHeld = false;
+            root.focusedIndex = 0;
             focusTimer.restart();
         } else {
             focusTimer.stop();
@@ -78,6 +99,18 @@ PopupSurface {
             } else if (ev.key === Qt.Key_Escape) {
                 root.altHeld = false;
                 root.closeRequested();
+                ev.accepted = true;
+            } else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J
+                || (ev.key === Qt.Key_Tab && !(ev.modifiers & Qt.ShiftModifier))) {
+                root.moveFocus(1);
+                ev.accepted = true;
+            } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K
+                || ev.key === Qt.Key_Backtab
+                || (ev.key === Qt.Key_Tab && (ev.modifiers & Qt.ShiftModifier))) {
+                root.moveFocus(-1);
+                ev.accepted = true;
+            } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
+                root.executeFocused(!!(ev.modifiers & Qt.AltModifier));
                 ev.accepted = true;
             }
         }
@@ -148,6 +181,9 @@ PopupSurface {
                 Rectangle {
                     id: actRow
                     required property var modelData
+                    required property int index
+                    readonly property bool isFocused: actRow.index === root.focusedIndex
+                    readonly property bool isHighlighted: actRow.isFocused || actMa.containsMouse
                     readonly property bool useAlt: root.altHeld && modelData.altId !== ""
                     readonly property string effId: useAlt ? modelData.altId : modelData.id
                     readonly property string effIcon: useAlt ? modelData.altIcon : modelData.icon
@@ -157,33 +193,54 @@ PopupSurface {
 
                     width: parent.width
                     height: 38
-                    radius: Theme.radiusSm
+                    radius: actMa.pressed
+                        ? Math.max(4, Theme.radiusSm - 3)
+                        : (actRow.isFocused ? Math.round(height / 2) : Theme.radiusSm)
                     color: {
                         if (actRow.useAlt)
-                            return actMa.containsMouse ? Theme.alpha(Theme.accent, 0.28) : Theme.accentTint;
-                        if (actMa.containsMouse)
-                            return actRow.effDanger ? Theme.alpha(Theme.error, 0.22) : Theme.bgHover;
+                            return actRow.isHighlighted ? Theme.alpha(Theme.accent, 0.30) : Theme.accentTint;
+                        if (actRow.isHighlighted)
+                            return actRow.effDanger ? Theme.alpha(Theme.error, 0.22) : Theme.accentTint;
                         return Theme.bgTile;
                     }
-                    border.width: 1
+                    border.width: actRow.isFocused ? 2 : 1
                     border.color: {
                         if (actRow.useAlt)
-                            return Theme.accentBorder;
+                            return actRow.isFocused ? Theme.accent : Theme.accentBorder;
+                        if (actRow.isFocused)
+                            return actRow.effDanger ? Theme.error : Theme.accent;
                         if (actMa.containsMouse)
                             return actRow.effDanger ? Theme.error : Theme.accentBorder;
                         return Theme.borderSoft;
                     }
-                    scale: actMa.pressed ? 0.97 : (actMa.containsMouse ? 1.02 : 1.0)
+                    scale: actMa.pressed ? 0.97 : (actRow.isHighlighted ? 1.02 : 1.0)
 
-                    Behavior on color { ColorAnimation { duration: Theme.animFast } }
-                    Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+                    Behavior on radius {
+                        NumberAnimation {
+                            duration: root.reducedMotion ? 0 : Theme.durFastEffects
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
+                    Behavior on border.color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
                     Behavior on scale { Anim { type: Anim.Jiggle } }
+
+                    StateLayer {
+                        id: rowState
+                        autoRipple: false
+                        hovered: actMa.containsMouse
+                        pressed: actMa.pressed
+                        radius: actRow.radius
+                        tint: actRow.effDanger ? Theme.error : Theme.accent
+                        z: 1
+                    }
 
                     Row {
                         anchors.fill: parent
                         anchors.leftMargin: 12
                         anchors.rightMargin: 10
                         spacing: 10
+                        z: 2
 
                         Icon {
                             anchors.verticalCenter: parent.verticalCenter
@@ -202,8 +259,8 @@ PopupSurface {
                                 text: actRow.effLabel
                                 font.family: Theme.fontSans
                                 font.pixelSize: 13
-                                font.weight: Font.DemiBold
-                                color: actRow.useAlt ? Theme.accent : Theme.text
+                                font.weight: actRow.isFocused ? Font.Bold : Font.DemiBold
+                                color: actRow.useAlt ? Theme.accent : (actRow.isFocused && actRow.effDanger ? Theme.error : Theme.text)
                                 elide: Text.ElideRight
                             }
 
@@ -224,6 +281,11 @@ PopupSurface {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        onEntered: root.focusedIndex = actRow.index
+                        onPressed: (mouse) => {
+                            root.focusedIndex = actRow.index;
+                            rowState.triggerRipple(mouse.x, mouse.y);
+                        }
                         onClicked: (mouse) => {
                             const withAlt = root.altHeld || !!(mouse.modifiers & Qt.AltModifier);
                             const targetId = (withAlt && actRow.modelData.altId !== "")
@@ -235,14 +297,14 @@ PopupSurface {
                 }
             }
 
-            // Discreet footer hint for contextual Alt modifier
+            // Discreet footer hint for keyboard navigation & Alt modifier
             Item {
                 width: parent.width
                 height: 18
 
                 Text {
                     anchors.centerIn: parent
-                    text: root.altHeld ? "Alt active · Release for standard actions" : "Hold Alt for BIOS / Reload"
+                    text: root.altHeld ? "Alt active · Release for standard actions" : "↑/↓ select · Enter run · Alt for BIOS/Reload"
                     font.family: Theme.fontSans
                     font.pixelSize: 10
                     font.weight: root.altHeld ? Font.DemiBold : Font.Normal

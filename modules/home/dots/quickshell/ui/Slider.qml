@@ -1,8 +1,10 @@
 import QtQuick
 import ".."
+import "../services"
 
-// Clean Material 3 horizontal slider with dynamic theme palette (zero hardcoded white/black).
-// Emits moved(val) during drag and committed(val) on release; shields against polling jitter while dragging.
+// Material 3 Expressive split-track horizontal slider (pure Rectangles, zero idle cost).
+// Features active track + 4px clean gaps around a vertical pill handle that grows subtly on drag
+// + inactive track + M3 end stop-dot. Preserves warningAbove (150% boost) & full drag/wheel API.
 Item {
     id: root
 
@@ -16,6 +18,7 @@ Item {
     property int trackHeight: 6
     property int thumbSize: 16
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property bool dragging: ma.pressed
     readonly property real effectiveValue: root.dragging ? root._dragVal : root.value
     readonly property real span: Math.max(0.0001, root.to - root.from)
@@ -23,67 +26,109 @@ Item {
     readonly property bool inWarning: root.warningAbove >= 0 && root.effectiveValue > root.warningAbove
     readonly property color activeColor: root.inWarning ? root.warningColor : root.accentColor
 
+    readonly property int handleWidth: 4
+    readonly property int handleGap: 4
+    readonly property int edgePad: 2
+    readonly property int handleRestH: Math.max(16, Math.max(root.thumbSize, root.trackHeight + 10))
+    readonly property int handleDragH: root.handleRestH + 4
+    readonly property real trackSpan: Math.max(1, root.width - root.handleWidth - root.edgePad * 2)
+    readonly property real handleX: root.edgePad + root.fraction * root.trackSpan
+
     property real _dragVal: 0
 
     signal moved(real newValue)
     signal committed(real newValue)
 
     implicitWidth: 200
-    implicitHeight: Math.max(24, root.thumbSize + 8)
+    implicitHeight: Math.max(24, root.handleDragH + 4)
     opacity: root.enabled ? 1.0 : 0.45
 
     function valueForX(px) {
-        const usable = Math.max(1, root.width - root.thumbSize);
-        const clampedX = Math.max(0, Math.min(usable, px - root.thumbSize / 2));
+        const minX = root.edgePad + root.handleWidth * 0.5;
+        const usable = Math.max(1, root.trackSpan);
+        const clampedX = Math.max(0, Math.min(usable, px - minX));
         let raw = root.from + (clampedX / usable) * root.span;
         if (root.stepSize > 0)
             raw = Math.round(raw / root.stepSize) * root.stepSize;
         return Math.max(root.from, Math.min(root.to, raw));
     }
 
-    // Background track
+    // Active track (left of handle with 4px gap)
     Rectangle {
-        id: track
+        id: activeTrack
         anchors.verticalCenter: parent.verticalCenter
-        x: Math.round(root.thumbSize / 2)
-        width: Math.max(1, root.width - root.thumbSize)
+        x: 0
+        width: Math.max(0, Math.round(root.handleX - root.handleGap))
         height: root.trackHeight
-        radius: Math.round(root.trackHeight / 2)
-        color: Theme.bgTrack
+        topLeftRadius: Math.round(height / 2)
+        bottomLeftRadius: Math.round(height / 2)
+        topRightRadius: 2
+        bottomRightRadius: 2
+        color: root.activeColor
+        visible: width > 1
 
-        // Filled active portion
-        Rectangle {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: Math.max(0, Math.min(parent.width, Math.round(parent.width * root.fraction)))
-            radius: parent.radius
-            color: root.activeColor
-
-            Behavior on color {
-                ColorAnimation { duration: 140 }
-            }
+        Behavior on color {
+            ColorAnimation { duration: root.reducedMotion ? 0 : 140 }
         }
     }
 
-    // Circular thumb colored from dynamic palette
+    // Inactive track (right of handle with 4px gap)
     Rectangle {
-        id: thumb
+        id: inactiveTrack
         anchors.verticalCenter: parent.verticalCenter
-        x: Math.round(root.fraction * Math.max(0, root.width - root.thumbSize))
-        width: root.thumbSize
-        height: root.thumbSize
-        radius: Math.round(root.thumbSize / 2)
-        color: root.activeColor
-        border.width: 2
-        border.color: Theme.surfaceContainer
-        scale: ma.pressed ? 1.16 : (ma.containsMouse ? 1.08 : 1.0)
+        x: Math.round(root.handleX + root.handleWidth + root.handleGap)
+        width: Math.max(0, Math.round(root.width - x))
+        height: root.trackHeight
+        topLeftRadius: 2
+        bottomLeftRadius: 2
+        topRightRadius: Math.round(height / 2)
+        bottomRightRadius: Math.round(height / 2)
+        color: Theme.bgTrack
+        visible: width > 1
+        opacity: Math.min(1.0, width / 10.0)
+    }
 
-        Behavior on scale {
-            NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+    // Material 3 end stop-dot
+    Rectangle {
+        anchors.right: parent.right
+        anchors.rightMargin: Math.max(2, Math.round((root.trackHeight - 4) / 2) + 1)
+        anchors.verticalCenter: parent.verticalCenter
+        width: 4
+        height: 4
+        radius: 2
+        color: root.activeColor
+        opacity: inactiveTrack.width > 12 ? 0.85 : 0.0
+        visible: opacity > 0.01
+
+        Behavior on opacity {
+            NumberAnimation { duration: root.reducedMotion ? 0 : 120; easing.type: Easing.OutCubic }
         }
         Behavior on color {
-            ColorAnimation { duration: 140 }
+            ColorAnimation { duration: root.reducedMotion ? 0 : 140 }
+        }
+    }
+
+    // Thin vertical pill handle (grows smoothly on hover/drag)
+    Rectangle {
+        id: handle
+        anchors.verticalCenter: parent.verticalCenter
+        x: Math.round(root.handleX)
+        width: root.handleWidth
+        implicitHeight: ma.pressed
+            ? root.handleDragH
+            : (ma.containsMouse ? (root.handleRestH + 2) : root.handleRestH)
+        height: implicitHeight
+        radius: 2
+        color: root.activeColor
+
+        Behavior on implicitHeight {
+            NumberAnimation {
+                duration: root.reducedMotion ? 0 : Theme.durFastEffects
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on color {
+            ColorAnimation { duration: root.reducedMotion ? 0 : 140 }
         }
     }
 
