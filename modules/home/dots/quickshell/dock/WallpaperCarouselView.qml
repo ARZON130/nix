@@ -14,25 +14,23 @@ Item {
     property bool active: true
     property string query: ""
     property bool favoritesOnly: false
+    property int colorFilter: -1
+    property string orientFilter: "all"
+    property string sortMode: Prefs.wallpaperSortMode
     property string viewMode: Prefs.wallpaperViewMode
     property int selectedIndex: 0
     readonly property bool slicesMode: Prefs.wallpaperCarouselStyle !== "cards"
 
     signal applied(string path)
 
-    readonly property var filteredWallpapers: {
-        const list = WallpaperService.wallpapers || [];
-        const favs = Prefs.favoriteWallpapers || [];
-        const q = root.query.trim().toLowerCase();
-        return list.filter((w) => {
-            if (!w) return false;
-            if (root.favoritesOnly && favs.indexOf(w.path) === -1)
-                return false;
-            if (q && String(w.name || "").toLowerCase().indexOf(q) === -1)
-                return false;
-            return true;
-        });
-    }
+    readonly property var filteredWallpapers: WallpaperService.filterAndSort(WallpaperService.wallpapers, {
+        query: root.query,
+        favoritesOnly: root.favoritesOnly,
+        favorites: Prefs.favoriteWallpapers,
+        colorFilter: root.colorFilter,
+        orientFilter: root.orientFilter,
+        sortMode: root.sortMode
+    })
 
     readonly property int gridCols: Math.max(3, Math.floor(Math.max(1, root.width) / 228))
     readonly property int rowStep: root.viewMode === "grid" ? root.gridCols : 1
@@ -40,8 +38,25 @@ Item {
         ? root.filteredWallpapers[Math.max(0, Math.min(root.filteredWallpapers.length - 1, root.selectedIndex))]
         : null
 
+    function _resetSelectionAndCenter() {
+        root.selectedIndex = 0;
+        Qt.callLater(function() {
+            if (root.filteredWallpapers.length <= 0)
+                return;
+            if (root.viewMode === "carousel")
+                root.centerCarousel(0);
+            else if (root.viewMode === "grid")
+                gridView.positionViewAtIndex(0, GridView.Contain);
+            else
+                listView.positionViewAtIndex(0, ListView.Contain);
+        });
+    }
+
     onQueryChanged: root.selectedIndex = 0
-    onFavoritesOnlyChanged: root.selectedIndex = 0
+    onFavoritesOnlyChanged: root._resetSelectionAndCenter()
+    onColorFilterChanged: root._resetSelectionAndCenter()
+    onOrientFilterChanged: root._resetSelectionAndCenter()
+    onSortModeChanged: root._resetSelectionAndCenter()
     onFilteredWallpapersChanged: {
         if (root.filteredWallpapers.length <= 0)
             root.selectedIndex = 0;
@@ -130,8 +145,10 @@ Item {
         text: WallpaperService.scanning
             ? "Scanning wallpapers..."
             : (root.favoritesOnly
-                ? "No favorite wallpapers yet · click ★ or press F to favorite"
-                : ("No wallpapers found in " + Prefs.wallpaperDir))
+                ? "No favorite wallpapers match · click ★ or press F to favorite"
+                : ((root.colorFilter !== -1 || root.orientFilter !== "all")
+                    ? "No wallpapers match active color/shape filters"
+                    : ("No wallpapers found in " + Prefs.wallpaperDir)))
         font.family: Theme.fontFamily
         font.pixelSize: 13
         color: Theme.subtext

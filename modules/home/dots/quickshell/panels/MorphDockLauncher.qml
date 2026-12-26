@@ -37,27 +37,24 @@ PanelWindow {
     // Unified Wallpaper Picker state
     property string wpQuery: ""
     property bool wpFavoritesOnly: false
+    property int wpColorFilter: -1
+    property string wpOrientFilter: "all"
     property int wpSelectedIndex: 0
     readonly property string wpViewMode: Prefs.wallpaperViewMode === "grid" ? "grid" : "carousel"
     readonly property bool wpSlicesMode: Prefs.wallpaperCarouselStyle !== "cards"
-    readonly property var wpFiltered: {
-        const list = WallpaperService.wallpapers || [];
-        const favs = Prefs.favoriteWallpapers || [];
-        const q = root.wpQuery.trim().toLowerCase();
-        return list.filter((w) => {
-            if (!w) return false;
-            if (root.wpFavoritesOnly && favs.indexOf(w.path) === -1)
-                return false;
-            if (q && String(w.name || "").toLowerCase().indexOf(q) === -1)
-                return false;
-            return true;
-        });
-    }
+    readonly property var wpFiltered: WallpaperService.filterAndSort(WallpaperService.wallpapers, {
+        query: root.wpQuery,
+        favoritesOnly: root.wpFavoritesOnly,
+        favorites: Prefs.favoriteWallpapers,
+        colorFilter: root.wpColorFilter,
+        orientFilter: root.wpOrientFilter,
+        sortMode: Prefs.wallpaperSortMode
+    })
     readonly property var wpCurrentItem: (root.wpFiltered.length > 0)
         ? root.wpFiltered[Math.max(0, Math.min(root.wpFiltered.length - 1, root.wpSelectedIndex))]
         : null
 
-    onWpFavoritesOnlyChanged: {
+    function _resetWpSelectionAndCenter() {
         root.wpSelectedIndex = 0;
         Qt.callLater(function() {
             if (root.wpFiltered.length > 0) {
@@ -68,6 +65,10 @@ PanelWindow {
             }
         });
     }
+
+    onWpFavoritesOnlyChanged: root._resetWpSelectionAndCenter()
+    onWpColorFilterChanged: root._resetWpSelectionAndCenter()
+    onWpOrientFilterChanged: root._resetWpSelectionAndCenter()
 
     onWpSlicesModeChanged: {
         if (root.wallpaperActive && root.wpViewMode === "carousel") {
@@ -144,8 +145,8 @@ PanelWindow {
     readonly property int expandedH: Math.min(540, Math.max(360, root.viewH - Prefs.barHeight - 52))
     readonly property int wallpaperW: Math.min(1020, Math.max(740, root.viewW - 48))
     readonly property int wallpaperH: root.wpViewMode === "grid"
-        ? Math.min(368, Math.max(332, Math.round(root.viewH * 0.34)))
-        : Math.min(338, Math.max(314, Math.round(root.viewH * 0.31)))
+        ? Math.min(390, Math.max(356, Math.round(root.viewH * 0.36)))
+        : Math.min(360, Math.max(336, Math.round(root.viewH * 0.33)))
     readonly property int targetCardW: root.wallpaperActive ? root.wallpaperW : (root.launcherActive ? root.expandedW : root.collapsedW)
     readonly property int targetCardH: root.wallpaperActive ? root.wallpaperH : (root.launcherActive ? root.expandedH : root.collapsedH)
     property int _lastFilterIdx: 0
@@ -628,6 +629,10 @@ PanelWindow {
             } else if (!root.expanded) {
                 root.dockRevealed = dockHoverHandler.hovered || peekEdgeHover.hovered;
             }
+        }
+        function onWallpaperSortModeChanged() {
+            if (root.wallpaperActive)
+                root._resetWpSelectionAndCenter();
         }
     }
 
@@ -1941,7 +1946,7 @@ PanelWindow {
                         }
                     }
 
-                    // Right Preview Stage (Carousel & Grid)
+                    // Right Preview Stage (Compact Color/Sort Filter Bar + Carousel & Grid)
                     Item {
                         id: wpPreviewStage
                         anchors.left: wpLeftRail.right
@@ -1951,26 +1956,58 @@ PanelWindow {
                         anchors.bottom: parent.bottom
                         clip: true
 
-                        Text {
-                            visible: root.wpFiltered.length === 0
-                            anchors.centerIn: parent
-                            text: WallpaperService.scanning
-                                ? "Scanning wallpapers..."
-                                : (root.wpFavoritesOnly
-                                    ? "No favorite wallpapers yet · click ★ or press F to favorite"
-                                    : ("No wallpapers found in " + Prefs.wallpaperDir))
-                            font.family: Theme.fontSans
-                            font.pixelSize: 12
-                            color: Theme.subtext
+                        WallpaperFilterBar {
+                            id: wpFilterBar
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            colorFilter: root.wpColorFilter
+                            orientFilter: root.wpOrientFilter
+                            sortMode: Prefs.wallpaperSortMode
+                            onColorSelected: (bucket) => {
+                                root.wpColorFilter = bucket;
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onOrientCycled: {
+                                root.wpOrientFilter = WallpaperService.cycleOrientMode(root.wpOrientFilter);
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onSortCycled: (delta) => {
+                                Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, delta));
+                                wpSearchInput.forceActiveFocus();
+                            }
                         }
 
-                        // MODE 1: CENTERED FLUID CAROUSEL + METADATA FOOTER
                         Item {
-                            id: carouselPane
-                            anchors.fill: parent
-                            opacity: (root.wpViewMode === "carousel" && root.wpFiltered.length > 0) ? 1.0 : 0.0
-                            visible: opacity > 0.01
-                            enabled: root.wpViewMode === "carousel"
+                            id: wpStageContent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: wpFilterBar.bottom
+                            anchors.topMargin: 6
+                            anchors.bottom: parent.bottom
+
+                            Text {
+                                visible: root.wpFiltered.length === 0
+                                anchors.centerIn: parent
+                                text: WallpaperService.scanning
+                                    ? "Scanning wallpapers..."
+                                    : (root.wpFavoritesOnly
+                                        ? "No favorite wallpapers match · click ★ or press F to favorite"
+                                        : ((root.wpColorFilter !== -1 || root.wpOrientFilter !== "all")
+                                            ? "No wallpapers match active color/shape filters"
+                                            : ("No wallpapers found in " + Prefs.wallpaperDir)))
+                                font.family: Theme.fontSans
+                                font.pixelSize: 12
+                                color: Theme.subtext
+                            }
+
+                            // MODE 1: CENTERED FLUID CAROUSEL + METADATA FOOTER
+                            Item {
+                                id: carouselPane
+                                anchors.fill: parent
+                                opacity: (root.wpViewMode === "carousel" && root.wpFiltered.length > 0) ? 1.0 : 0.0
+                                visible: opacity > 0.01
+                                enabled: root.wpViewMode === "carousel"
 
                             Behavior on opacity { Anim { type: Anim.FastEffects } }
 
@@ -2364,6 +2401,7 @@ PanelWindow {
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -2441,6 +2479,18 @@ PanelWindow {
                                 } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
                                     root.applySelectedWallpaper();
                                     ev.accepted = true;
+                                } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Left) {
+                                    root.wpColorFilter = WallpaperService.cycleColorFilter(root.wpColorFilter, -1);
+                                    ev.accepted = true;
+                                } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Right) {
+                                    root.wpColorFilter = WallpaperService.cycleColorFilter(root.wpColorFilter, 1);
+                                    ev.accepted = true;
+                                } else if ((ev.modifiers & Qt.AltModifier) && ev.key === Qt.Key_Left) {
+                                    Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, -1));
+                                    ev.accepted = true;
+                                } else if ((ev.modifiers & Qt.AltModifier) && ev.key === Qt.Key_Right) {
+                                    Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, 1));
+                                    ev.accepted = true;
                                 } else if (ev.key === Qt.Key_Left || (emptyQuery && ev.key === Qt.Key_H)) {
                                     root.moveWpSelection(-1);
                                     ev.accepted = true;
@@ -2472,7 +2522,7 @@ PanelWindow {
                                 visible: wpSearchInput.text === ""
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width
-                                text: "Filter wallpapers... (←/→ or h/l · f fav · r refresh · Enter apply)"
+                                text: "Filter wallpapers... (←/→ · Shift+←/→ color · Alt+←/→ sort · f fav)"
                                 font.family: Theme.fontSans
                                 font.pixelSize: 12
                                 color: Theme.inkFaint

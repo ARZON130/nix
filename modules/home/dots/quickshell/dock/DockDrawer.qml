@@ -18,10 +18,12 @@ PanelWindow {
     property bool _shown: false
     property bool _revealed: false
     property bool favoritesOnly: false
+    property int colorFilter: -1
+    property string orientFilter: "all"
 
     readonly property string viewMode: Prefs.wallpaperViewMode
     readonly property int targetWidth: root.viewMode === "list" ? 740 : (root.viewMode === "grid" ? 960 : 940)
-    readonly property int targetHeight: root.viewMode === "carousel" ? 276 : (root.viewMode === "grid" ? 524 : 412)
+    readonly property int targetHeight: root.viewMode === "carousel" ? 310 : (root.viewMode === "grid" ? 558 : 446)
     readonly property int shadowPad: 12
 
     readonly property var modeModel: [
@@ -211,7 +213,7 @@ PanelWindow {
             Column {
                 anchors.fill: parent
                 anchors.margins: 14
-                spacing: 12
+                spacing: 8
 
                 // Top bar: Wallpapers title + Dynamic-width mode pills + Search + Refresh/Close
                 Item {
@@ -443,6 +445,18 @@ PanelWindow {
                                     } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) {
                                         wpView.applySelected();
                                         ev.accepted = true;
+                                    } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Left) {
+                                        root.colorFilter = WallpaperService.cycleColorFilter(root.colorFilter, -1);
+                                        ev.accepted = true;
+                                    } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Right) {
+                                        root.colorFilter = WallpaperService.cycleColorFilter(root.colorFilter, 1);
+                                        ev.accepted = true;
+                                    } else if ((ev.modifiers & Qt.AltModifier) && ev.key === Qt.Key_Left) {
+                                        Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, -1));
+                                        ev.accepted = true;
+                                    } else if ((ev.modifiers & Qt.AltModifier) && ev.key === Qt.Key_Right) {
+                                        Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, 1));
+                                        ev.accepted = true;
                                     } else if (ev.key === Qt.Key_Left || (emptyQuery && ev.key === Qt.Key_H)) {
                                         wpView.moveSelection(-1);
                                         ev.accepted = true;
@@ -472,7 +486,7 @@ PanelWindow {
 
                                 Text {
                                     visible: searchInput.text === ""
-                                    text: "Filter wallpapers... (←/→ or h/l · f fav · r refresh · Enter apply)"
+                                    text: "Filter wallpapers... (←/→ · Shift+←/→ color · Alt+←/→ sort · f fav)"
                                     font.family: Theme.fontSans
                                     font.pixelSize: 12
                                     color: Theme.subtext
@@ -484,14 +498,37 @@ PanelWindow {
                     }
                 }
 
+                // Compact Color Swatches (13 HSL + Mono) + Orientation & Sort Strip
+                WallpaperFilterBar {
+                    width: parent.width
+                    colorFilter: root.colorFilter
+                    orientFilter: root.orientFilter
+                    sortMode: Prefs.wallpaperSortMode
+                    onColorSelected: (bucket) => {
+                        root.colorFilter = bucket;
+                        searchInput.forceActiveFocus();
+                    }
+                    onOrientCycled: {
+                        root.orientFilter = WallpaperService.cycleOrientMode(root.orientFilter);
+                        searchInput.forceActiveFocus();
+                    }
+                    onSortCycled: (delta) => {
+                        Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, delta));
+                        searchInput.forceActiveFocus();
+                    }
+                }
+
                 // Wallpaper View Container (Carousel | Grid | List)
                 WallpaperCarouselView {
                     id: wpView
                     width: parent.width
-                    height: Math.max(120, parent.height - 48)
+                    height: Math.max(120, parent.height - 78)
                     active: root._shown
                     query: searchInput.text
                     favoritesOnly: root.favoritesOnly
+                    colorFilter: root.colorFilter
+                    orientFilter: root.orientFilter
+                    sortMode: Prefs.wallpaperSortMode
                     viewMode: Prefs.wallpaperViewMode
                     onApplied: root.closeRequested()
                 }
