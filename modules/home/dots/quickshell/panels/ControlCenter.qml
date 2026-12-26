@@ -329,17 +329,26 @@ PopupSurface {
     }
     layerNamespace: "arzon-qs-cc"
 
-    onOpenChanged: {
-        HardwareService.ccOpen = root.open;
-        NetworkService.activeOpen = root.open && (root.page === "network");
-        BluetoothService.activeOpen = root.open && (root.page === "bluetooth");
-        KdeConnectService.activeOpen = root.open && (root.page === "kdeconnect");
-        TailscaleService.activeOpen = root.open;
-        AudioService.ccOpen = root.open;
-        MediaService.panelOpen = root.open;
-        if (!root.open)
+    function _syncServiceFlags(isOpen) {
+        HardwareService.ccOpen = isOpen;
+        NetworkService.activeOpen = isOpen && (root.page === "network");
+        BluetoothService.activeOpen = isOpen && (root.page === "bluetooth");
+        KdeConnectService.activeOpen = isOpen && (root.page === "kdeconnect");
+        TailscaleService.activeOpen = isOpen;
+        AudioService.ccOpen = isOpen;
+        MediaService.panelOpen = isOpen;
+        if (!isOpen)
             root.wifiPromptSsid = "";
     }
+
+    Component.onCompleted: {
+        if (root.open)
+            root._syncServiceFlags(true);
+    }
+
+    Component.onDestruction: root._syncServiceFlags(false)
+
+    onOpenChanged: root._syncServiceFlags(root.open)
 
     onMorphVisibleChanged: {
         if (!root.morphVisible && !root.open)

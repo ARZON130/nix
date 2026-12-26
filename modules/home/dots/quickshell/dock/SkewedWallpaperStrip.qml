@@ -406,7 +406,7 @@ Item {
             }
 
             Rectangle {
-                visible: stripFooter.showActiveBadge
+                visible: stripFooter.showActiveBadge && root.activeBadgeText !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 height: 20
                 width: Math.round(stripActBadge.implicitWidth) + 14

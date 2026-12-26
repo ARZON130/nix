@@ -15,6 +15,15 @@ PopupSurface {
     panelHeight: Math.max(220, Math.min(root.maxPanelHeight, Math.round(root.topSectionHeight + scrollCol.implicitHeight + 28)))
     layerNamespace: "arzon-qs-audio"
 
+    Component.onCompleted: {
+        if (root.open) {
+            AudioService.mixerOpen = true;
+            AudioService.refresh();
+        }
+    }
+
+    Component.onDestruction: AudioService.mixerOpen = false
+
     onOpenChanged: {
         AudioService.mixerOpen = root.open;
         if (root.open)

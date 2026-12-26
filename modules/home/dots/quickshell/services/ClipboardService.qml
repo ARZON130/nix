@@ -13,6 +13,7 @@ Singleton {
     id: root
 
     readonly property string thumbDir: "/tmp/arzon-clip-thumbs"
+    readonly property int maxCachedThumbs: 24
 
     property var entries: []          // [{ raw, id, preview, isImage, imgWidth, imgHeight, format, pinned, pinnedOnly, pinKey }]
     property bool loading: false
@@ -23,6 +24,7 @@ Singleton {
     property var _decodingIds: ({})
     property var _decodeQueue: []
     property var _currentDecode: null
+    property var _thumbOrder: []      // LRU list [{ id, path }] capped at maxCachedThumbs
     property var _rawCache: []        // Latest parsed cliphist list (without synthetic pins)
 
     function _makePinKey(id, preview, isImage) {
@@ -167,6 +169,7 @@ Singleton {
     }
 
     function refresh() {
+        thumbCleanupTimer.stop();
         if (listProc.running)
             return;
         root.loading = true;
@@ -317,12 +320,38 @@ Singleton {
         }
     }
 
-    function wipe() {
+    function scheduleThumbCleanup() {
+        if (Object.keys(root.thumbMap).length > 0 || root._decodeQueue.length > 0 || root._thumbOrder.length > 0)
+            thumbCleanupTimer.restart();
+    }
+
+    function cancelThumbCleanup() {
+        thumbCleanupTimer.stop();
+    }
+
+    function clearTransientThumbs() {
+        thumbCleanupTimer.stop();
         root._decodeQueue = [];
         root._currentDecode = null;
         if (thumbProc.running)
             thumbProc.running = false;
         root._decodingIds = ({});
+        root._thumbOrder = [];
+        if (Object.keys(root.thumbMap).length > 0) {
+            root.thumbMap = ({});
+            root._rev += 1;
+        }
+        Quickshell.execDetached(["rm", "-rf", "--", root.thumbDir]);
+    }
+
+    function wipe() {
+        thumbCleanupTimer.stop();
+        root._decodeQueue = [];
+        root._currentDecode = null;
+        if (thumbProc.running)
+            thumbProc.running = false;
+        root._decodingIds = ({});
+        root._thumbOrder = [];
         root.thumbMap = ({});
         root._rawCache = [];
         Prefs.clearPinnedClipboard();
@@ -397,6 +426,18 @@ Singleton {
                     for (const tk in root.thumbMap)
                         nextMap[tk] = root.thumbMap[tk];
                     nextMap[job.id] = "file://" + job.outPath;
+
+                    // Enforce strict tmpfs cap (maxCachedThumbs) by evicting oldest decoded files
+                    const order = root._thumbOrder.filter((o) => o && o.id !== job.id);
+                    order.push({ id: job.id, path: job.outPath });
+                    while (order.length > root.maxCachedThumbs) {
+                        const evicted = order.shift();
+                        if (evicted) {
+                            delete nextMap[evicted.id];
+                            Quickshell.execDetached(["rm", "-f", "--", evicted.path]);
+                        }
+                    }
+                    root._thumbOrder = order;
                     root.thumbMap = nextMap;
                     root._rev += 1;
                 }
@@ -415,7 +456,15 @@ Singleton {
         onExited: root.refresh()
     }
 
+    Timer {
+        id: thumbCleanupTimer
+        interval: 5000
+        repeat: false
+        onTriggered: root.clearTransientThumbs()
+    }
+
     Component.onDestruction: {
+        thumbCleanupTimer.stop();
         root._decodeQueue = [];
         if (listProc.running) listProc.running = false;
         if (thumbProc.running) thumbProc.running = false;

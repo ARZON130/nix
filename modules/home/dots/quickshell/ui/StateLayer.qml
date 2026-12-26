@@ -3,10 +3,9 @@ import QtQuick.Shapes
 import ".."
 import "../services"
 
-// Material 3 Expressive hover/press state overlay with GPU radial ripple (QtQuick.Shapes).
-// Zero idle cost: Shape stays invisible (visible: opacity > 0.001) when idle and disabled
-// automatically under reduced motion or Game Mode. Preserves full compatibility with
-// sibling MouseAreas (enabled: false) and individual corner radii.
+// Material 3 Expressive hover/press state overlay with lazy-loaded GPU radial ripple (QtQuick.Shapes).
+// Zero idle RAM/VRAM/CPU cost: the CurveRenderer Shape is only instantiated while a ripple is actively
+// animating and torn down immediately once rippleOpacity reaches 0. Disabled under reduced motion or Game Mode.
 Item {
     id: layer
 
@@ -25,6 +24,8 @@ Item {
     property real pressY: height * 0.5
     property real circleRadius: 1.0
     property real endRadius: 1.0
+    property real rippleOpacity: 0.0
+    property bool _rippleActive: false
 
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
 
@@ -58,8 +59,18 @@ Item {
         fadeAnim.stop();
         rippleAnim.stop();
         layer.circleRadius = 1.0;
-        circle.opacity = 0.16;
+        layer.rippleOpacity = 0.16;
+        layer._rippleActive = true;
         rippleAnim.restart();
+    }
+
+    onReducedMotionChanged: {
+        if (layer.reducedMotion) {
+            rippleAnim.stop();
+            fadeAnim.stop();
+            layer.rippleOpacity = 0.0;
+            layer._rippleActive = false;
+        }
     }
 
     onPressedChanged: {
@@ -67,7 +78,7 @@ Item {
             if (layer.autoRipple)
                 layer.triggerRipple(layer.width * 0.5, layer.height * 0.5);
         } else {
-            if (!rippleAnim.running && circle.opacity > 0.001)
+            if (!rippleAnim.running && layer.rippleOpacity > 0.001)
                 fadeAnim.restart();
         }
     }
@@ -82,17 +93,21 @@ Item {
         easing.type: Easing.OutCubic
         alwaysRunToEnd: true
         onFinished: {
-            if (!layer.pressed && circle.opacity > 0.001)
+            if (!layer.pressed && layer.rippleOpacity > 0.001)
                 fadeAnim.restart();
         }
     }
 
     Anim {
         id: fadeAnim
-        target: circle
-        property: "opacity"
+        target: layer
+        property: "rippleOpacity"
         to: 0.0
         type: Anim.FastEffects
+        onFinished: {
+            if (!rippleAnim.running && layer.rippleOpacity <= 0.001)
+                layer._rippleActive = false;
+        }
     }
 
     // Subtle M3 hover / fallback press tint layer
@@ -117,87 +132,98 @@ Item {
         }
     }
 
-    // GPU radial ripple clipped directly to rounded-corner geometry (no MultiEffect)
-    Shape {
-        id: circle
+    // Lazy-loaded GPU radial ripple: zero CurveRenderer nodes allocated while idle
+    Loader {
+        id: rippleLoader
         anchors.fill: parent
-        enabled: false
-        opacity: 0.0
-        visible: opacity > 0.001 && layer.width > 1 && layer.height > 1
-        preferredRendererType: Shape.CurveRenderer
+        active: layer._rippleActive && !layer.reducedMotion && layer.width > 1 && layer.height > 1
+        sourceComponent: rippleShapeComp
+    }
 
-        readonly property real tl: layer._clampCorner(layer.topLeftRadius)
-        readonly property real tr: layer._clampCorner(layer.topRightRadius)
-        readonly property real br: layer._clampCorner(layer.bottomRightRadius)
-        readonly property real bl: layer._clampCorner(layer.bottomLeftRadius)
+    Component {
+        id: rippleShapeComp
 
-        ShapePath {
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: layer.tint
-            fillGradient: RadialGradient {
-                centerX: layer.pressX
-                centerY: layer.pressY
-                centerRadius: Math.max(1.0, layer.circleRadius)
-                focalX: layer.pressX
-                focalY: layer.pressY
+        Shape {
+            id: circle
+            anchors.fill: parent
+            enabled: false
+            opacity: layer.rippleOpacity
+            visible: opacity > 0.001
+            preferredRendererType: Shape.CurveRenderer
 
-                GradientStop {
-                    position: 0.0
-                    color: Theme.alpha(layer.tint, 1.0)
+            readonly property real tl: layer._clampCorner(layer.topLeftRadius)
+            readonly property real tr: layer._clampCorner(layer.topRightRadius)
+            readonly property real br: layer._clampCorner(layer.bottomRightRadius)
+            readonly property real bl: layer._clampCorner(layer.bottomLeftRadius)
+
+            ShapePath {
+                strokeWidth: 0
+                strokeColor: "transparent"
+                fillColor: layer.tint
+                fillGradient: RadialGradient {
+                    centerX: layer.pressX
+                    centerY: layer.pressY
+                    centerRadius: Math.max(1.0, layer.circleRadius)
+                    focalX: layer.pressX
+                    focalY: layer.pressY
+
+                    GradientStop {
+                        position: 0.0
+                        color: Theme.alpha(layer.tint, 1.0)
+                    }
+                    GradientStop {
+                        position: Math.max(0.01, Math.min(0.99, 1.0 - 0.22 * layer.endRadius / Math.max(1.0, layer.circleRadius)))
+                        color: Theme.alpha(layer.tint, 1.0)
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: Theme.alpha(layer.tint, Math.max(0.0, Math.min(1.0, (layer.circleRadius / Math.max(1.0, layer.endRadius) - 0.88) / 0.12)))
+                    }
                 }
-                GradientStop {
-                    position: Math.max(0.01, Math.min(0.99, 1.0 - 0.22 * layer.endRadius / Math.max(1.0, layer.circleRadius)))
-                    color: Theme.alpha(layer.tint, 1.0)
-                }
-                GradientStop {
-                    position: 1.0
-                    color: Theme.alpha(layer.tint, Math.max(0.0, Math.min(1.0, (layer.circleRadius / Math.max(1.0, layer.endRadius) - 0.88) / 0.12)))
-                }
-            }
 
-            startX: circle.tl
-            startY: 0
+                startX: circle.tl
+                startY: 0
 
-            PathLine {
-                x: Math.max(circle.tl, layer.width - circle.tr)
-                y: 0
-            }
-            PathArc {
-                relativeX: circle.tr
-                relativeY: circle.tr
-                radiusX: circle.tr
-                radiusY: circle.tr
-            }
-            PathLine {
-                x: layer.width
-                y: Math.max(circle.tr, layer.height - circle.br)
-            }
-            PathArc {
-                relativeX: -circle.br
-                relativeY: circle.br
-                radiusX: circle.br
-                radiusY: circle.br
-            }
-            PathLine {
-                x: circle.bl
-                y: layer.height
-            }
-            PathArc {
-                relativeX: -circle.bl
-                relativeY: -circle.bl
-                radiusX: circle.bl
-                radiusY: circle.bl
-            }
-            PathLine {
-                x: 0
-                y: circle.tl
-            }
-            PathArc {
-                x: circle.tl
-                y: 0
-                radiusX: circle.tl
-                radiusY: circle.tl
+                PathLine {
+                    x: Math.max(circle.tl, layer.width - circle.tr)
+                    y: 0
+                }
+                PathArc {
+                    relativeX: circle.tr
+                    relativeY: circle.tr
+                    radiusX: circle.tr
+                    radiusY: circle.tr
+                }
+                PathLine {
+                    x: layer.width
+                    y: Math.max(circle.tr, layer.height - circle.br)
+                }
+                PathArc {
+                    relativeX: -circle.br
+                    relativeY: circle.br
+                    radiusX: circle.br
+                    radiusY: circle.br
+                }
+                PathLine {
+                    x: circle.bl
+                    y: layer.height
+                }
+                PathArc {
+                    relativeX: -circle.bl
+                    relativeY: -circle.bl
+                    radiusX: circle.bl
+                    radiusY: circle.bl
+                }
+                PathLine {
+                    x: 0
+                    y: circle.tl
+                }
+                PathArc {
+                    x: circle.tl
+                    y: 0
+                    radiusX: circle.tl
+                    radiusY: circle.tl
+                }
             }
         }
     }

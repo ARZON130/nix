@@ -150,6 +150,19 @@ PopupSurface {
         value: root.open && root.showLyrics
     }
 
+    Component.onCompleted: {
+        if (root.open) {
+            MediaService.panelOpen = true;
+            if (MediaService.libraryItems.length === 0)
+                MediaService.refreshLibrary();
+        }
+    }
+
+    Component.onDestruction: {
+        MediaService.panelOpen = false;
+        LyricsService.active = false;
+    }
+
     onOpenChanged: {
         MediaService.panelOpen = root.open;
         if (root.open && MediaService.libraryItems.length === 0)

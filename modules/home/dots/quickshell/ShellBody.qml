@@ -31,6 +31,9 @@ Scope {
     property string hubPage: "appearance"
     property string shotPendingAction: ""   // "" | "begin" | "instant"
     property bool pendingClipboardOpen: false
+    property var _panelAnchors: ({})
+    property string _ccPage: "main"
+    property string _clockTab: "today"
 
     readonly property bool dropzoneOpen: root.activePanel === "dropzone"
     readonly property bool paletteOpen: root.activePanel === "palette"
@@ -128,22 +131,29 @@ Scope {
         if (a.screen)
             root.lastAnchorScreen = a.screen;
 
-        const target = panelName === "control" ? controlCenter
-                     : panelName === "audio"   ? audioMixer
-                     : panelName === "media"   ? mediaPlayer
-                     : panelName === "clock"   ? clockPanel
-                     : panelName === "notif"   ? notifPanel
-                     : panelName === "tray"    ? trayMenuPopup
+        const norm = {
+            screen: a.screen || null,
+            x: (typeof a.x === "number") ? Math.round(a.x) : -1,
+            width: (typeof a.width === "number") ? Math.round(a.width) : 0,
+            height: (typeof a.height === "number") ? Math.round(a.height) : Prefs.barHeight,
+            screenWidth: (typeof a.screenWidth === "number" && a.screenWidth > 0) ? Math.round(a.screenWidth) : 1920
+        };
+        const nextAnchors = {};
+        for (const k in root._panelAnchors)
+            nextAnchors[k] = root._panelAnchors[k];
+        nextAnchors[panelName] = norm;
+        root._panelAnchors = nextAnchors;
+
+        const target = panelName === "tray"    ? trayMenuPopup
                      : panelName === "privacy" ? privacyPopup
-                     : panelName === "power"   ? powerPanel
                      : null;
         if (!target)
             return;
-        target.targetScreen = a.screen || null;
-        target.anchorX = (typeof a.x === "number") ? Math.round(a.x) : -1;
-        target.anchorWidth = (typeof a.width === "number") ? Math.round(a.width) : 0;
-        target.anchorHeight = (typeof a.height === "number") ? Math.round(a.height) : Prefs.barHeight;
-        target.screenWidth = (typeof a.screenWidth === "number" && a.screenWidth > 0) ? Math.round(a.screenWidth) : 1920;
+        target.targetScreen = norm.screen;
+        target.anchorX = norm.x;
+        target.anchorWidth = norm.width;
+        target.anchorHeight = norm.height;
+        target.screenWidth = norm.screenWidth;
     }
 
     function togglePanel(name, anchor) {
@@ -400,14 +410,14 @@ Scope {
         void CavaService.active;
     }
 
-    // === 45-second Grace Teardown Timers for Heavy Overlays ===
-    Timer { id: dropzoneHold; interval: 45000; repeat: false }
-    Timer { id: paletteHold;  interval: 45000; repeat: false }
-    Timer { id: drawerHold;   interval: 45000; repeat: false }
-    Timer { id: overviewHold; interval: 45000; repeat: false }
-    Timer { id: editHold;     interval: 45000; repeat: false }
-    Timer { id: shotHold;     interval: 45000; repeat: false }
-    Timer { id: hubHold;      interval: 45000; repeat: false }
+    // === 12-second Grace Teardown Timers for Heavy Overlays ===
+    Timer { id: dropzoneHold; interval: 12000; repeat: false }
+    Timer { id: paletteHold;  interval: 12000; repeat: false }
+    Timer { id: drawerHold;   interval: 12000; repeat: false }
+    Timer { id: overviewHold; interval: 12000; repeat: false }
+    Timer { id: editHold;     interval: 12000; repeat: false }
+    Timer { id: shotHold;     interval: 12000; repeat: false }
+    Timer { id: hubHold;      interval: 12000; repeat: false }
 
     // One-shot Color Picker (waits 140ms so popups finish unmapping before sampling pixels)
     Timer {
@@ -451,7 +461,7 @@ Scope {
             onOverviewRequested: root.toggleOverview()
             onClockRequested: (anchor) => root.togglePanel("clock", anchor)
             onChronoTabRequested: (tabId, anchor) => {
-                clockPanel.activeTab = tabId;
+                root._clockTab = tabId;
                 root.openPanel("clock", anchor);
             }
             onMediaRequested: (anchor) => root.togglePanel("media", anchor)
@@ -489,45 +499,101 @@ Scope {
         }
     }
 
-    // === Lightweight Popups (Lucid pill->panel morph) ===
-    ControlCenter {
-        id: controlCenter
-        open: root.activePanel === "control"
-        onCloseRequested: root.closePanel("control")
-        onOpenAudioMixer: root.openPanel("audio")
-        onOpenMediaPlayer: root.openPanel("media")
-        onOpenPowerMenu: root.openPanel("power")
-        onOpenDropZone: root.openPanel("dropzone")
-        onOpenEditMode: root.openPanel("edit")
-        onPickColorRequested: root.triggerColorPicker()
-        onOpenSettingsHub: {
-            root.closeAllPanels();
-            root.hubOpen = true;
+    // === On-Demand Popups (Lucid pill->panel morph; torn down right after exit morph to keep RAM/VRAM at baseline) ===
+    LazyLoader {
+        id: controlCenterLoader
+        active: root.activePanel === "control" || (item !== null && item.morphVisible)
+
+        ControlCenter {
+            open: root.activePanel === "control"
+            page: root._ccPage
+            targetScreen: root._panelAnchors.control ? root._panelAnchors.control.screen : null
+            anchorX: root._panelAnchors.control ? root._panelAnchors.control.x : -1
+            anchorWidth: root._panelAnchors.control ? root._panelAnchors.control.width : 0
+            anchorHeight: root._panelAnchors.control ? root._panelAnchors.control.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.control ? root._panelAnchors.control.screenWidth : 1920
+            onPageChanged: {
+                if (root._ccPage !== page)
+                    root._ccPage = page;
+            }
+            onCloseRequested: root.closePanel("control")
+            onOpenAudioMixer: root.openPanel("audio")
+            onOpenMediaPlayer: root.openPanel("media")
+            onOpenPowerMenu: root.openPanel("power")
+            onOpenDropZone: root.openPanel("dropzone")
+            onOpenEditMode: root.openPanel("edit")
+            onPickColorRequested: root.triggerColorPicker()
+            onOpenSettingsHub: {
+                root.closeAllPanels();
+                root.hubOpen = true;
+            }
+            Component.onDestruction: root._ccPage = "main"
         }
     }
 
-    AudioMixerPanel {
-        id: audioMixer
-        open: root.activePanel === "audio"
-        onCloseRequested: root.closePanel("audio")
+    LazyLoader {
+        id: audioMixerLoader
+        active: root.activePanel === "audio" || (item !== null && item.morphVisible)
+
+        AudioMixerPanel {
+            open: root.activePanel === "audio"
+            targetScreen: root._panelAnchors.audio ? root._panelAnchors.audio.screen : null
+            anchorX: root._panelAnchors.audio ? root._panelAnchors.audio.x : -1
+            anchorWidth: root._panelAnchors.audio ? root._panelAnchors.audio.width : 0
+            anchorHeight: root._panelAnchors.audio ? root._panelAnchors.audio.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.audio ? root._panelAnchors.audio.screenWidth : 1920
+            onCloseRequested: root.closePanel("audio")
+        }
     }
 
-    MediaPlayerPanel {
-        id: mediaPlayer
-        open: root.activePanel === "media"
-        onCloseRequested: root.closePanel("media")
+    LazyLoader {
+        id: mediaPlayerLoader
+        active: root.activePanel === "media" || (item !== null && item.morphVisible)
+
+        MediaPlayerPanel {
+            open: root.activePanel === "media"
+            targetScreen: root._panelAnchors.media ? root._panelAnchors.media.screen : null
+            anchorX: root._panelAnchors.media ? root._panelAnchors.media.x : -1
+            anchorWidth: root._panelAnchors.media ? root._panelAnchors.media.width : 0
+            anchorHeight: root._panelAnchors.media ? root._panelAnchors.media.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.media ? root._panelAnchors.media.screenWidth : 1920
+            onCloseRequested: root.closePanel("media")
+        }
     }
 
-    ClockPanel {
-        id: clockPanel
-        open: root.activePanel === "clock"
-        onCloseRequested: root.closePanel("clock")
+    LazyLoader {
+        id: clockPanelLoader
+        active: root.activePanel === "clock" || (item !== null && item.morphVisible)
+
+        ClockPanel {
+            open: root.activePanel === "clock"
+            activeTab: root._clockTab
+            targetScreen: root._panelAnchors.clock ? root._panelAnchors.clock.screen : null
+            anchorX: root._panelAnchors.clock ? root._panelAnchors.clock.x : -1
+            anchorWidth: root._panelAnchors.clock ? root._panelAnchors.clock.width : 0
+            anchorHeight: root._panelAnchors.clock ? root._panelAnchors.clock.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.clock ? root._panelAnchors.clock.screenWidth : 1920
+            onActiveTabChanged: {
+                if (root._clockTab !== activeTab)
+                    root._clockTab = activeTab;
+            }
+            onCloseRequested: root.closePanel("clock")
+        }
     }
 
-    NotifPanel {
-        id: notifPanel
-        open: root.activePanel === "notif"
-        onCloseRequested: root.closePanel("notif")
+    LazyLoader {
+        id: notifPanelLoader
+        active: root.activePanel === "notif" || (item !== null && item.morphVisible)
+
+        NotifPanel {
+            open: root.activePanel === "notif"
+            targetScreen: root._panelAnchors.notif ? root._panelAnchors.notif.screen : null
+            anchorX: root._panelAnchors.notif ? root._panelAnchors.notif.x : -1
+            anchorWidth: root._panelAnchors.notif ? root._panelAnchors.notif.width : 0
+            anchorHeight: root._panelAnchors.notif ? root._panelAnchors.notif.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.notif ? root._panelAnchors.notif.screenWidth : 1920
+            onCloseRequested: root.closePanel("notif")
+        }
     }
 
     TrayMenuPopup {
@@ -542,12 +608,21 @@ Scope {
         onCloseRequested: root.closePanel("privacy")
     }
 
-    PowerPanel {
-        id: powerPanel
-        open: root.activePanel === "power"
-        onCloseRequested: root.closePanel("power")
-        onLockRequested: root.triggerLock()
-        onReloadShellRequested: root.executePaletteAction("reload-shell")
+    LazyLoader {
+        id: powerPanelLoader
+        active: root.activePanel === "power" || (item !== null && item.morphVisible)
+
+        PowerPanel {
+            open: root.activePanel === "power"
+            targetScreen: root._panelAnchors.power ? root._panelAnchors.power.screen : null
+            anchorX: root._panelAnchors.power ? root._panelAnchors.power.x : -1
+            anchorWidth: root._panelAnchors.power ? root._panelAnchors.power.width : 0
+            anchorHeight: root._panelAnchors.power ? root._panelAnchors.power.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.power ? root._panelAnchors.power.screenWidth : 1920
+            onCloseRequested: root.closePanel("power")
+            onLockRequested: root.triggerLock()
+            onReloadShellRequested: root.executePaletteAction("reload-shell")
+        }
     }
 
     // === Bottom-Center Unified Morphing Dock, Launcher & Wallpaper Picker (180Hz fullscreen safe) ===
@@ -731,12 +806,12 @@ Scope {
         target: "controlcentre"
 
         function toggle(): void { root.togglePanel("control"); }
-        function open(): void { controlCenter.page = "main"; root.openPanel("control"); }
+        function open(): void { root._ccPage = "main"; root.openPanel("control"); }
         function close(): void { if (root.activePanel === "control") root.closeAllPanels(); }
         function openPage(page: string): void {
             if (page === "audio") { root.openPanel("audio"); return; }
             if (page === "main" || page === "huion" || page === "bluetooth" || page === "kdeconnect" || page === "network")
-                controlCenter.page = page;
+                root._ccPage = page;
             root.openPanel("control");
         }
     }
@@ -749,16 +824,16 @@ Scope {
                 root.togglePanel("dropzone");
                 return;
             }
-            if (root.activePanel === "control" && controlCenter.page === "kdeconnect") {
+            if (root.activePanel === "control" && root._ccPage === "kdeconnect") {
                 root.closeAllPanels();
                 return;
             }
-            controlCenter.page = "kdeconnect";
+            root._ccPage = "kdeconnect";
             root.openPanel("control");
         }
 
         function open(): void {
-            controlCenter.page = "kdeconnect";
+            root._ccPage = "kdeconnect";
             root.openPanel("control");
         }
 
@@ -801,7 +876,7 @@ Scope {
         function toggle(): void { root.togglePanel("clock"); }
         function openTab(tab: string): void {
             if (tab === "today" || tab === "calendar" || tab === "pomodoro" || tab === "timers" || tab === "stopwatch" || tab === "world")
-                clockPanel.activeTab = tab;
+                root._clockTab = tab;
             root.openPanel("clock");
         }
     }

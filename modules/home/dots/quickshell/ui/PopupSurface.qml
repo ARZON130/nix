@@ -386,74 +386,84 @@ PanelWindow {
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
 
-        // Seamless open vector perimeter strictly in Full bar mode (stops cleanly at BarFlare wings)
-        Shape {
-            id: flushBorder
+        // Seamless open vector perimeter strictly in Full bar mode (lazy-loaded so Islands/Capsule allocate zero Shapes)
+        Loader {
+            id: flushBorderLoader
             anchors.fill: parent
-            visible: root.flushToBar && frame.width > 4 && frame.height > 4
-            antialiasing: true
-            preferredRendererType: Shape.CurveRenderer
             z: 6
+            active: root.flushToBar && root._shown && frame.width > 4 && frame.height > 4
+            sourceComponent: flushBorderComp
+        }
 
-            readonly property real w: frame.width
-            readonly property real h: frame.height
-            readonly property real r: Math.max(0, Math.min(root.activeRad, w / 2 - 1, Math.max(0, h - frame.flushFlareDepth - 1)))
-            readonly property real fd: barFlare.visible ? barFlare.wingD : frame.flushFlareDepth
+        Component {
+            id: flushBorderComp
 
-            // 1) Full-mode Top-bar dropdown: U-shaped border starting below left wing -> right wing
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: root.flushTop ? frame.borderCol : "transparent"
-                strokeWidth: root.flushTop ? 1 : -1
-                capStyle: ShapePath.FlatCap
+            Shape {
+                id: flushBorder
+                anchors.fill: parent
+                antialiasing: true
+                preferredRendererType: Shape.CurveRenderer
 
-                startX: 0.5
-                startY: flushBorder.fd
-                PathLine { x: 0.5; y: Math.max(flushBorder.fd, flushBorder.h - flushBorder.r) }
-                PathArc {
-                    x: flushBorder.r
-                    y: flushBorder.h - 0.5
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Counterclockwise
+                readonly property real w: frame.width
+                readonly property real h: frame.height
+                readonly property real r: Math.max(0, Math.min(root.activeRad, w / 2 - 1, Math.max(0, h - frame.flushFlareDepth - 1)))
+                readonly property real fd: barFlare.visible ? barFlare.wingD : frame.flushFlareDepth
+
+                // 1) Full-mode Top-bar dropdown: U-shaped border starting below left wing -> right wing
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: root.flushTop ? frame.borderCol : "transparent"
+                    strokeWidth: root.flushTop ? 1 : -1
+                    capStyle: ShapePath.FlatCap
+
+                    startX: 0.5
+                    startY: flushBorder.fd
+                    PathLine { x: 0.5; y: Math.max(flushBorder.fd, flushBorder.h - flushBorder.r) }
+                    PathArc {
+                        x: flushBorder.r
+                        y: flushBorder.h - 0.5
+                        radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                        radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                        direction: PathArc.Counterclockwise
+                    }
+                    PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: flushBorder.h - 0.5 }
+                    PathArc {
+                        x: flushBorder.w - 0.5
+                        y: Math.max(flushBorder.fd, flushBorder.h - flushBorder.r)
+                        radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                        radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                        direction: PathArc.Counterclockwise
+                    }
+                    PathLine { x: flushBorder.w - 0.5; y: flushBorder.fd }
                 }
-                PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: flushBorder.h - 0.5 }
-                PathArc {
-                    x: flushBorder.w - 0.5
-                    y: Math.max(flushBorder.fd, flushBorder.h - flushBorder.r)
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Counterclockwise
-                }
-                PathLine { x: flushBorder.w - 0.5; y: flushBorder.fd }
-            }
 
-            // 2) Full-mode Bottom-bar dropup: inverted U-shaped border starting above left wing -> right wing
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: root.flushBottom ? frame.borderCol : "transparent"
-                strokeWidth: root.flushBottom ? 1 : -1
-                capStyle: ShapePath.FlatCap
+                // 2) Full-mode Bottom-bar dropup: inverted U-shaped border starting above left wing -> right wing
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: root.flushBottom ? frame.borderCol : "transparent"
+                    strokeWidth: root.flushBottom ? 1 : -1
+                    capStyle: ShapePath.FlatCap
 
-                startX: 0.5
-                startY: Math.max(0, flushBorder.h - flushBorder.fd)
-                PathLine { x: 0.5; y: flushBorder.r }
-                PathArc {
-                    x: flushBorder.r
-                    y: 0.5
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
+                    startX: 0.5
+                    startY: Math.max(0, flushBorder.h - flushBorder.fd)
+                    PathLine { x: 0.5; y: flushBorder.r }
+                    PathArc {
+                        x: flushBorder.r
+                        y: 0.5
+                        radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                        radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: 0.5 }
+                    PathArc {
+                        x: flushBorder.w - 0.5
+                        y: flushBorder.r
+                        radiusX: Math.max(0.5, flushBorder.r - 0.5)
+                        radiusY: Math.max(0.5, flushBorder.r - 0.5)
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: flushBorder.w - 0.5; y: Math.max(0, flushBorder.h - flushBorder.fd) }
                 }
-                PathLine { x: Math.max(flushBorder.r, flushBorder.w - flushBorder.r); y: 0.5 }
-                PathArc {
-                    x: flushBorder.w - 0.5
-                    y: flushBorder.r
-                    radiusX: Math.max(0.5, flushBorder.r - 0.5)
-                    radiusY: Math.max(0.5, flushBorder.r - 0.5)
-                    direction: PathArc.Clockwise
-                }
-                PathLine { x: flushBorder.w - 0.5; y: Math.max(0, flushBorder.h - flushBorder.fd) }
             }
         }
 

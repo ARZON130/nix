@@ -384,6 +384,16 @@ PopupSurface {
         return cells;
     }
 
+    Component.onCompleted: {
+        if (root.open) {
+            ClockService.setSecondPrecision("clock-panel", true);
+            if (root.activeTab === "world")
+                ChronoService.refreshZoneOffsets();
+            if (ChronoService.swRunning)
+                root.swDisplayNow = Date.now();
+        }
+    }
+
     onOpenChanged: {
         ClockService.setSecondPrecision("clock-panel", root.open);
         if (root.open && root.activeTab === "world")
@@ -874,29 +884,45 @@ PopupSurface {
                                 }
                             }
 
-                            // Luminous marker dot for the exact current moment
-                            Rectangle {
+                            // Automatic Sun (06:00–17:59) / Moon (18:00–05:59) celestial marker on exact (orbX, orbY)
+                            Item {
+                                readonly property bool isDaytime: root.now.getHours() >= 6 && root.now.getHours() < 18
+                                readonly property color celestialColor: isDaytime ? Theme.warning : Theme.accent
+
                                 x: Math.round(horizonCurveBand.orbX - width / 2)
                                 y: Math.round(horizonCurveBand.orbY - height / 2)
-                                width: 20
-                                height: 20
-                                radius: 10
-                                color: Theme.alpha(Theme.accent, 0.26)
-                            }
-                            Rectangle {
-                                x: Math.round(horizonCurveBand.orbX - width / 2)
-                                y: Math.round(horizonCurveBand.orbY - height / 2)
-                                width: 10
-                                height: 10
-                                radius: 5
-                                color: Theme.accent
-                                border.width: 2
-                                border.color: Theme.surface
+                                width: 24
+                                height: 24
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 24
+                                    height: 24
+                                    radius: 12
+                                    color: Theme.alpha(parent.celestialColor, 0.22)
+                                }
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 18
+                                    height: 18
+                                    radius: 9
+                                    color: Theme.surface
+                                    border.width: 1
+                                    border.color: Theme.alpha(parent.celestialColor, 0.72)
+
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        text: parent.parent.isDaytime ? "󰖙" : "󰖔"
+                                        size: 11
+                                        color: parent.parent.celestialColor
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // === CARD 2: TIME PULSE (7-Day Week Strip + 3 M3 Expressive Bento Mini-Cards) ===
+                    // === CARD 2: TIME PULSE (7-Day Week Strip + Compact Full-Width Year Progress) ===
                     Card {
                         width: parent.width
                         padX: 12
@@ -1014,240 +1040,73 @@ PopupSurface {
                                 }
                             }
 
-                            // 3 M3 Expressive Bento Mini-Cards side-by-side (Focus | Timer | Year Horizon)
-                            Row {
+                            // Compact full-width Year Progress row (label + thin M3 bar + % / days left)
+                            Rectangle {
+                                id: yearRowCard
                                 width: parent.width
-                                spacing: 6
+                                height: 30
+                                radius: Theme.radiusSm
+                                color: Theme.alpha(Theme.surfaceLow, 0.76)
+                                border.width: 1
+                                border.color: Theme.borderSoft
 
-                                readonly property int bentoW: Math.floor((width - 12) / 3)
+                                Item {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
 
-                                // Bento 1: Focus (Pomodoro)
-                                Rectangle {
-                                    id: focusBento
-                                    width: parent.bentoW
-                                    height: 54
-                                    radius: focusBentoMa.pressed ? Math.max(4, Theme.radiusSm - 3) : Theme.radiusSm
-                                    color: ChronoService.pomoRunning
-                                        ? Theme.accentTint
-                                        : (focusBentoMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceLow, 0.78))
-                                    border.width: 1
-                                    border.color: ChronoService.pomoRunning
-                                        ? Theme.accentBorder
-                                        : (focusBentoMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+                                    Row {
+                                        id: yearLeftLabel
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 5
 
-                                    Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
-                                    Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
-
-                                    StateLayer {
-                                        id: focusBentoState
-                                        autoRipple: false
-                                        hovered: focusBentoMa.containsMouse
-                                        pressed: focusBentoMa.pressed
-                                        radius: focusBento.radius
-                                        tint: Theme.accent
-                                        z: 1
-                                    }
-
-                                    Column {
-                                        anchors.fill: parent
-                                        anchors.margins: 8
-                                        spacing: 3
-                                        z: 2
-
-                                        Row {
-                                            spacing: 4
-
-                                            Icon {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󱎬"
-                                                size: 11
-                                                color: Theme.accent
-                                            }
-
-                                            Text {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "Focus"
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: 10
-                                                font.weight: Font.Bold
-                                                color: Theme.subtext
-                                            }
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "󰃮"
+                                            size: 12
+                                            color: Theme.tertiary
                                         }
 
                                         Text {
-                                            width: parent.width
-                                            text: root.focusBentoMain
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: 11
-                                            font.weight: Font.Bold
-                                            color: ChronoService.pomoRunning ? Theme.accent : Theme.text
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Text {
-                                            width: parent.width
-                                            text: root.focusBentoSub
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "Year"
                                             font.family: Theme.fontSans
-                                            font.pixelSize: 9
-                                            color: Theme.inkFaint
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: focusBentoMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onPressed: (mouse) => focusBentoState.triggerRipple(mouse.x, mouse.y)
-                                        onClicked: root.activeTab = "pomodoro"
-                                    }
-                                }
-
-                                // Bento 2: Timer
-                                Rectangle {
-                                    id: timerBento
-                                    width: parent.bentoW
-                                    height: 54
-                                    radius: timerBentoMa.pressed ? Math.max(4, Theme.radiusSm - 3) : Theme.radiusSm
-                                    color: ChronoService.anyTimerRunning
-                                        ? Theme.accentTint
-                                        : (timerBentoMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceLow, 0.78))
-                                    border.width: 1
-                                    border.color: ChronoService.anyTimerRunning
-                                        ? Theme.accentBorder
-                                        : (timerBentoMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
-
-                                    Behavior on radius { NumberAnimation { duration: root.reducedMotion ? 0 : Theme.durFastEffects; easing.type: Easing.OutCubic } }
-                                    Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast } }
-
-                                    StateLayer {
-                                        id: timerBentoState
-                                        autoRipple: false
-                                        hovered: timerBentoMa.containsMouse
-                                        pressed: timerBentoMa.pressed
-                                        radius: timerBento.radius
-                                        tint: Theme.accent
-                                        z: 1
-                                    }
-
-                                    Column {
-                                        anchors.fill: parent
-                                        anchors.margins: 8
-                                        spacing: 3
-                                        z: 2
-
-                                        Row {
-                                            spacing: 4
-
-                                            Icon {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󱎫"
-                                                size: 11
-                                                color: Theme.secondary
-                                            }
-
-                                            Text {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "Timer"
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: 10
-                                                font.weight: Font.Bold
-                                                color: Theme.subtext
-                                            }
-                                        }
-
-                                        Text {
-                                            width: parent.width
-                                            text: root.timerBentoMain
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: 11
-                                            font.weight: Font.Bold
-                                            color: ChronoService.anyTimerRunning ? Theme.accent : Theme.text
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Text {
-                                            width: parent.width
-                                            text: root.timerBentoSub
-                                            font.family: Theme.fontSans
-                                            font.pixelSize: 9
-                                            color: Theme.inkFaint
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: timerBentoMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onPressed: (mouse) => timerBentoState.triggerRipple(mouse.x, mouse.y)
-                                        onClicked: root.activeTab = "timers"
-                                    }
-                                }
-
-                                // Bento 3: Year Horizon (with Material 3 micro-progress bar)
-                                Rectangle {
-                                    id: yearBento
-                                    width: parent.bentoW
-                                    height: 54
-                                    radius: Theme.radiusSm
-                                    color: Theme.alpha(Theme.surfaceLow, 0.78)
-                                    border.width: 1
-                                    border.color: Theme.borderSoft
-
-                                    Column {
-                                        anchors.fill: parent
-                                        anchors.margins: 8
-                                        spacing: 4
-
-                                        Row {
-                                            spacing: 4
-
-                                            Icon {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰃮"
-                                                size: 11
-                                                color: Theme.tertiary
-                                            }
-
-                                            Text {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "Year"
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: 10
-                                                font.weight: Font.Bold
-                                                color: Theme.subtext
-                                            }
-                                        }
-
-                                        Text {
-                                            width: parent.width
-                                            text: root.yearPct + "% · " + root.yearDaysLeft + "d left"
-                                            font.family: Theme.fontMono
                                             font.pixelSize: 10
                                             font.weight: Font.Bold
-                                            color: Theme.text
-                                            elide: Text.ElideRight
+                                            color: Theme.subtext
                                         }
+                                    }
 
-                                        // Material 3 micro progress bar
+                                    Text {
+                                        id: yearRightStat
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.yearPct + "% · " + root.yearDaysLeft + "d left"
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        color: Theme.text
+                                    }
+
+                                    Rectangle {
+                                        anchors.left: yearLeftLabel.right
+                                        anchors.leftMargin: 10
+                                        anchors.right: yearRightStat.left
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 5
+                                        radius: 3
+                                        color: Theme.bgTrack
+                                        clip: true
+
                                         Rectangle {
-                                            width: parent.width
-                                            height: 4
-                                            radius: 2
-                                            color: Theme.bgTrack
-                                            clip: true
-
-                                            Rectangle {
-                                                anchors.left: parent.left
-                                                anchors.top: parent.top
-                                                anchors.bottom: parent.bottom
-                                                width: Math.max(4, Math.round(parent.width * (root.yearPct / 100.0)))
-                                                radius: 2
-                                                color: Theme.tertiary
-                                            }
+                                            anchors.left: parent.left
+                                            anchors.top: parent.top
+                                            anchors.bottom: parent.bottom
+                                            width: Math.max(4, Math.round(parent.width * (root.yearPct / 100.0)))
+                                            radius: 3
+                                            color: Theme.tertiary
                                         }
                                     }
                                 }

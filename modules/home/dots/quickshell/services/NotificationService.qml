@@ -27,6 +27,65 @@ Singleton {
     readonly property int toastCount: root.toasts.length
     readonly property bool serverActive: true
 
+    signal recordingEventDetected(bool started)
+
+    // Pure-JS grouped view of root.history by appName (ordered by latestTime desc,
+    // with items inside each group ordered newest -> oldest).
+    readonly property var groupedHistory: {
+        const list = root.history || [];
+        const byApp = {};
+        const order = [];
+        for (let i = 0; i < list.length; i++) {
+            const it = list[i];
+            if (!it)
+                continue;
+            const name = String(it.app || "System").trim() || "System";
+            let grp = byApp[name];
+            if (!grp) {
+                grp = {
+                    appName: name,
+                    appIcon: "",
+                    latestTime: it.ts || 0,
+                    count: 0,
+                    items: [],
+                    hasUrgent: false,
+                    latestUid: it.uid || ""
+                };
+                byApp[name] = grp;
+                order.push(grp);
+            }
+            grp.items.push(it);
+            grp.count = grp.items.length;
+            if ((it.ts || 0) > grp.latestTime) {
+                grp.latestTime = it.ts || 0;
+                grp.latestUid = it.uid || grp.latestUid;
+            }
+            if (it.critical)
+                grp.hasUrgent = true;
+            if (grp.appIcon === "" && it.appIcon && it.appIcon !== "")
+                grp.appIcon = it.appIcon;
+        }
+        for (let j = 0; j < order.length; j++) {
+            const g = order[j];
+            g.items.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+            if (g.items.length > 0) {
+                g.latestTime = g.items[0].ts || g.latestTime;
+                g.latestUid = g.items[0].uid || g.latestUid;
+            }
+        }
+        order.sort((a, b) => (b.latestTime || 0) - (a.latestTime || 0));
+        return order;
+    }
+
+    function _normalizeImgUrl(raw) {
+        const s = String(raw || "").trim();
+        if (!s)
+            return "";
+        if (s.indexOf("/") === 0)
+            return "file://" + s;
+        return s;
+    }
+
     readonly property bool fullscreenQuiet: {
         const focused = HyprService.focusedMonitorName;
         return HyprService.fullscreenOnScreen(focused) || HardwareService.gameMode;
@@ -109,6 +168,18 @@ Singleton {
         const app = String(notif.appName || "System").trim() || "System";
         const summary = root.stripMarkup(notif.summary);
         const body = root.stripMarkup(notif.body);
+
+        // Notify HardwareService immediately when an external script or toggle reports recording start/stop
+        const appLow = app.toLowerCase();
+        const sumLow = summary.toLowerCase();
+        if (appLow.indexOf("recording") !== -1
+            || appLow.indexOf("screen rec") !== -1
+            || sumLow.indexOf("recording started") !== -1
+            || sumLow.indexOf("recording stopped") !== -1
+            || sumLow.indexOf("recording saved") !== -1) {
+            const isStart = sumLow.indexOf("started") !== -1 || sumLow.indexOf("already recording") !== -1;
+            root.recordingEventDetected(isStart);
+        }
         const urgency = notif.urgency;
         const isCritical = (urgency === NotificationUrgency.Critical);
         const isTransient = !!notif.transient;
@@ -132,9 +203,16 @@ Singleton {
             acts.push({ id: id, text: lbl || "Open" });
         }
 
-        const iconSrc = (notif.image && String(notif.image) !== "")
-            ? String(notif.image)
-            : ((notif.appIcon && String(notif.appIcon) !== "") ? Quickshell.iconPath(String(notif.appIcon), true) : "");
+        const rawImg = notif.image ? String(notif.image).trim() : "";
+        const rawAppIcon = notif.appIcon ? String(notif.appIcon).trim() : "";
+        const appIconIsFile = rawAppIcon.indexOf("/") === 0 || rawAppIcon.indexOf("file://") === 0;
+        const imageSrc = rawImg !== ""
+            ? root._normalizeImgUrl(rawImg)
+            : (appIconIsFile ? root._normalizeImgUrl(rawAppIcon) : "");
+        const appIconSrc = (!appIconIsFile && rawAppIcon !== "")
+            ? Quickshell.iconPath(rawAppIcon, true)
+            : "";
+        const iconSrc = imageSrc !== "" ? imageSrc : appIconSrc;
 
         root._uidSeq += 1;
         const uid = "n_" + root._uidSeq + "_" + Date.now();
@@ -150,6 +228,8 @@ Singleton {
             urgency: root.urgencyString(urgency),
             critical: isCritical,
             otpCode: otp,
+            image: imageSrc,
+            appIcon: appIconSrc,
             iconPath: iconSrc,
             actions: acts,
             ts: nowMs,
@@ -195,6 +275,31 @@ Singleton {
             if (Prefs.notifMode !== "dnd")
                 SoundService.playNotify();
         }
+        root._pruneLiveMap();
+    }
+
+    // Release Notification QObjects no longer referenced by either history (cap 40) or active toasts
+    function _pruneLiveMap() {
+        const liveKeys = Object.keys(root._liveMap);
+        if (liveKeys.length === 0)
+            return;
+        const activeUids = {};
+        for (let i = 0; i < root.history.length; i++) {
+            if (root.history[i] && root.history[i].uid)
+                activeUids[root.history[i].uid] = true;
+        }
+        for (let j = 0; j < root.toasts.length; j++) {
+            if (root.toasts[j] && root.toasts[j].uid)
+                activeUids[root.toasts[j].uid] = true;
+        }
+        for (let k = 0; k < liveKeys.length; k++) {
+            const key = liveKeys[k];
+            if (!activeUids[key]) {
+                const stale = root._liveMap[key];
+                delete root._liveMap[key];
+                try { if (stale) stale.dismiss(); } catch (e) {}
+            }
+        }
     }
 
     function _dropToastOnly(uid) {
@@ -222,6 +327,39 @@ Singleton {
     function removeHistory(uid) {
         root.dismissToast(uid);
         root.history = root.history.filter((h) => h.uid !== uid);
+    }
+
+    function removeGroup(appName) {
+        const target = String(appName || "System").trim() || "System";
+        const keep = [];
+        for (let i = 0; i < root.history.length; i++) {
+            const h = root.history[i];
+            if (!h)
+                continue;
+            const hApp = String(h.app || "System").trim() || "System";
+            if (hApp === target) {
+                root.dismissToast(h.uid);
+            } else {
+                keep.push(h);
+            }
+        }
+        root.history = keep;
+    }
+
+    function copyText(text, showOsd) {
+        const clean = String(text || "").trim();
+        if (!clean)
+            return false;
+        Quickshell.execDetached([
+            "sh", "-c",
+            "command -v wl-copy >/dev/null 2>&1 && printf '%s' \"$1\" | wl-copy || true",
+            "arzon-notif-copy", clean
+        ]);
+        if (showOsd) {
+            const detail = clean.length > 42 ? (clean.slice(0, 41) + "…") : clean;
+            OsdService.showMessage("󰆏", "Copied notification", detail, false, false, 1200);
+        }
+        return true;
     }
 
     function clearAll() {
@@ -343,8 +481,10 @@ Singleton {
                 }
                 keep.push(t);
             }
-            if (dropped)
+            if (dropped) {
                 root.toasts = keep;
+                root._pruneLiveMap();
+            }
         }
     }
 }

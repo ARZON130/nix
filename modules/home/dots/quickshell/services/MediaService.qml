@@ -117,14 +117,23 @@ Singleton {
         }
     }
 
-    // Fast 1s playback ticker while playing/open; heavily throttled during fullscreen/Game Mode; paused on LockScreen if media hidden
+    // Adaptive playback ticker: 1s while panel open & playing, 2s playing in background,
+    // 8s paused, 12s when no player exists, and 0% CPU (completely stopped) in Game Mode / fullscreen.
     readonly property bool gamingQuiet: ((Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || HardwareService.gameMode) && !root.panelOpen
     Timer {
         id: playbackTimer
-        interval: root.gamingQuiet ? 10000 : ((root.playing || root.panelOpen) ? 1000 : 4500)
+        interval: (root.panelOpen && root.playing) ? 1000
+                : (root.playing ? 2000
+                : (root.panelOpen ? 3000
+                : (root.hasPlayer ? 8000 : 12000)))
         repeat: true
-        running: !HyprService.screenLocked || Prefs.lockShowMedia
+        running: !root.gamingQuiet && (!HyprService.screenLocked || (Prefs.lockShowMedia && root.hasPlayer))
         onTriggered: root.refreshPlayback()
+    }
+
+    onGamingQuietChanged: {
+        if (!root.gamingQuiet && !HyprService.screenLocked)
+            root.refreshPlayback();
     }
 
     // Poll library while busy (search/sync running)

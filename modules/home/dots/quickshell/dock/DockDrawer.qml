@@ -36,6 +36,7 @@ PanelWindow {
         if (root.open) {
             closeTimer.stop();
             searchInput.text = "";
+            drawerFilterBar.swatchesOpen = false;
             WallpaperService.refresh();
             wpView.syncActiveSelection();
             if (Prefs.animSpeed === "off") {
@@ -52,6 +53,7 @@ PanelWindow {
             focusTimer.restart();
         } else {
             WallpaperService.commitLive();
+            drawerFilterBar.swatchesOpen = false;
             openTimer.stop();
             focusTimer.stop();
             root._revealed = false;
@@ -358,23 +360,21 @@ PanelWindow {
 
                         Chip {
                             anchors.verticalCenter: parent.verticalCenter
-                            icon: "󰓎"
-                            label: String(WallpaperService.favoriteCount)
+                            icon: root.favoritesOnly ? "󰓎" : "󰓒"
+                            label: WallpaperService.favoriteCount > 0 ? String(WallpaperService.favoriteCount) : ""
                             active: root.favoritesOnly
                             chipHeight: 32
                             fontSize: 11
-                            padX: 10
+                            padX: WallpaperService.favoriteCount > 0 ? 10 : 9
                             onClicked: root.favoritesOnly = !root.favoritesOnly
                         }
 
                         Chip {
                             anchors.verticalCenter: parent.verticalCenter
                             icon: Prefs.wallpaperLiveReload ? "󱐋" : "󰏤"
-                            label: "Live"
                             active: Prefs.wallpaperLiveReload
                             chipHeight: 32
-                            fontSize: 11
-                            padX: 10
+                            padX: 9
                             onClicked: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
                         }
 
@@ -446,9 +446,11 @@ PanelWindow {
                                         wpView.applySelected();
                                         ev.accepted = true;
                                     } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Left) {
+                                        drawerFilterBar.swatchesOpen = true;
                                         root.colorFilter = WallpaperService.cycleColorFilter(root.colorFilter, -1);
                                         ev.accepted = true;
                                     } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Right) {
+                                        drawerFilterBar.swatchesOpen = true;
                                         root.colorFilter = WallpaperService.cycleColorFilter(root.colorFilter, 1);
                                         ev.accepted = true;
                                     } else if ((ev.modifiers & Qt.AltModifier) && ev.key === Qt.Key_Left) {
@@ -486,7 +488,7 @@ PanelWindow {
 
                                 Text {
                                     visible: searchInput.text === ""
-                                    text: "Filter wallpapers... (←/→ · Shift+←/→ color · Alt+←/→ sort · f fav)"
+                                    text: "Search wallpapers..."
                                     font.family: Theme.fontSans
                                     font.pixelSize: 12
                                     color: Theme.subtext
@@ -498,8 +500,9 @@ PanelWindow {
                     }
                 }
 
-                // Compact Color Swatches (13 HSL + Mono) + Orientation & Sort Strip
+                // Minimal collapsible Palette + Orientation & Sort Strip
                 WallpaperFilterBar {
+                    id: drawerFilterBar
                     width: parent.width
                     colorFilter: root.colorFilter
                     orientFilter: root.orientFilter

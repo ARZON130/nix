@@ -13,6 +13,7 @@ Rectangle {
 
     property string source: ""
     property bool crossfade: false
+    property bool cacheImage: true
     property int iconSize: 18
     property string fallbackIcon: "󰎈"
     property int maxSourceWidth: 256
@@ -73,7 +74,7 @@ Rectangle {
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         retainWhileLoading: true
-        cache: true
+        cache: root.cacheImage
         smooth: true
         visible: root.ready && !root.useMask
         opacity: root._artOpacity

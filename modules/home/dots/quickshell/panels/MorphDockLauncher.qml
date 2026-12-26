@@ -530,10 +530,12 @@ PanelWindow {
     }
 
     function centerWpCarousel(idx) {
-        if (root.wpSlicesMode)
-            wpSkewedStrip.centerOn(idx);
-        else
+        if (root.wpSlicesMode) {
+            if (wpSkewedLoader.item)
+                wpSkewedLoader.item.centerOn(idx);
+        } else {
             wpCarousel.positionViewAtIndex(idx, ListView.Center);
+        }
     }
 
     function jumpWpSelection(targetIdx, triggerLive) {
@@ -624,6 +626,7 @@ PanelWindow {
             root.toastText = "";
             root.wpQuery = "";
             wpSearchInput.text = "";
+            wpFilterBar.swatchesOpen = false;
             searchInput.focus = false;
             WallpaperService.refresh();
             root.syncActiveWallpaperSelection();
@@ -632,6 +635,7 @@ PanelWindow {
             WallpaperService.commitLive();
             focusTimer.stop();
             wipeResetTimer.stop();
+            wpFilterBar.swatchesOpen = false;
             root.armedConfirmId = "";
             root.wipeArmed = false;
             root.toastText = "";
@@ -1564,7 +1568,7 @@ PanelWindow {
                         spacing: 4
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
-                        model: dispatcher.results
+                        model: root.launcherActive ? dispatcher.results : []
 
                         delegate: Rectangle {
                             id: rowItem
@@ -1626,6 +1630,7 @@ PanelWindow {
                                     height: 58
                                     radius: Theme.radiusSm
                                     source: rowItem.clipThumbSrc
+                                    cacheImage: false
                                     fallbackIcon: "󰋩"
                                     iconSize: 18
                                     maxSourceWidth: 220
@@ -2031,7 +2036,7 @@ PanelWindow {
                     Anim { type: Anim.FastEffects }
                 }
 
-                // Main upper area: Narrow Left Vertical Rail + Centered Carousel / Grid Viewport
+                // Main upper area: Full-Width Gallery-First Viewport (minimal top strip + Carousel / Grid)
                 Item {
                     id: wpMainArea
                     anchors.left: parent.left
@@ -2040,151 +2045,12 @@ PanelWindow {
                     anchors.bottom: wpBottomBar.top
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
-                    anchors.topMargin: 14
-                    anchors.bottomMargin: 10
+                    anchors.topMargin: 12
+                    anchors.bottomMargin: 8
 
-                    // Narrow left vertical mode rail (Carousel | Grid + Favs, Live, Random & Refresh)
-                    Column {
-                        id: wpLeftRail
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        width: 112
-                        spacing: 7
-
-                        // Vertical rounded pill selector with gliding active highlight
-                        Rectangle {
-                            id: wpModeRail
-                            width: parent.width
-                            height: 76
-                            radius: Theme.radius + 2
-                            color: Theme.alpha(Theme.surfaceLow, 0.88)
-                            border.width: 1
-                            border.color: Theme.borderSoft
-
-                            Rectangle {
-                                x: 4
-                                y: root.wpViewMode === "grid" ? 40 : 4
-                                width: parent.width - 8
-                                height: 32
-                                radius: Theme.radiusPill
-                                color: Theme.accent
-
-                                Behavior on y { Anim { type: Anim.SpatialSpring } }
-                            }
-
-                            Column {
-                                anchors.fill: parent
-                                anchors.margins: 4
-                                spacing: 4
-
-                                Repeater {
-                                    model: root.wpModeModel
-
-                                    Rectangle {
-                                        id: wpModeTab
-                                        required property var modelData
-                                        readonly property bool isActive: root.wpViewMode === modelData.id
-
-                                        width: parent.width
-                                        height: 32
-                                        radius: Theme.radiusPill
-                                        color: (!isActive && wpTabMa.containsMouse) ? Theme.bgHover : "transparent"
-                                        scale: wpTabMa.pressed ? 0.96 : (wpTabMa.containsMouse && !isActive ? 1.03 : 1.0)
-
-                                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
-                                        Behavior on scale { Anim { type: Anim.Jiggle } }
-
-                                        Row {
-                                            anchors.centerIn: parent
-                                            spacing: 6
-
-                                            Icon {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: wpModeTab.modelData.icon
-                                                size: 12
-                                                color: wpModeTab.isActive ? Theme.fgAccent : Theme.subtext
-                                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
-                                            }
-
-                                            Text {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: wpModeTab.modelData.label
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: 11
-                                                font.weight: wpModeTab.isActive ? Font.Bold : Font.Medium
-                                                color: wpModeTab.isActive ? Theme.fgAccent : Theme.text
-                                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: wpTabMa
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                Prefs.set("wallpaperViewMode", wpModeTab.modelData.id);
-                                                wpSearchInput.forceActiveFocus();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Compact Favorites, Live-Reload, Random & Refresh actions
-                        Chip {
-                            width: parent.width
-                            icon: "󰓎"
-                            label: "Favs · " + WallpaperService.favoriteCount
-                            active: root.wpFavoritesOnly
-                            chipHeight: 28
-                            fontSize: 11
-                            padX: 10
-                            onClicked: root.wpFavoritesOnly = !root.wpFavoritesOnly
-                        }
-
-                        Chip {
-                            width: parent.width
-                            icon: Prefs.wallpaperLiveReload ? "󱐋" : "󰏤"
-                            label: Prefs.wallpaperLiveReload ? "Live: On" : "Live: Off"
-                            active: Prefs.wallpaperLiveReload
-                            chipHeight: 28
-                            fontSize: 11
-                            padX: 10
-                            onClicked: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
-                        }
-
-                        Chip {
-                            width: parent.width
-                            icon: "󰒟"
-                            label: "Random"
-                            chipHeight: 28
-                            fontSize: 11
-                            padX: 10
-                            onClicked: root.applyRandomWallpaper()
-                        }
-
-                        Chip {
-                            width: parent.width
-                            icon: "󰑐"
-                            label: WallpaperService.scanning ? "Scanning" : "Refresh"
-                            chipHeight: 28
-                            fontSize: 11
-                            padX: 10
-                            onClicked: WallpaperService.refresh()
-                        }
-                    }
-
-                    // Right Preview Stage (Compact Color/Sort Filter Bar + Carousel & Grid)
                     Item {
                         id: wpPreviewStage
-                        anchors.left: wpLeftRail.right
-                        anchors.leftMargin: 14
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
+                        anchors.fill: parent
                         clip: true
 
                         WallpaperFilterBar {
@@ -2195,6 +2061,12 @@ PanelWindow {
                             colorFilter: root.wpColorFilter
                             orientFilter: root.wpOrientFilter
                             sortMode: Prefs.wallpaperSortMode
+                            showActions: true
+                            viewMode: root.wpViewMode
+                            favoritesOnly: root.wpFavoritesOnly
+                            liveReload: Prefs.wallpaperLiveReload
+                            scanning: WallpaperService.scanning
+                            favoriteCount: WallpaperService.favoriteCount
                             onColorSelected: (bucket) => {
                                 root.wpColorFilter = bucket;
                                 wpSearchInput.forceActiveFocus();
@@ -2205,6 +2077,26 @@ PanelWindow {
                             }
                             onSortCycled: (delta) => {
                                 Prefs.set("wallpaperSortMode", WallpaperService.cycleSortMode(Prefs.wallpaperSortMode, delta));
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onViewModeSelected: (m) => {
+                                Prefs.set("wallpaperViewMode", m);
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onFavoritesToggled: {
+                                root.wpFavoritesOnly = !root.wpFavoritesOnly;
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onLiveToggled: {
+                                Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload);
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onRandomRequested: {
+                                root.applyRandomWallpaper();
+                                wpSearchInput.forceActiveFocus();
+                            }
+                            onRefreshRequested: {
+                                WallpaperService.refresh();
                                 wpSearchInput.forceActiveFocus();
                             }
                         }
@@ -2242,21 +2134,29 @@ PanelWindow {
 
                             Behavior on opacity { Anim { type: Anim.FastEffects } }
 
-                            SkewedWallpaperStrip {
-                                id: wpSkewedStrip
+                            Loader {
+                                id: wpSkewedLoader
                                 anchors.fill: parent
-                                visible: root.wpSlicesMode
-                                enabled: root.wpSlicesMode
-                                active: root.wallpaperActive && root.wpViewMode === "carousel" && root.wpSlicesMode
-                                items: root.wpFiltered
-                                selectedIndex: root.wpSelectedIndex
-                                activeBadgeText: "󰄬 On this desktop"
-                                edgeFadeColor: morphCard.color
-                                onWheelStep: (delta) => root.moveWpSelection(delta)
-                                onItemFocused: (idx) => root.jumpWpSelection(idx, true)
-                                onItemActivated: (idx, path) => {
-                                    WallpaperService.apply(path);
-                                    root.closeRequested();
+                                active: root.wallpaperActive && root.wpViewMode === "carousel" && root.wpSlicesMode && root.wpFiltered.length > 0
+                                sourceComponent: wpSkewedComp
+                            }
+
+                            Component {
+                                id: wpSkewedComp
+
+                                SkewedWallpaperStrip {
+                                    anchors.fill: parent
+                                    active: root.wallpaperActive && root.wpViewMode === "carousel" && root.wpSlicesMode
+                                    items: root.wpFiltered
+                                    selectedIndex: root.wpSelectedIndex
+                                    activeBadgeText: ""
+                                    edgeFadeColor: morphCard.color
+                                    onWheelStep: (delta) => root.moveWpSelection(delta)
+                                    onItemFocused: (idx) => root.jumpWpSelection(idx, true)
+                                    onItemActivated: (idx, path) => {
+                                        WallpaperService.apply(path);
+                                        root.closeRequested();
+                                    }
                                 }
                             }
 
@@ -2415,14 +2315,14 @@ PanelWindow {
                                 }
                             }
 
-                            // Carousel Footer Metadata: Filename + Counter (12 / 43) + On this desktop badge
+                            // Minimal Carousel Footer Metadata: Clean filename + discreet counter (22 / 57)
                             Item {
                                 id: wpMetaBar
                                 visible: !root.wpSlicesMode
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
-                                height: 26
+                                height: 24
 
                                 Row {
                                     anchors.centerIn: parent
@@ -2436,7 +2336,7 @@ PanelWindow {
                                         font.weight: Font.Bold
                                         color: Theme.text
                                         elide: Text.ElideRight
-                                        width: Math.min(implicitWidth, Math.max(120, wpMetaBar.width - 240))
+                                        width: Math.min(implicitWidth, Math.max(140, wpMetaBar.width - 140))
                                     }
 
                                     Rectangle {
@@ -2458,27 +2358,6 @@ PanelWindow {
                                             font.pixelSize: 10
                                             font.weight: Font.Bold
                                             color: Theme.subtext
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        visible: root.wpCurrentItem !== null && root.wpCurrentItem.path === WallpaperService.activePath
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        height: 20
-                                        width: desktopBadgeTxt.implicitWidth + 14
-                                        radius: Theme.radiusPill
-                                        color: Theme.accentTint
-                                        border.width: 1
-                                        border.color: Theme.accentBorder
-
-                                        Text {
-                                            id: desktopBadgeTxt
-                                            anchors.centerIn: parent
-                                            text: "󰄬 On this desktop"
-                                            font.family: Theme.fontSans
-                                            font.pixelSize: 10
-                                            font.weight: Font.Bold
-                                            color: Theme.accent
                                         }
                                     }
                                 }
@@ -2711,9 +2590,11 @@ PanelWindow {
                                     root.applySelectedWallpaper();
                                     ev.accepted = true;
                                 } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Left) {
+                                    wpFilterBar.swatchesOpen = true;
                                     root.wpColorFilter = WallpaperService.cycleColorFilter(root.wpColorFilter, -1);
                                     ev.accepted = true;
                                 } else if ((ev.modifiers & Qt.ShiftModifier) && emptyQuery && ev.key === Qt.Key_Right) {
+                                    wpFilterBar.swatchesOpen = true;
                                     root.wpColorFilter = WallpaperService.cycleColorFilter(root.wpColorFilter, 1);
                                     ev.accepted = true;
                                 } else if ((ev.modifiers & Qt.AltModifier) && ev.key === Qt.Key_Left) {
@@ -2753,7 +2634,7 @@ PanelWindow {
                                 visible: wpSearchInput.text === ""
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width
-                                text: "Filter wallpapers... (←/→ · Shift+←/→ color · Alt+←/→ sort · f fav)"
+                                text: "Search wallpapers..."
                                 font.family: Theme.fontSans
                                 font.pixelSize: 12
                                 color: Theme.inkFaint

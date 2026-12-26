@@ -731,6 +731,7 @@ PanelWindow {
                                     height: 60
                                     radius: Theme.radiusSm
                                     source: rowItem.clipThumbSrc
+                                    cacheImage: false
                                     fallbackIcon: "󰋩"
                                     iconSize: 18
                                     maxSourceWidth: 220
@@ -759,6 +760,8 @@ PanelWindow {
                                         height: 22
                                         visible: rowItem.modelData.iconPath !== ""
                                         source: rowItem.modelData.iconPath
+                                        sourceSize.width: 44
+                                        sourceSize.height: 44
                                         asynchronous: true
                                         smooth: true
                                     }

@@ -176,7 +176,7 @@ Item {
             active: root.active && root.viewMode === "carousel" && root.slicesMode && root.filteredWallpapers.length > 0
             items: root.filteredWallpapers
             selectedIndex: root.selectedIndex
-            activeBadgeText: "󰄬 Active"
+            activeBadgeText: ""
             edgeFadeColor: Theme.bg
             footerHeight: 24
             onWheelStep: (delta) => root.moveSelection(delta)

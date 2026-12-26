@@ -61,6 +61,16 @@ PopupSurface {
         root.executeAction(useAlt ? item.altId : item.id);
     }
 
+    Component.onCompleted: {
+        if (root.open) {
+            root.altHeld = false;
+            root.focusedIndex = 0;
+            focusTimer.restart();
+        }
+    }
+
+    Component.onDestruction: focusTimer.stop()
+
     onOpenChanged: {
         if (root.open) {
             root.altHeld = false;

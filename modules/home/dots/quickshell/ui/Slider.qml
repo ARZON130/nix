@@ -113,7 +113,7 @@ Item {
         }
     }
 
-    // Optional GPU-only wavy active track (static CurveRenderer Shape translated via `x`)
+    // Optional GPU-only wavy active track (lazy-loaded CurveRenderer Shape: zero allocation on normal/paused/hidden sliders)
     Item {
         id: wavyClip
         anchors.verticalCenter: parent.verticalCenter
@@ -123,44 +123,53 @@ Item {
         clip: true
         visible: root.wavy && width > 1 && root._waveBlend > 0.01
 
-        Shape {
-            id: wavyShape
-            readonly property int shapeW: Math.max(root.waveLength * 3, Math.ceil(root.width) + root.waveLength * 2)
-            readonly property real centerY: height * 0.5
+        Loader {
+            id: wavyLoader
+            anchors.fill: parent
+            active: root.wavy && root.visible && (root.wavyActive || root._waveBlend > 0.01) && !root.reducedMotion
+            sourceComponent: wavyShapeComp
+        }
 
-            x: 0
-            y: 0
-            width: shapeW
-            height: wavyClip.height
-            opacity: root._waveBlend
-            preferredRendererType: Shape.CurveRenderer
-            antialiasing: true
-            transform: Scale {
-                origin.x: 0
-                origin.y: wavyShape.centerY
-                yScale: 0.25 + 0.75 * root._waveBlend
-            }
+        Component {
+            id: wavyShapeComp
 
-            NumberAnimation on x {
-                id: waveScrollAnim
-                running: root.waveAnimating
-                from: 0
-                to: -root.waveLength
-                duration: 1350
-                loops: Animation.Infinite
-            }
+            Shape {
+                id: wavyShape
+                readonly property int shapeW: Math.max(root.waveLength * 3, Math.ceil(root.width) + root.waveLength * 2)
+                readonly property real centerY: height * 0.5
 
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: root.activeColor
-                strokeWidth: Math.max(3, Math.round(root.trackHeight * 0.68))
-                capStyle: ShapePath.RoundCap
-                joinStyle: ShapePath.RoundJoin
+                x: 0
+                y: 0
+                width: shapeW
+                height: wavyClip.height
+                opacity: root._waveBlend
+                preferredRendererType: Shape.CurveRenderer
+                antialiasing: true
+                transform: Scale {
+                    origin.x: 0
+                    origin.y: wavyShape.centerY
+                    yScale: 0.25 + 0.75 * root._waveBlend
+                }
 
-                PathSvg {
-                    path: root.wavy
-                        ? root._buildSineSvg(wavyShape.shapeW, root.waveLength, root.waveAmplitude, wavyShape.centerY)
-                        : ""
+                NumberAnimation on x {
+                    id: waveScrollAnim
+                    running: root.waveAnimating
+                    from: 0
+                    to: -root.waveLength
+                    duration: 1350
+                    loops: Animation.Infinite
+                }
+
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: root.activeColor
+                    strokeWidth: Math.max(3, Math.round(root.trackHeight * 0.68))
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+
+                    PathSvg {
+                        path: root._buildSineSvg(wavyShape.shapeW, root.waveLength, root.waveAmplitude, wavyShape.centerY)
+                    }
                 }
             }
         }

@@ -71,6 +71,7 @@ Singleton {
     readonly property int notifCount: NotificationService.count
     readonly property var notifications: NotificationService.history
     property bool _recBooted: false
+    property bool _recProbePending: false
     property double _lastRecToggleMs: 0
 
     property real _prevCpuTotal: 0
@@ -102,12 +103,12 @@ Singleton {
         }
     }
 
-    // Lightweight recording state monitor (throttled when idle/gaming; paused on LockScreen)
+    // Lightweight recording state monitor: 2.5s while recording, 20s idle, 0% CPU in Game Mode / fullscreen / LockScreen
     Timer {
         id: recProbeTimer
-        interval: root.recOn ? 2500 : (root.gamingQuiet ? 30000 : 8000)
+        interval: root.recOn ? 2500 : 20000
         repeat: true
-        running: !HyprService.screenLocked
+        running: !HyprService.screenLocked && (root.recOn || !root.gamingQuiet)
         onTriggered: root.refreshRecording()
     }
 
@@ -130,9 +131,40 @@ Singleton {
 
     Timer {
         id: recCheckSoonTimer
-        interval: 700
+        interval: 380
         repeat: false
-        onTriggered: root.refreshRecording()
+        onTriggered: root.probeRecNow()
+    }
+
+    Timer {
+        id: recEventConfirmTimer
+        interval: 260
+        repeat: false
+        onTriggered: root.probeRecNow()
+    }
+
+    // Kernel inotify watcher on gpu-screen-recorder start marker (0% CPU in idle; instant reaction on external start/stop)
+    FileView {
+        id: recStartWatch
+        path: "/tmp/arzon-replay-gsr.start"
+        watchChanges: true
+        printErrors: false
+        onLoaded: root.probeRecNow()
+        onFileChanged: root.probeRecNow()
+        onLoadFailed: {
+            if (root.recOn)
+                root.probeRecNow();
+        }
+    }
+
+    // Instant reaction to recording start/stop/saved notifications from external scripts/keybinds
+    Connections {
+        target: NotificationService
+        function onRecordingEventDetected(started) {
+            root.probeRecNow();
+            if (started)
+                recEventConfirmTimer.restart();
+        }
     }
 
     Timer {
@@ -237,6 +269,12 @@ Singleton {
             "  printf '1 %s %s\\n' \"$start\" \"$now\"; " +
             "else printf '0 0 0\\n'; fi"
         ]
+        onExited: {
+            if (root._recProbePending) {
+                root._recProbePending = false;
+                recProbeProc.running = true;
+            }
+        }
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = text.trim();
@@ -318,8 +356,16 @@ Singleton {
         if (!ctrlProc.running) ctrlProc.running = true;
     }
 
+    function probeRecNow() {
+        if (recProbeProc.running) {
+            root._recProbePending = true;
+            return;
+        }
+        recProbeProc.running = true;
+    }
+
     function refreshRecording() {
-        if (!recProbeProc.running) recProbeProc.running = true;
+        root.probeRecNow();
     }
 
     function setBrightness(val, showOsd) {

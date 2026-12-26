@@ -242,18 +242,25 @@ Item {
 
     function syncAsyncProviders() {
         if (!root.active) {
-            root._clipRefreshedThisSession = false;
+            if (root._clipRefreshedThisSession) {
+                root._clipRefreshedThisSession = false;
+                ClipboardService.scheduleThumbCleanup();
+            }
             return;
         }
         if (root.effectiveMode === "clipboard") {
             fileDebounce.stop();
+            ClipboardService.cancelThumbCleanup();
             if (!root._clipRefreshedThisSession) {
                 root._clipRefreshedThisSession = true;
                 ClipboardService.refresh();
             }
             return;
         }
-        root._clipRefreshedThisSession = false;
+        if (root._clipRefreshedThisSession) {
+            root._clipRefreshedThisSession = false;
+            ClipboardService.scheduleThumbCleanup();
+        }
         if (root.effectiveMode === "files") {
             const t = root.searchTerm;
             if (t.length >= 1) {
@@ -280,7 +287,10 @@ Item {
             if (fdProc.running)
                 fdProc.running = false;
             root.fileBusy = false;
-            root._clipRefreshedThisSession = false;
+            if (root._clipRefreshedThisSession) {
+                root._clipRefreshedThisSession = false;
+                ClipboardService.scheduleThumbCleanup();
+            }
         }
     }
 
