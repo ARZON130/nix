@@ -162,6 +162,7 @@ Item {
     readonly property var actionCatalog: [
         { id: "color-picker", title: "Color Picker",                    subtitle: "Sample any screen pixel to #HEX (hyprpicker)", icon: "󰈊", shortcut: "",               needsConfirm: false, keys: "pick color picker eyedropper hex hyprpicker sample" },
         { id: "clipboard",    title: "Clipboard History",               subtitle: "Search, pin & copy text and image history",    icon: "󰅌", shortcut: ":",              needsConfirm: false, keys: "clipboard history copy paste cliphist snippets" },
+        { id: "keybinds",     title: "Keybinds Cheat Sheet",            subtitle: "Browse live Hyprland shortcuts & 3D keycaps",  icon: "󰌌", shortcut: "",               needsConfirm: false, keys: "keybinds shortcuts cheatsheet keys hotkeys hyprland bindings" },
         { id: "lock",         title: "Lock Screen",                     subtitle: "Lock Wayland session via PAM",           icon: "󰌾", shortcut: "Super+Ctrl+Shift+L", needsConfirm: false, keys: "lock screen pam session" },
         { id: "shot-region",  title: "Screenshot · Frozen Area",        subtitle: "Freeze monitors, crop and annotate",     icon: "󰹑", shortcut: "Print",              needsConfirm: false, keys: "screenshot region area crop annotate capture shot" },
         { id: "shot-full",    title: "Screenshot · Instant Fullscreen", subtitle: "Capture focused monitor immediately",    icon: "󰊓", shortcut: "Super+Print",        needsConfirm: false, keys: "screenshot fullscreen full print instant shot" },
@@ -863,7 +864,7 @@ Item {
         }
         if (item.kind === "action") {
             const actId = item.payload.actionId;
-            if (actId !== "wallpapers" && actId !== "clipboard" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
+            if (actId !== "wallpapers" && actId !== "clipboard" && actId !== "keybinds" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
                 root.requestClose();
             root.triggerAction(actId);
             return true;

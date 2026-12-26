@@ -4,10 +4,12 @@ import Quickshell
 import Quickshell.Services.SystemTray
 import ".."
 import "../ui"
+import "../services"
 
 // Inline Material 3 DBus context menu for SystemTray items.
-// Instantiates QsMenuOpener strictly while open (zero idle DBus or QML cost),
-// supporting icons, separators, checkboxes/radios, and sliding submenus with Back navigation.
+// Mounted strictly under LazyLoader in ShellBody (0 MB / 0 mapped surfaces when closed),
+// instantiates QsMenuOpener strictly while open, supports icons, separators, checkboxes/radios,
+// sliding submenus with Back navigation, lazy StateLayer ripples, and full keyboard navigation.
 PopupSurface {
     id: root
 
@@ -15,10 +17,46 @@ PopupSurface {
     property string itemName: "App"
     property string itemIcon: ""
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
+
     align: "right"
     layerNamespace: "arzon-qs-tray"
+    handleEscapeInternally: true
     panelWidth: 278
     panelHeight: Math.max(118, Math.min(440, menuLoader.item ? (menuLoader.item.desiredHeight + 28) : 164))
+
+    onPopupKeyPressed: (ev) => {
+        const host = menuLoader.item;
+        if (ev.key === Qt.Key_Escape) {
+            if (host && host.shown > 0)
+                host.goBack();
+            else
+                root.closeRequested();
+            ev.accepted = true;
+            return;
+        }
+        if (!host)
+            return;
+        if (ev.key === Qt.Key_Backspace || ev.key === Qt.Key_Left || ev.key === Qt.Key_H) {
+            if (host.shown > 0) {
+                root.kbNavActive = true;
+                host.goBack();
+                ev.accepted = true;
+            }
+        } else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J) {
+            root.kbNavActive = true;
+            host.moveKbSelection(1);
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K) {
+            root.kbNavActive = true;
+            host.moveKbSelection(-1);
+            ev.accepted = true;
+        } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_Space || ev.key === Qt.Key_Right || ev.key === Qt.Key_L) {
+            root.kbNavActive = true;
+            host.activateKbSelection(ev.key === Qt.Key_Right || ev.key === Qt.Key_L);
+            ev.accepted = true;
+        }
+    }
 
     function openFor(item, name, iconSrc) {
         root.trayItem = item || null;
@@ -75,6 +113,7 @@ PopupSurface {
             property int shown: 0
             property bool sliding: false
             property bool graceOver: false
+            property int kbEntryIdx: -1
 
             readonly property Item activePage: (menuHost.shown >= 0 && menuHost.shown < pagesRep.count)
                 ? pagesRep.itemAt(menuHost.shown)
@@ -90,11 +129,56 @@ PopupSurface {
                 slideTimer.stop();
                 menuHost.sliding = false;
                 menuHost.graceOver = false;
+                menuHost.kbEntryIdx = -1;
                 graceTimer.restart();
                 menuHost.shown = 0;
                 menuHost.trail = [];
                 pagesModel.clear();
                 pagesModel.append({ depth: 0 });
+            }
+
+            function _selectableIndices() {
+                const pg = menuHost.activePage;
+                if (!pg || !pg.cleanEntries)
+                    return [];
+                const out = [];
+                for (let i = 0; i < pg.cleanEntries.length; i++) {
+                    const e = pg.cleanEntries[i];
+                    if (e && !root.isSeparatorEntry(e) && e.enabled)
+                        out.push(i);
+                }
+                return out;
+            }
+
+            function moveKbSelection(delta) {
+                const list = menuHost._selectableIndices();
+                if (list.length === 0) {
+                    menuHost.kbEntryIdx = -1;
+                    return;
+                }
+                const curPos = list.indexOf(menuHost.kbEntryIdx);
+                const nextPos = curPos < 0
+                    ? (delta >= 0 ? 0 : list.length - 1)
+                    : ((curPos + delta + list.length) % list.length);
+                menuHost.kbEntryIdx = list[nextPos];
+            }
+
+            function activateKbSelection(submenuOnly) {
+                const pg = menuHost.activePage;
+                if (!pg || !pg.cleanEntries)
+                    return;
+                const idx = menuHost.kbEntryIdx;
+                if (idx < 0 || idx >= pg.cleanEntries.length)
+                    return;
+                const e = pg.cleanEntries[idx];
+                if (!e || root.isSeparatorEntry(e) || !e.enabled)
+                    return;
+                if (e.hasChildren) {
+                    menuHost.pushSubmenu(e);
+                } else if (!submenuOnly) {
+                    e.triggered();
+                    root.closeRequested();
+                }
             }
 
             function pushSubmenu(entry) {
@@ -104,20 +188,33 @@ PopupSurface {
                     pagesModel.remove(pagesModel.count - 1);
                 menuHost.trail = menuHost.trail.slice(0, menuHost.shown).concat([entry]);
                 pagesModel.append({ depth: menuHost.trail.length });
-                menuHost.sliding = true;
-                slideTimer.restart();
+                menuHost.kbEntryIdx = -1;
+                menuHost.sliding = !root.reducedMotion;
+                if (menuHost.sliding)
+                    slideTimer.restart();
                 menuHost.shown = menuHost.trail.length;
             }
 
             function goBack() {
                 if (menuHost.shown <= 0)
                     return;
-                menuHost.sliding = true;
-                slideTimer.restart();
+                menuHost.kbEntryIdx = -1;
+                menuHost.sliding = !root.reducedMotion;
+                if (menuHost.sliding)
+                    slideTimer.restart();
                 menuHost.shown = menuHost.shown - 1;
+                if (!menuHost.sliding) {
+                    while (pagesModel.count > menuHost.shown + 1)
+                        pagesModel.remove(pagesModel.count - 1);
+                    menuHost.trail = menuHost.trail.slice(0, menuHost.shown);
+                }
             }
 
             Component.onCompleted: menuHost.resetMenu()
+            Component.onDestruction: {
+                graceTimer.stop();
+                slideTimer.stop();
+            }
 
             Timer {
                 id: graceTimer
@@ -470,6 +567,7 @@ PopupSurface {
                                 Item {
                                     id: entryRow
                                     required property var modelData
+                                    required property int index
                                     readonly property var entry: entryRow.modelData
                                     readonly property bool isSep: root.isSeparatorEntry(entryRow.entry)
                                     readonly property bool isDisabled: !entryRow.isSep && !!entryRow.entry && !entryRow.entry.enabled
@@ -498,18 +596,33 @@ PopupSurface {
 
                                     // Interactive entry row
                                     Rectangle {
+                                        id: entryBg
+                                        readonly property bool kbFocused: root.kbNavActive && pageFlick.index === menuHost.shown && entryRow.index === menuHost.kbEntryIdx
                                         visible: !entryRow.isSep
                                         anchors.fill: parent
-                                        radius: (entryMa.containsMouse || entryRow.isChecked) ? Theme.radiusSm : Math.max(4, Theme.radiusSm - 2)
+                                        radius: (entryMa.containsMouse || entryRow.isChecked || kbFocused) ? Theme.radiusSm : Math.max(4, Theme.radiusSm - 2)
                                         color: entryRow.isDisabled
                                             ? "transparent"
                                             : (entryMa.pressed
                                                 ? Theme.alpha(Theme.accent, 0.24)
-                                                : (entryRow.isChecked
+                                                : ((entryRow.isChecked || kbFocused)
                                                     ? Theme.accentTint
                                                     : (entryMa.containsMouse ? Theme.tint10 : "transparent")))
+                                        border.width: kbFocused ? 1 : 0
+                                        border.color: Theme.accent
+                                        clip: true
 
-                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                        Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : 120 } }
+
+                                        StateLayer {
+                                            id: entryState
+                                            visible: !entryRow.isDisabled
+                                            autoRipple: false
+                                            hovered: entryMa.containsMouse
+                                            pressed: entryMa.pressed
+                                            radius: entryBg.radius
+                                            tint: Theme.accent
+                                        }
 
                                         // Leading icon or checkbox/radio glyph
                                         Item {
@@ -589,6 +702,7 @@ PopupSurface {
                                             enabled: !entryRow.isDisabled
                                             hoverEnabled: !entryRow.isDisabled
                                             cursorShape: entryRow.isDisabled ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                            onPressed: (mouse) => entryState.triggerRipple(mouse.x, mouse.y)
                                             onClicked: {
                                                 if (!entryRow.entry)
                                                     return;

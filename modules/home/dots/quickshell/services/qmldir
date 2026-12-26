@@ -8,6 +8,7 @@ singleton HardwareService 1.0 HardwareService.qml
 singleton HyprService 1.0 HyprService.qml
 singleton IdleService 1.0 IdleService.qml
 singleton KdeConnectService 1.0 KdeConnectService.qml
+singleton KeybindsService 1.0 KeybindsService.qml
 singleton LyricsService 1.0 LyricsService.qml
 singleton MediaService 1.0 MediaService.qml
 singleton NetworkService 1.0 NetworkService.qml

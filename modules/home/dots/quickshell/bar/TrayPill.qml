@@ -4,15 +4,24 @@ import Quickshell
 import Quickshell.Services.SystemTray
 import ".."
 import "../ui"
+import "../services"
 
-// Native SystemTray bar pill with optional Compact Pile mode (overlapped icon stack)
-// and right-click inline Material 3 DBus menu trigger. Auto-hides completely when empty.
+// Native SystemTray bar pill with optional Compact Pile mode, per-icon anchored
+// Material 3 DBus context menu, tactile lazy StateLayers, and on-demand hover tooltip.
+// Auto-hides completely when empty; zero idle timers or mapped popup surfaces.
 Pill {
     id: root
 
     property bool pileExpanded: false
+    property bool suppressTooltip: false
 
-    signal menuRequested(var trayItem, string itemName, string itemIcon)
+    property Item _hoveredSlot: null
+    property string _hoveredTitle: ""
+    property bool _tooltipVisible: false
+
+    signal menuRequested(var trayItem, string itemName, string itemIcon, var anchorItem)
+
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
 
     readonly property var orderedItems: {
         const raw = (SystemTray.items && SystemTray.items.values) ? SystemTray.items.values : [];
@@ -64,6 +73,15 @@ Pill {
         return raw === raw.toLowerCase() ? (raw.charAt(0).toUpperCase() + raw.slice(1)) : raw;
     }
 
+    function itemTooltip(item) {
+        if (!item)
+            return "";
+        const tt = String(item.tooltipTitle || "").trim();
+        const t = String(item.title || "").trim();
+        const idStr = String(item.id || "").trim();
+        return tt || t || root.itemName(item) || idStr;
+    }
+
     function iconSource(raw) {
         if (!raw)
             return "";
@@ -75,9 +93,33 @@ Pill {
         return "file://" + s.substring(q + 6) + "/" + name.substring(name.lastIndexOf("/") + 1);
     }
 
+    function _beginHover(slotItem, text) {
+        if (root.suppressTooltip || HardwareService.gameMode || !slotItem || !text)
+            return;
+        root._hoveredSlot = slotItem;
+        root._hoveredTitle = text;
+        if (!root._tooltipVisible)
+            tooltipDelayTimer.restart();
+    }
+
+    function _endHover(slotItem) {
+        if (slotItem && root._hoveredSlot !== slotItem)
+            return;
+        tooltipDelayTimer.stop();
+        root._tooltipVisible = false;
+        root._hoveredSlot = null;
+        root._hoveredTitle = "";
+    }
+
+    onSuppressTooltipChanged: {
+        if (root.suppressTooltip)
+            root._endHover(null);
+    }
+
     onTrayCountChanged: {
         if (root.trayCount <= 2)
             root.pileExpanded = false;
+        root._endHover(null);
     }
 
     Connections {
@@ -88,19 +130,81 @@ Pill {
         }
     }
 
+    Component.onDestruction: tooltipDelayTimer.stop()
+
+    Timer {
+        id: tooltipDelayTimer
+        interval: 400
+        repeat: false
+        onTriggered: {
+            if (root._hoveredSlot && !root.suppressTooltip && !HardwareService.gameMode)
+                root._tooltipVisible = true;
+        }
+    }
+
+    // On-demand click-through tooltip PopupWindow (0 mapped surfaces when not hovering)
+    Loader {
+        id: tooltipLoader
+        active: root._tooltipVisible && root._hoveredSlot !== null && !root.suppressTooltip && !HardwareService.gameMode
+
+        sourceComponent: PopupWindow {
+            visible: true
+            color: "transparent"
+            anchor {
+                window: root.QsWindow.window
+                item: root._hoveredSlot
+                edges: Prefs.barBottom ? Edges.Top : Edges.Bottom
+                gravity: Prefs.barBottom ? Edges.Top : Edges.Bottom
+            }
+            mask: Region {}
+
+            implicitWidth: Math.ceil(tipCard.implicitWidth) + 8
+            implicitHeight: Math.ceil(tipCard.implicitHeight) + 12
+
+            Rectangle {
+                id: tipCard
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Prefs.barBottom ? 2 : 6
+                implicitWidth: Math.min(240, Math.ceil(tipTxt.implicitWidth) + 18)
+                implicitHeight: Math.ceil(tipTxt.implicitHeight) + 10
+                width: implicitWidth
+                height: implicitHeight
+                radius: Theme.radiusPill
+                color: Theme.alpha(Theme.surfaceContainer, 0.96)
+                border.width: 1
+                border.color: Theme.pillBorder
+
+                Text {
+                    id: tipTxt
+                    anchors.centerIn: parent
+                    width: Math.min(implicitWidth, 222)
+                    text: root._hoveredTitle
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.fs(11)
+                    font.weight: Font.Medium
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                }
+            }
+        }
+    }
+
     visible: Prefs.showTray && root.trayCount > 0
     horizontalPadding: root.showAsPile ? 10 : 6
     interactive: root.showAsPile
 
     onClicked: {
+        root._endHover(null);
         if (root.showAsPile)
             root.pileExpanded = true;
     }
 
     onRightClicked: {
+        root._endHover(null);
         if (root.showAsPile && root.orderedItems.length > 0) {
             const first = root.orderedItems[0];
-            root.menuRequested(first, root.itemName(first), root.iconSource(first.icon));
+            root.menuRequested(first, root.itemName(first), root.iconSource(first.icon), root);
         }
     }
 
@@ -229,6 +333,7 @@ Pill {
                     readonly property var trayObj: slot.modelData
                     readonly property string src: trayObj ? root.iconSource(trayObj.icon) : ""
                     readonly property string name: root.itemName(trayObj)
+                    readonly property string tipText: root.itemTooltip(trayObj)
                     readonly property bool needsAttention: !!trayObj && trayObj.status === Status.NeedsAttention
                     readonly property bool symbolic: src.indexOf("-symbolic") !== -1
 
@@ -236,16 +341,29 @@ Pill {
                     height: root.slotPx
                     anchors.verticalCenter: parent.verticalCenter
 
+                    Component.onDestruction: root._endHover(slot)
+
                     Rectangle {
+                        id: slotBg
                         anchors.fill: parent
                         radius: Math.max(6, Math.round(root.slotPx * 0.34))
                         color: slotMa.pressed
                             ? Theme.alpha(Theme.accent, 0.22)
                             : (slotMa.containsMouse ? Theme.tint10 : "transparent")
                         scale: slotMa.pressed ? 0.90 : (slotMa.containsMouse ? 1.06 : 1.0)
+                        clip: true
 
-                        Behavior on color { ColorAnimation { duration: 130 } }
-                        Behavior on scale { Anim { type: Anim.Jiggle } }
+                        Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : 130 } }
+                        Behavior on scale { enabled: !root.reducedMotion; Anim { type: Anim.Jiggle } }
+
+                        StateLayer {
+                            id: slotState
+                            autoRipple: false
+                            hovered: slotMa.containsMouse
+                            pressed: slotMa.pressed
+                            radius: slotBg.radius
+                            tint: Theme.accent
+                        }
 
                         Image {
                             id: slotImg
@@ -306,16 +424,23 @@ Pill {
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
+                        onEntered: root._beginHover(slot, slot.tipText)
+                        onExited: root._endHover(slot)
+                        onPressed: (mouse) => {
+                            root._endHover(slot);
+                            slotState.triggerRipple(mouse.x, mouse.y);
+                        }
                         onClicked: (mouse) => {
+                            root._endHover(slot);
                             if (!slot.trayObj)
                                 return;
                             if (mouse.button === Qt.RightButton) {
-                                root.menuRequested(slot.trayObj, slot.name, slot.src);
+                                root.menuRequested(slot.trayObj, slot.name, slot.src, slot);
                             } else if (mouse.button === Qt.MiddleButton) {
                                 slot.trayObj.secondaryActivate();
                             } else {
                                 if (slot.trayObj.onlyMenu)
-                                    root.menuRequested(slot.trayObj, slot.name, slot.src);
+                                    root.menuRequested(slot.trayObj, slot.name, slot.src, slot);
                                 else
                                     slot.trayObj.activate();
                             }
@@ -332,9 +457,20 @@ Pill {
                 anchors.verticalCenter: parent.verticalCenter
 
                 Rectangle {
+                    id: collapseBg
                     anchors.fill: parent
                     radius: Math.max(5, Math.round(root.slotPx * 0.30))
                     color: collapseMa.containsMouse ? Theme.tint10 : "transparent"
+                    clip: true
+
+                    StateLayer {
+                        id: collapseState
+                        autoRipple: false
+                        hovered: collapseMa.containsMouse
+                        pressed: collapseMa.pressed
+                        radius: collapseBg.radius
+                        tint: Theme.accent
+                    }
 
                     Text {
                         anchors.centerIn: parent
@@ -350,6 +486,7 @@ Pill {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    onPressed: (mouse) => collapseState.triggerRipple(mouse.x, mouse.y)
                     onClicked: root.pileExpanded = false
                 }
             }

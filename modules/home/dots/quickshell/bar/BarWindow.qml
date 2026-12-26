@@ -80,6 +80,20 @@ PanelWindow {
         };
     }
 
+    function makeAnchorForItem(item) {
+        if (!item)
+            return bar.makeAnchor(null, null);
+        const sw = bar.targetScreen ? Math.round(bar.targetScreen.width) : Math.max(800, Math.round(bar.width));
+        const pt = item.mapToItem(barStage, 0, 0);
+        return {
+            screen: bar.targetScreen,
+            x: Math.round(Prefs.effectiveSideMargin + pt.x),
+            width: Math.max(24, Math.round(item.width)),
+            height: Prefs.barHeight,
+            screenWidth: sw
+        };
+    }
+
     // Allows IPC / cross-panel triggers in shell.qml to anchor directly under the matching bar pill
     function anchorFor(panelName) {
         if (panelName === "clock")
@@ -331,7 +345,8 @@ PanelWindow {
         TrayPill {
             id: trayPill
             active: bar.activePanel === "tray"
-            onMenuRequested: (trayItem, itemName, itemIcon) => bar.trayMenuRequested(trayItem, itemName, itemIcon, bar.makeAnchor(trayPill, rightGroup))
+            suppressTooltip: bar.activePanel !== ""
+            onMenuRequested: (trayItem, itemName, itemIcon, anchorItem) => bar.trayMenuRequested(trayItem, itemName, itemIcon, anchorItem ? bar.makeAnchorForItem(anchorItem) : bar.makeAnchor(trayPill, rightGroup))
         }
 
         NotifPill {

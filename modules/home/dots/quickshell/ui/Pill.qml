@@ -1,5 +1,6 @@
 import QtQuick
 import ".."
+import "../services"
 
 // Reusable bar island/capsule container adapting cleanly to Islands, Capsule (with concave edge blend),
 // and Full styles with smooth width transitions and micro hover/press spring feedback.
@@ -11,16 +12,19 @@ Rectangle {
     property int horizontalPadding: 10
     default property alias content: inner.data
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
+
     signal clicked()
     signal rightClicked()
     signal middleClicked()
     signal wheeled(int deltaY)
 
-    readonly property int targetWidth: inner.implicitWidth + pill.horizontalPadding * 2
+    readonly property int targetWidth: Math.ceil(inner.implicitWidth) + pill.horizontalPadding * 2
     implicitWidth: pill.targetWidth
     implicitHeight: Prefs.barHeight
 
     Behavior on implicitWidth {
+        enabled: !pill.reducedMotion
         Anim { type: Anim.FastSpatial }
     }
 
@@ -47,12 +51,13 @@ Rectangle {
     transformOrigin: Prefs.barCapsule ? (Prefs.barBottom ? Item.Bottom : Item.Top) : Item.Center
 
     Behavior on color {
-        ColorAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+        ColorAnimation { duration: pill.reducedMotion ? 0 : Theme.animNormal; easing.type: Easing.OutCubic }
     }
     Behavior on border.color {
-        ColorAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+        ColorAnimation { duration: pill.reducedMotion ? 0 : Theme.animNormal; easing.type: Easing.OutCubic }
     }
     Behavior on scale {
+        enabled: !pill.reducedMotion
         Anim { type: Anim.Jiggle }
     }
 
@@ -71,8 +76,8 @@ Rectangle {
         opacity: pill.active ? 0.92 : 0.0
         z: 2
 
-        Behavior on width { Anim { type: Anim.SpatialSpring } }
-        Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on width { enabled: !pill.reducedMotion; Anim { type: Anim.SpatialSpring } }
+        Behavior on opacity { enabled: !pill.reducedMotion; Anim { type: Anim.FastEffects } }
     }
 
     // Concave edge-blend fillets on left & right when Capsule mode meets screen top/bottom edge
@@ -133,7 +138,9 @@ Rectangle {
     }
 
     StateLayer {
+        id: pillState
         visible: pill.interactive
+        autoRipple: false
         hovered: ma.containsMouse
         pressed: ma.pressed
         tint: pill.active ? Theme.accent : Theme.text
@@ -151,6 +158,7 @@ Rectangle {
         hoverEnabled: pill.interactive
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         cursorShape: pill.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onPressed: (mouse) => pillState.triggerRipple(mouse.x, mouse.y)
         onClicked: (mouse) => {
             if (mouse.button === Qt.RightButton)
                 pill.rightClicked();

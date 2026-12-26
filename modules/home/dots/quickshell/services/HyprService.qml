@@ -25,11 +25,14 @@ Singleton {
     property bool screenLocked: false
     property bool _pendingClientsRefresh: false
     property int _fsRev: 0
+    property var _urgentWsMap: ({})
 
     // Hyprspace plugin state (detected once at startup & on configreloaded; zero idle polling)
     property bool hyprspaceLoaded: false
     property bool hyprspaceOpen: false
     property double _hyprspaceOpenedAtMs: 0
+
+    signal configReloaded()
 
     function normalizeAddress(addr) {
         const s = String(addr || "").trim().toLowerCase();
@@ -306,7 +309,43 @@ Singleton {
                 if (root.hyprspaceOpen)
                     root.hyprspaceOpen = false;
                 pluginsRefreshDebounce.restart();
+                root.configReloaded();
                 return;
+            }
+
+            if (name === "urgent") {
+                const addr = root.normalizeAddress(data);
+                if (addr !== "") {
+                    const list = root.clients || [];
+                    for (let i = 0; i < list.length; i++) {
+                        const c = list[i];
+                        if (c && c._normAddr === addr && c.workspace && Number(c.workspace.id) > 0) {
+                            const wid = Number(c.workspace.id);
+                            if (wid !== root.activeWorkspaceId) {
+                                const nextU = {};
+                                for (const k in root._urgentWsMap)
+                                    nextU[k] = root._urgentWsMap[k];
+                                nextU[wid] = true;
+                                root._urgentWsMap = nextU;
+                            }
+                            break;
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (name === "workspace" || name === "workspacev2") {
+                const rawId = name === "workspacev2" ? data.split(",")[0] : data;
+                const wid = parseInt(rawId, 10) || 0;
+                if (wid > 0 && root._urgentWsMap && root._urgentWsMap[wid]) {
+                    const nextU = {};
+                    for (const k in root._urgentWsMap) {
+                        if (Number(k) !== wid)
+                            nextU[k] = root._urgentWsMap[k];
+                    }
+                    root._urgentWsMap = nextU;
+                }
             }
 
             if (name === "activewindowv2") {
@@ -525,6 +564,17 @@ Singleton {
 
     function isOccupied(wsId) {
         return root.occupiedMap[wsId] === true;
+    }
+
+    function isUrgent(wsId) {
+        if (root._urgentWsMap && root._urgentWsMap[wsId] === true)
+            return true;
+        for (let i = 0; i < root.workspaces.length; i++) {
+            const ws = root.workspaces[i];
+            if (ws && ws.id === wsId && ws.urgent === true)
+                return true;
+        }
+        return false;
     }
 
     function workspaceOnScreen(screenName) {

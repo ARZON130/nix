@@ -34,6 +34,9 @@ Scope {
     property var _panelAnchors: ({})
     property string _ccPage: "main"
     property string _clockTab: "today"
+    property var _trayItem: null
+    property string _trayName: "App"
+    property string _trayIcon: ""
 
     readonly property bool dropzoneOpen: root.activePanel === "dropzone"
     readonly property bool paletteOpen: root.activePanel === "palette"
@@ -46,6 +49,7 @@ Scope {
     readonly property bool drawerOpen: root.activePanel === "drawer"
     readonly property bool overviewOpen: root.activePanel === "overview"
     readonly property bool editOpen: root.activePanel === "edit"
+    readonly property bool keybindsOpen: root.activePanel === "keybinds"
 
     Connections {
         target: Prefs
@@ -144,9 +148,7 @@ Scope {
         nextAnchors[panelName] = norm;
         root._panelAnchors = nextAnchors;
 
-        const target = panelName === "tray"    ? trayMenuPopup
-                     : panelName === "privacy" ? privacyPopup
-                     : null;
+        const target = panelName === "privacy" ? privacyPopup : null;
         if (!target)
             return;
         target.targetScreen = norm.screen;
@@ -357,6 +359,9 @@ Scope {
         case "color-picker":
             root.triggerColorPicker();
             break;
+        case "keybinds":
+            root.openPanel("keybinds");
+            break;
         case "hub":
             root.closeAllPanels();
             root.hubOpen = true;
@@ -467,11 +472,13 @@ Scope {
             onMediaRequested: (anchor) => root.togglePanel("media", anchor)
             onPrivacyRequested: (anchor) => root.togglePanel("privacy", anchor)
             onTrayMenuRequested: (trayItem, itemName, itemIcon, anchor) => {
-                if (root.activePanel === "tray" && trayMenuPopup.trayItem === trayItem) {
+                if (root.activePanel === "tray" && root._trayItem === trayItem) {
                     root.activePanel = "";
                     return;
                 }
-                trayMenuPopup.openFor(trayItem, itemName, itemIcon);
+                root._trayItem = trayItem || null;
+                root._trayName = (itemName && String(itemName).trim() !== "") ? String(itemName).trim() : "App";
+                root._trayIcon = String(itemIcon || "");
                 root.openPanel("tray", anchor);
             }
             onNotifRequested: (anchor) => root.togglePanel("notif", anchor)
@@ -596,10 +603,26 @@ Scope {
         }
     }
 
-    TrayMenuPopup {
-        id: trayMenuPopup
-        open: root.activePanel === "tray"
-        onCloseRequested: root.closePanel("tray")
+    LazyLoader {
+        id: trayMenuLoader
+        active: root.activePanel === "tray" || (item !== null && item.morphVisible)
+
+        TrayMenuPopup {
+            open: root.activePanel === "tray"
+            trayItem: root._trayItem
+            itemName: root._trayName
+            itemIcon: root._trayIcon
+            targetScreen: root._panelAnchors.tray ? root._panelAnchors.tray.screen : null
+            anchorX: root._panelAnchors.tray ? root._panelAnchors.tray.x : -1
+            anchorWidth: root._panelAnchors.tray ? root._panelAnchors.tray.width : 0
+            anchorHeight: root._panelAnchors.tray ? root._panelAnchors.tray.height : Prefs.barHeight
+            screenWidth: root._panelAnchors.tray ? root._panelAnchors.tray.screenWidth : 1920
+            onCloseRequested: root.closePanel("tray")
+            Component.onDestruction: {
+                if (root.activePanel !== "tray")
+                    root._trayItem = null;
+            }
+        }
     }
 
     PrivacyPopup {
@@ -752,6 +775,16 @@ Scope {
     }
 
     LazyLoader {
+        id: keybindsLoader
+        active: root.keybindsOpen || (item !== null && item.overlayVisible)
+
+        KeybindsOverlay {
+            open: root.keybindsOpen
+            onCloseRequested: root.closePanel("keybinds")
+        }
+    }
+
+    LazyLoader {
         id: hubLoader
         activeAsync: root.hubOpen || hubHold.running
 
@@ -759,6 +792,10 @@ Scope {
             open: root.hubOpen
             page: root.hubPage
             polkitRegistered: polkitDialog.registered
+            onOpenKeybindsOverlayRequested: {
+                root.hubOpen = false;
+                root.openPanel("keybinds");
+            }
             onOpenChanged: {
                 if (root.hubOpen !== open)
                     root.hubOpen = open;
@@ -964,6 +1001,14 @@ Scope {
         target: "colorpicker"
 
         function pick(): void { root.triggerColorPicker(); }
+    }
+
+    IpcHandler {
+        target: "keybinds"
+
+        function toggle(): void { root.togglePanel("keybinds"); }
+        function open(): void { root.openPanel("keybinds"); }
+        function close(): void { root.closePanel("keybinds"); }
     }
 
     IpcHandler {

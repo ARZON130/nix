@@ -18,7 +18,7 @@ PanelWindow {
     property string page: "appearance"   // "appearance" | "motion" | "bar" | "widgets" | "capture" | "devices" | "keybinds"
     property string searchQuery: ""
     property string keybindFilter: ""
-    property var parsedKeybinds: []
+    property string keybindCategory: "all"
     property var recentCaptures: []      // [{ path, name }]
     property string captureFeedback: ""
     property var healthChecks: []        // [{ name, kind, ok, detail }]
@@ -43,6 +43,7 @@ PanelWindow {
     property bool healthCheckExpanded: false
 
     signal openDrawer(string mode)
+    signal openKeybindsOverlayRequested()
     signal openOverview()
     signal openEditMode()
     signal openShotOverlay()
@@ -326,245 +327,10 @@ PanelWindow {
     }
 
     function reloadKeybinds() {
-        hyprConfFile.reload();
-        if (hyprConfFile.text() === "")
-            hyprFallbackFile.reload();
+        KeybindsService.refresh();
     }
 
-    function friendlyKeyToken(tok) {
-        const t = String(tok || "").trim();
-        if (t === "$mod" || t === "SUPER") return "SUPER";
-        if (t === "SHIFT") return "SHIFT";
-        if (t === "CTRL" || t === "CONTROL") return "CTRL";
-        if (t === "ALT") return "ALT";
-        if (t === "code:49") return "'";
-        if (t === "code:34") return "´";
-        if (t === "code:48") return "~";
-        if (t === "bracketleft") return "[";
-        if (t === "bracketright") return "]";
-        if (t === "space") return "SPACE";
-        if (t === "Return") return "ENTER";
-        if (t === "BackSpace") return "BACKSPACE";
-        if (t === "Escape") return "ESC";
-        if (t === "mouse:272") return "LMB";
-        if (t === "mouse:273") return "RMB";
-        if (t === "XF86AudioRaiseVolume") return "VOL+";
-        if (t === "XF86AudioLowerVolume") return "VOL-";
-        if (t === "XF86AudioMute") return "MUTE";
-        if (t === "XF86AudioMicMute") return "MIC MUTE";
-        if (t === "XF86MonBrightnessUp") return "BRI+";
-        if (t === "XF86MonBrightnessDown") return "BRI-";
-        if (t === "XF86AudioPlay") return "PLAY";
-        if (t === "XF86AudioNext") return "NEXT";
-        if (t === "XF86AudioPrev") return "PREV";
-        return t.toUpperCase();
-    }
-
-    function describeBind(dispatcher, arg, sectionHint) {
-        const d = String(dispatcher || "").trim();
-        const a = String(arg || "").trim();
-        const low = a.toLowerCase();
-
-        if (d === "exec") {
-            if (low.indexOf("shellipc launcher") !== -1) return { cat: "Quickshell & UI", desc: "Open App Launcher" };
-            if (low.indexOf("shellipc wallpaper") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Wallpaper Picker" };
-            if (low.indexOf("shellipc settings") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Arzon Settings Hub" };
-            if (low.indexOf("shellipc control") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Control Center" };
-            if (low.indexOf("shellipc bluetooth") !== -1) return { cat: "Quickshell & UI", desc: "Open Bluetooth Panel" };
-            if (low.indexOf("shellipc notif-act") !== -1) return { cat: "Quickshell & UI", desc: "Act on / Dismiss Latest Notification" };
-            if (low.indexOf("shellipc notif-clear") !== -1) return { cat: "Quickshell & UI", desc: "Clear All Notifications" };
-            if (low.indexOf("shellipc notif-dnd") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Do Not Disturb" };
-            if (low.indexOf("shellipc osd-vol-up") !== -1) return { cat: "Media & Audio", desc: "Volume Up (Native OSD)" };
-            if (low.indexOf("shellipc osd-vol-down") !== -1) return { cat: "Media & Audio", desc: "Volume Down (Native OSD)" };
-            if (low.indexOf("shellipc osd-vol-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Audio Mute (Native OSD)" };
-            if (low.indexOf("shellipc osd-mic-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Microphone Mute (Native OSD)" };
-            if (low.indexOf("shellipc osd-bright-up") !== -1) return { cat: "Media & Audio", desc: "Brightness Up (Native OSD)" };
-            if (low.indexOf("shellipc osd-bright-down") !== -1) return { cat: "Media & Audio", desc: "Brightness Down (Native OSD)" };
-            if (low.indexOf("shellipc osd-caps") !== -1) return { cat: "Quickshell & UI", desc: "Caps Lock OSD Indicator" };
-            if (low.indexOf("shellipc osd-num") !== -1) return { cat: "Quickshell & UI", desc: "Num Lock OSD Indicator" };
-            if (low.indexOf("shellipc audio-cycle") !== -1) return { cat: "Media & Audio", desc: "Cycle Audio Output Device" };
-            if (low.indexOf("windowpop") !== -1 || low.indexOf("window-pop") !== -1) return { cat: "Windows & Layout", desc: "Pop Window Out (Float & Pin)" };
-            if (low.indexOf("shellipc themes") !== -1) return { cat: "Quickshell & UI", desc: "Open Theme Settings" };
-            if (low.indexOf("shellipc power") !== -1) return { cat: "Lock & System", desc: "Toggle Power & Session Menu" };
-            if (low.indexOf("shellipc lock") !== -1) return { cat: "Lock & System", desc: "Lock Screen (Quickshell PAM)" };
-            if (low.indexOf("shellipc overview") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Workspace Overview (Selected Backend)" };
-            if (low.indexOf("shellipc hyprspace") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Hyprspace Overview (Direct)" };
-            if (low.indexOf("shellipc edit") !== -1) return { cat: "Quickshell & UI", desc: "Toggle Desktop Widget Editor" };
-            if (low.indexOf("shellipc close") !== -1) return { cat: "Quickshell & UI", desc: "Close Active Shell Popup" };
-            if (low.indexOf("shellipc reload") !== -1) return { cat: "Lock & System", desc: "Restart Shell Daemon" };
-            if (low.indexOf("shellipc dropzone") !== -1) return { cat: "KDE Connect & Huion", desc: "Toggle Phone Drop Zone" };
-            if (low.indexOf("shellipc kdeconnect") !== -1) return { cat: "KDE Connect & Huion", desc: "KDE Connect (Drop Zone / Control Center)" };
-            if (low.indexOf("kdeconnect-share") !== -1) return { cat: "KDE Connect & Huion", desc: "Quick Share File(s) to Phone" };
-            if (low.indexOf("huion") !== -1) return { cat: "KDE Connect & Huion", desc: "Toggle Huion Stylus Output" };
-            if (low.indexOf("screenshot-smart") !== -1) return { cat: "Screenshots & Recording", desc: "Frozen Area Screenshot & Annotate" };
-            if (low.indexOf("screenshot-instant") !== -1) return { cat: "Screenshots & Recording", desc: "Instant Fullscreen Screenshot" };
-            if (low.indexOf("screenshot-menu") !== -1) return { cat: "Screenshots & Recording", desc: "Open Screenshot Overlay" };
-            if (low.indexOf("pin-tracing") !== -1) return { cat: "Screenshots & Recording", desc: "Toggle Pin Tracing (Click-Through)" };
-            if (low.indexOf("pin-hide") !== -1) return { cat: "Screenshots & Recording", desc: "Hide / Show All Reference Pins" };
-            if (low.indexOf("pin-close") !== -1) return { cat: "Screenshots & Recording", desc: "Close All Reference Pins" };
-            if (low.indexOf("active-window") !== -1) return { cat: "Screenshots & Recording", desc: "Capture Active Window" };
-            if (low.indexOf("pick-window") !== -1) return { cat: "Screenshots & Recording", desc: "Pick Window to Capture" };
-            if (low.indexOf("annotate") !== -1) return { cat: "Screenshots & Recording", desc: "Area Capture into Annotator" };
-            if (low.indexOf("delay") !== -1) return { cat: "Screenshots & Recording", desc: "3s Delayed Fullscreen Capture" };
-            if (low.indexOf("qsshot all") !== -1 || low.indexOf("screenshot.sh all") !== -1) return { cat: "Screenshots & Recording", desc: "Capture All Monitors Combined" };
-            if (low.indexOf("replay") !== -1) return { cat: "Screenshots & Recording", desc: "Toggle Screen Recording" };
-            if (low.indexOf("cwdlaunch terminal") !== -1 || low.indexOf("cwd-launch.sh terminal") !== -1) return { cat: "Applications", desc: "Open Terminal (Inherit Active CWD)" };
-            if (low.indexOf("cwdlaunch files") !== -1 || low.indexOf("cwd-launch.sh files") !== -1) return { cat: "Applications", desc: "Open Files in Active CWD (Nautilus)" };
-            if (low.indexOf("winopacity opaque") !== -1 || low.indexOf("window-opacity-toggle.sh opaque") !== -1) return { cat: "Windows & Layout", desc: "Toggle Forced Solid Opaque Window" };
-            if (low.indexOf("winopacity") !== -1 || low.indexOf("window-opacity-toggle") !== -1) return { cat: "Windows & Layout", desc: "Toggle Focused Window Translucency" };
-            if (low.indexOf("docklaunch") !== -1 || low.indexOf("dock-launch") !== -1) {
-                const dm = low.match(/([1-9])\s*$/);
-                return { cat: "Applications", desc: "Dock Pinned App #" + (dm ? dm[1] : "") + " (Launch or Focus)" };
-            }
-            if (low.indexOf("launchfocus --new") !== -1 && low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Open New Firefox Window" };
-            if (low.indexOf("launchfocus") !== -1 && low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch or Focus Firefox" };
-            if (low.indexOf("launchfocus") !== -1 && low.indexOf("nautilus") !== -1) return { cat: "Applications", desc: "Launch or Focus Files (Nautilus)" };
-            if (low.indexOf("launchfocus --new") !== -1 && low.indexOf("steam") !== -1) return { cat: "Applications", desc: "Force Launch Steam" };
-            if (low.indexOf("launchfocus") !== -1 && low.indexOf("steam") !== -1) return { cat: "Applications", desc: "Launch or Focus Steam" };
-            if (low.indexOf("alacritty") !== -1) return { cat: "Applications", desc: "Open Fresh Terminal (Home)" };
-            if (low.indexOf("scratch") !== -1) return { cat: "Applications", desc: "Toggle Terminal Scratchpad" };
-            if (low.indexOf("qsclip") !== -1 || low.indexOf("clipboard-picker") !== -1) return { cat: "Applications", desc: "Open Clipboard History" };
-            if (low.indexOf("firefox") !== -1) return { cat: "Applications", desc: "Launch Firefox Browser" };
-            if (low.indexOf("nautilus") !== -1) return { cat: "Applications", desc: "Launch Files (Nautilus)" };
-            if (low.indexOf("whatsapp") !== -1) return { cat: "Applications", desc: "Open WhatsApp Web" };
-            if (low.indexOf("steam") !== -1) return { cat: "Applications", desc: "Launch Steam" };
-            if (low.indexOf("notify-send") !== -1 && low.indexOf("passthrough") === -1) return { cat: "Quickshell & UI", desc: "Send Test Notification" };
-            if (low.indexOf("passthrough") !== -1) return { cat: "Lock & System", desc: "Toggle VM Keybind Passthrough" };
-            if (low.indexOf("hyprctl reload") !== -1) return { cat: "Lock & System", desc: "Reload Hyprland Config" };
-            if (low.indexOf("vol-up") !== -1) return { cat: "Media & Audio", desc: "Volume Up" };
-            if (low.indexOf("vol-down") !== -1) return { cat: "Media & Audio", desc: "Volume Down" };
-            if (low.indexOf("vol-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Audio Mute" };
-            if (low.indexOf("mic-mute") !== -1) return { cat: "Media & Audio", desc: "Toggle Microphone Mute" };
-            if (low.indexOf("bright-up") !== -1) return { cat: "Media & Audio", desc: "Brightness Up" };
-            if (low.indexOf("bright-down") !== -1) return { cat: "Media & Audio", desc: "Brightness Down" };
-            if (low.indexOf("play-pause") !== -1) return { cat: "Media & Audio", desc: "Media Play / Pause" };
-            if (low.indexOf("playerctl next") !== -1) return { cat: "Media & Audio", desc: "Next Media Track" };
-            if (low.indexOf("playerctl previous") !== -1) return { cat: "Media & Audio", desc: "Previous Media Track" };
-            return { cat: sectionHint || "Applications", desc: a };
-        }
-        if (d === "killactive") return { cat: "Windows & Layout", desc: "Close Active Window" };
-        if (d === "forcekillactive") return { cat: "Windows & Layout", desc: "Force Kill Active Window" };
-        if (d === "fullscreen") return { cat: "Windows & Layout", desc: a === "1" ? "Maximize Window (Keep Bar)" : "Toggle True Fullscreen" };
-        if (d === "togglefloating") return { cat: "Windows & Layout", desc: "Toggle Floating Window" };
-        if (d === "settiled") return { cat: "Windows & Layout", desc: "Tile Active Window" };
-        if (d === "pseudo") return { cat: "Windows & Layout", desc: "Toggle Pseudo-Tiling" };
-        if (d === "pin") return { cat: "Windows & Layout", desc: "Pin Floating Window Across Workspaces" };
-        if (d === "layoutmsg") {
-            if (a === "swapsplit") return { cat: "Windows & Layout", desc: "Swap Split Panes" };
-            if (a === "togglesplit") return { cat: "Windows & Layout", desc: "Toggle Split Orientation" };
-            if (a.indexOf("preselect") === 0) return { cat: "Windows & Layout", desc: "Preselect Split Direction (" + a.replace("preselect ", "").toUpperCase() + ")" };
-            return { cat: "Windows & Layout", desc: "Layout: " + a };
-        }
-        if (d === "movefocus") return { cat: "Windows & Layout", desc: "Move Focus (" + a.toUpperCase() + ")" };
-        if (d === "swapwindow") return { cat: "Windows & Layout", desc: "Swap Window (" + a.toUpperCase() + ")" };
-        if (d === "cyclenext") return { cat: "Windows & Layout", desc: a === "prev" ? "Focus Previous Window" : "Focus Next Window" };
-        if (d === "focuscurrentorlast") return { cat: "Windows & Layout", desc: "Switch to Last Focused Window" };
-        if (d === "resizeactive") return { cat: "Windows & Layout", desc: "Resize Active Window (" + a + ")" };
-        if (d === "moveactive") return { cat: "Windows & Layout", desc: "Move Floating Window (" + a + ")" };
-        if (d === "movewindow") return { cat: "Windows & Layout", desc: "Drag to Move Window" };
-        if (d === "resizewindow") return { cat: "Windows & Layout", desc: "Drag to Resize Window" };
-        if (d === "workspace") {
-            if (a === "m-1") return { cat: "Workspaces", desc: "Previous Workspace on Monitor" };
-            if (a === "m+1") return { cat: "Workspaces", desc: "Next Workspace on Monitor" };
-            if (a === "previous") return { cat: "Workspaces", desc: "Return to Previous Workspace" };
-            return { cat: "Workspaces", desc: "Switch to Workspace " + a };
-        }
-        if (d === "movetoworkspace") return { cat: "Workspaces", desc: "Move Window to Workspace " + a };
-        if (d === "movetoworkspacesilent") return { cat: "Workspaces", desc: "Move Window Silently to Workspace " + a };
-        if (d === "exit") return { cat: "Lock & System", desc: "Exit Hyprland Session" };
-        if (d === "submap") return { cat: "Lock & System", desc: "Submap: " + a };
-        return { cat: sectionHint || "Lock & System", desc: d + (a ? (" " + a) : "") };
-    }
-
-    function parseHyprlandConf(rawText) {
-        if (!rawText) {
-            win.parsedKeybinds = [];
-            return;
-        }
-        const lines = rawText.split(/\r?\n/);
-        const items = [];
-        const seen = {};
-        let sectionHint = "Quickshell & UI";
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i].trim();
-            if (!line) continue;
-            if (line.indexOf("# ---") === 0) {
-                if (line.indexOf("Workspace") !== -1) sectionHint = "Workspaces";
-                else if (line.indexOf("Screenshot") !== -1 || line.indexOf("Recording") !== -1) sectionHint = "Screenshots & Recording";
-                else if (line.indexOf("Audio") !== -1 || line.indexOf("Media") !== -1) sectionHint = "Media & Audio";
-                else if (line.indexOf("Window") !== -1 || line.indexOf("Focus") !== -1 || line.indexOf("Resize") !== -1 || line.indexOf("Preselection") !== -1) sectionHint = "Windows & Layout";
-                else if (line.indexOf("Application") !== -1) sectionHint = "Applications";
-                else if (line.indexOf("Session") !== -1) sectionHint = "Lock & System";
-                else sectionHint = "Quickshell & UI";
-                continue;
-            }
-            if (line.indexOf("#") === 0) continue;
-            const m = /^bind[elmrno]*\s*=\s*(.+)$/.exec(line);
-            if (!m) continue;
-            const parts = m[1].split(",");
-            if (parts.length < 3) continue;
-
-            const modsRaw = parts[0].trim();
-            const keyRaw = parts[1].trim();
-            const dispatcher = parts[2].trim();
-            const arg = parts.slice(3).join(",").trim();
-
-            if (dispatcher === "submap")
-                continue;
-
-            const keys = [];
-            if (modsRaw !== "") {
-                const mToks = modsRaw.split(/\s+/);
-                for (let j = 0; j < mToks.length; j++) {
-                    if (mToks[j]) keys.push(win.friendlyKeyToken(mToks[j]));
-                }
-            }
-            if (keyRaw !== "")
-                keys.push(win.friendlyKeyToken(keyRaw));
-
-            const info = win.describeBind(dispatcher, arg, sectionHint);
-            const sig = keys.join("+") + "|" + info.desc;
-            if (seen[sig]) continue;
-            seen[sig] = true;
-
-            items.push({
-                category: info.cat,
-                keys: keys,
-                keysText: keys.join(" + "),
-                desc: info.desc
-            });
-        }
-
-        const order = [
-            "Quickshell & UI",
-            "KDE Connect & Huion",
-            "Lock & System",
-            "Screenshots & Recording",
-            "Applications",
-            "Media & Audio",
-            "Windows & Layout",
-            "Workspaces"
-        ];
-        items.sort((a, b) => {
-            const ia = order.indexOf(a.category);
-            const ib = order.indexOf(b.category);
-            if (ia !== ib) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-            return 0;
-        });
-        win.parsedKeybinds = items;
-    }
-
-    readonly property var filteredKeybinds: {
-        const q = win.keybindFilter.trim().toLowerCase();
-        if (!q)
-            return win.parsedKeybinds;
-        return win.parsedKeybinds.filter((it) => {
-            return it.keysText.toLowerCase().indexOf(q) !== -1
-                || it.desc.toLowerCase().indexOf(q) !== -1
-                || it.category.toLowerCase().indexOf(q) !== -1;
-        });
-    }
+    readonly property var filteredKeybinds: KeybindsService.filterFlat(win.keybindFilter, win.keybindCategory)
 
     function runHealthCheck() {
         if (healthProc.running)
@@ -645,7 +411,7 @@ PanelWindow {
             } else if (win.page === "capture") {
                 win.refreshRecentCaptures();
             } else if (win.page === "keybinds") {
-                win.reloadKeybinds();
+                KeybindsService.ensureLoaded();
             }
         } else {
             openTimer.stop();
@@ -697,7 +463,7 @@ PanelWindow {
         } else if (win.page === "capture") {
             win.refreshRecentCaptures();
         } else if (win.page === "keybinds") {
-            win.reloadKeybinds();
+            KeybindsService.ensureLoaded();
         }
     }
 
@@ -852,26 +618,6 @@ PanelWindow {
                     win.recentCaptures = [];
                 }
             }
-        }
-    }
-
-    FileView {
-        id: hyprConfFile
-        path: Quickshell.env("HOME") + "/.config/hypr/hyprland.conf"
-        watchChanges: false
-        printErrors: false
-        onLoaded: win.parseHyprlandConf(hyprConfFile.text())
-        onLoadFailed: hyprFallbackFile.reload()
-    }
-
-    FileView {
-        id: hyprFallbackFile
-        path: Quickshell.env("HOME") + "/arzon130/modules/home/dots/hypr/hyprland.conf"
-        watchChanges: false
-        printErrors: false
-        onLoaded: {
-            if (win.parsedKeybinds.length === 0)
-                win.parseHyprlandConf(hyprFallbackFile.text());
         }
     }
 
@@ -5888,18 +5634,32 @@ PanelWindow {
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: win.filteredKeybinds.length + " shortcuts"
+                                        text: KeybindsService.loading
+                                            ? "Loading..."
+                                            : (win.filteredKeybinds.length + " shortcuts"
+                                                + (win.keybindFilter === "" && win.keybindCategory === "all" && KeybindsService.rawCount > KeybindsService.collapsedCount
+                                                    ? (" (" + KeybindsService.rawCount + " raw)")
+                                                    : ""))
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 11
                                         color: Theme.subtext
                                     }
 
                                     Chip {
-                                        icon: "󰏫"
-                                        label: "Open hyprland.conf"
+                                        icon: "󰊓"
+                                        label: "Open Cheat Sheet"
                                         active: true
                                         chipHeight: 26
                                         padX: 10
+                                        fontSize: 11
+                                        onClicked: win.openKeybindsOverlayRequested()
+                                    }
+
+                                    Chip {
+                                        icon: "󰏫"
+                                        label: "hyprland.conf"
+                                        chipHeight: 26
+                                        padX: 9
                                         fontSize: 11
                                         onClicked: win.openHyprlandConf()
                                     }
@@ -5952,7 +5712,7 @@ PanelWindow {
 
                                         Text {
                                             visible: kbSearch.text === ""
-                                            text: "Filter by key (SUPER, PRINT, K) or action (lock, screenshot, dropzone)..."
+                                            text: "Search shortcuts, keys (Super, Print, <1–0>), or actions..."
                                             font.family: Theme.fontFamily
                                             font.pixelSize: 12
                                             color: Theme.subtext
@@ -5961,7 +5721,36 @@ PanelWindow {
                                 }
                             }
 
-                            // Grouped keybinds list
+                            // Category filter chips
+                            Flow {
+                                width: parent.width
+                                spacing: 6
+
+                                Chip {
+                                    label: "All"
+                                    active: win.keybindCategory === "all"
+                                    chipHeight: 24
+                                    fontSize: 10
+                                    padX: 9
+                                    onClicked: win.keybindCategory = "all"
+                                }
+
+                                Repeater {
+                                    model: KeybindsService.categories
+
+                                    Chip {
+                                        required property var modelData
+                                        label: modelData.name
+                                        active: win.keybindCategory === modelData.name
+                                        chipHeight: 24
+                                        fontSize: 10
+                                        padX: 9
+                                        onClicked: win.keybindCategory = modelData.name
+                                    }
+                                }
+                            }
+
+                            // Grouped keybinds list with tactile 3D KeyCaps
                             Column {
                                 width: parent.width
                                 spacing: 6
@@ -5990,7 +5779,7 @@ PanelWindow {
 
                                         Rectangle {
                                             width: parent.width
-                                            height: 38
+                                            height: 40
                                             radius: Theme.radiusSm
                                             color: Theme.bgTile
                                             border.width: 1
@@ -6018,28 +5807,33 @@ PanelWindow {
                                                     id: keyRow
                                                     anchors.right: parent.right
                                                     anchors.verticalCenter: parent.verticalCenter
-                                                    spacing: 4
+                                                    spacing: 3
 
                                                     Repeater {
                                                         model: kbItem.modelData.keys
 
-                                                        Rectangle {
+                                                        Row {
                                                             required property string modelData
-                                                            height: 22
-                                                            width: Math.max(24, keyTxt.implicitWidth + 12)
-                                                            radius: 6
-                                                            color: Theme.alpha(Theme.primaryContainer, 0.45)
-                                                            border.width: 1
-                                                            border.color: Theme.accentBorder
+                                                            required property int index
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            spacing: 3
 
                                                             Text {
-                                                                id: keyTxt
-                                                                anchors.centerIn: parent
-                                                                text: modelData
-                                                                font.family: Theme.fontFamily
-                                                                font.pixelSize: 10
+                                                                visible: index > 0
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                text: "+"
+                                                                font.family: Theme.fontMono
+                                                                font.pixelSize: 9
                                                                 font.weight: Font.Bold
-                                                                color: Theme.accent
+                                                                color: Theme.inkFaint
+                                                            }
+
+                                                            KeyCap {
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                label: modelData
+                                                                pixelSize: 10
+                                                                padX: 7
+                                                                padY: 1
                                                             }
                                                         }
                                                     }

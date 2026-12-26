@@ -1,6 +1,7 @@
 AudioMixerPanel 1.0 AudioMixerPanel.qml
 ClockPanel 1.0 ClockPanel.qml
 ControlCenter 1.0 ControlCenter.qml
+KeybindsOverlay 1.0 KeybindsOverlay.qml
 MediaPlayerPanel 1.0 MediaPlayerPanel.qml
 MorphDockLauncher 1.0 MorphDockLauncher.qml
 NotifPanel 1.0 NotifPanel.qml

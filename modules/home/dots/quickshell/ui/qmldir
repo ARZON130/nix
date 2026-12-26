@@ -7,6 +7,7 @@ ConcaveCorner 1.0 ConcaveCorner.qml
 ConcaveFillet 1.0 ConcaveFillet.qml
 DragManager 1.0 DragManager.qml
 Icon 1.0 Icon.qml
+KeyCap 1.0 KeyCap.qml
 Pill 1.0 Pill.qml
 PopupSurface 1.0 PopupSurface.qml
 RoundedArt 1.0 RoundedArt.qml
