@@ -50,6 +50,7 @@ Scope {
     readonly property bool overviewOpen: root.activePanel === "overview"
     readonly property bool editOpen: root.activePanel === "edit"
     readonly property bool keybindsOpen: root.activePanel === "keybinds"
+    readonly property bool windowSwitcherOpen: root.activePanel === "windows"
 
     Connections {
         target: Prefs
@@ -161,6 +162,8 @@ Scope {
     function togglePanel(name, anchor) {
         if (HyprService.hyprspaceOpen)
             HyprService.closeHyprspace();
+        if (shotLoader.item && shotLoader.item.open)
+            shotLoader.item.closeOverlay();
         if (root.activePanel === name) {
             root.activePanel = "";
             return;
@@ -173,6 +176,8 @@ Scope {
     function openPanel(name, anchor) {
         if (HyprService.hyprspaceOpen)
             HyprService.closeHyprspace();
+        if (shotLoader.item && shotLoader.item.open)
+            shotLoader.item.closeOverlay();
         root.hubOpen = false;
         root.applyAnchor(name, anchor);
         root.activePanel = name;
@@ -266,6 +271,8 @@ Scope {
     function openWallpaperPicker(toggle) {
         if (HyprService.hyprspaceOpen)
             HyprService.closeHyprspace();
+        if (shotLoader.item && shotLoader.item.open)
+            shotLoader.item.closeOverlay();
         if (root.useMorphExperience) {
             if (toggle && root.activePanel === "wallpaper") {
                 root.activePanel = "";
@@ -305,6 +312,8 @@ Scope {
     function openClipboard(toggle) {
         if (HyprService.hyprspaceOpen)
             HyprService.closeHyprspace();
+        if (shotLoader.item && shotLoader.item.open)
+            shotLoader.item.closeOverlay();
         if (root.useMorphExperience) {
             if (toggle && root.activePanel === "palette" && morphDockLauncher.clipboardModeActive) {
                 root.activePanel = "";
@@ -361,6 +370,12 @@ Scope {
             break;
         case "keybinds":
             root.openPanel("keybinds");
+            break;
+        case "audio-mixer":
+            root.openPanel("audio");
+            break;
+        case "windows":
+            root.openPanel("windows");
             break;
         case "hub":
             root.closeAllPanels();
@@ -785,6 +800,16 @@ Scope {
     }
 
     LazyLoader {
+        id: windowSwitcherLoader
+        active: root.windowSwitcherOpen || (item !== null && item.overlayVisible)
+
+        WindowSwitcherOverlay {
+            open: root.windowSwitcherOpen
+            onCloseRequested: root.closePanel("windows")
+        }
+    }
+
+    LazyLoader {
         id: hubLoader
         activeAsync: root.hubOpen || hubHold.running
 
@@ -894,6 +919,8 @@ Scope {
         target: "audio"
 
         function toggle(): void { root.togglePanel("audio"); }
+        function open(): void { root.openPanel("audio"); }
+        function close(): void { root.closePanel("audio"); }
         function toggleBoost(): void { AudioService.toggleBoost(); }
         function cycle(): void { AudioService.cycleAudioOutput(); }
     }
@@ -1009,6 +1036,14 @@ Scope {
         function toggle(): void { root.togglePanel("keybinds"); }
         function open(): void { root.openPanel("keybinds"); }
         function close(): void { root.closePanel("keybinds"); }
+    }
+
+    IpcHandler {
+        target: "windows"
+
+        function toggle(): void { root.togglePanel("windows"); }
+        function open(): void { root.openPanel("windows"); }
+        function close(): void { root.closePanel("windows"); }
     }
 
     IpcHandler {

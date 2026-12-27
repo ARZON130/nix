@@ -140,7 +140,9 @@ Singleton {
                 if (tail === "lock") return { cat: "System", desc: "Lock Screen (PAM)" };
                 if (tail === "reload") return { cat: "System", desc: "Restart Quickshell Daemon" };
                 if (tail === "clipboard") return { cat: "Apps & Shell", desc: "Open Clipboard History" };
-                if (tail === "keybinds") return { cat: "Apps & Shell", desc: "Open Keybinds Cheat Sheet" };
+                if (tail === "keybinds" || tail === "cheatsheet") return { cat: "Apps & Shell", desc: "Open Keybinds Cheat Sheet" };
+                if (tail === "windows" || tail === "switcher") return { cat: "Windows & Layout", desc: "Open Window Switcher" };
+                if (tail === "audio" || tail === "mixer") return { cat: "Media & Audio", desc: "Toggle Audio Mixer" };
                 if (tail === "colorpicker" || tail === "pick") return { cat: "Apps & Shell", desc: "Color Picker (#HEX)" };
                 if (tail === "notif-act") return { cat: "Apps & Shell", desc: "Act on / Dismiss Latest Notification" };
                 if (tail === "notif-clear") return { cat: "Apps & Shell", desc: "Clear All Notifications" };

@@ -1,6 +1,7 @@
 import QtQuick
 import ".."
 import "../ui"
+import "../services"
 
 // Interactive Side-by-Side Control Center Layout Editor:
 // - Left: faithful interactive miniature of ControlCenter.qml (header, 2 mini sliders,
@@ -45,16 +46,60 @@ Item {
 
     function tileMeta(tileId) {
         switch (tileId) {
-        case "network":    return { icon: "󰤨", label: "Wi-Fi",       sub: "Connected" };
-        case "bluetooth":  return { icon: "󰂯", label: "Bluetooth",   sub: "Ready" };
-        case "rec":        return { icon: "󰑋", label: "Screen Rec",  sub: "60 FPS" };
-        case "nightlight": return { icon: "󰖔", label: "Night Light", sub: "Warm" };
-        case "dnd":        return { icon: "󰂛", label: "DND",         sub: "Active" };
-        case "huion":      return { icon: "󰏫", label: "Huion",       sub: "Tablet" };
-        case "tailscale":  return { icon: "󰖂", label: "VPN",         sub: "Tunnel" };
-        case "awake":      return { icon: "󰅶", label: "Keep Awake",  sub: "Idle" };
-        case "gamemode":   return { icon: "󰊗", label: "Game Mode",   sub: "180Hz" };
-        default:           return { icon: "󰕮", label: String(tileId || ""), sub: "" };
+        case "network":
+            return {
+                icon: NetworkService.connectionType === "wifi" ? "󰤨" : (NetworkService.connected ? "󰈀" : "󰤭"),
+                label: NetworkService.connectionType === "wifi" ? "Wi-Fi" : "Network",
+                sub: NetworkService.connected
+                    ? NetworkService.activeConnName
+                    : (NetworkService.hasWifiRadio && NetworkService.wifiEnabled ? "Not connected" : "Offline")
+            };
+        case "bluetooth":
+            return { icon: "󰂯", label: "Bluetooth", sub: BluetoothService.summary || "Ready" };
+        case "rec":
+            return {
+                icon: HardwareService.recOn ? "󰻃" : "󰑋",
+                label: "Screen Rec",
+                sub: HardwareService.recOn ? "Recording" : HardwareService.recSub
+            };
+        case "nightlight":
+            return {
+                icon: "󰖔",
+                label: "Night Light",
+                sub: HardwareService.nightLightOn ? HardwareService.nightLightLabel : "Off"
+            };
+        case "dnd":
+            return {
+                icon: Prefs.notifMode === "dnd" ? "󰂛" : (Prefs.notifMode === "panel" ? "󰂞" : "󰂚"),
+                label: "Do Not Disturb",
+                sub: Prefs.notifMode === "dnd" ? "Silenced" : (Prefs.notifMode === "panel" ? "Panel only" : "Active")
+            };
+        case "huion":
+            return {
+                icon: "󰏫",
+                label: HardwareService.drawingMode ? "Drawing Mode" : "Huion Tablet",
+                sub: HardwareService.drawingMode ? "Active · DND" : HardwareService.huionStatus
+            };
+        case "tailscale":
+            return {
+                icon: "󰖂",
+                label: "VPN",
+                sub: !TailscaleService.available ? "Unavailable" : (TailscaleService.connected ? "Connected" : "Disconnected")
+            };
+        case "awake":
+            return {
+                icon: IdleService.stayAwake ? "󰅶" : "󰛊",
+                label: "Keep Awake",
+                sub: IdleService.stayAwake ? "Display awake" : "Auto sleep"
+            };
+        case "gamemode":
+            return {
+                icon: "󰊗",
+                label: "Game Mode",
+                sub: HardwareService.gameMode ? "FX paused" : "Off"
+            };
+        default:
+            return { icon: "󰕮", label: String(tileId || ""), sub: "" };
         }
     }
 

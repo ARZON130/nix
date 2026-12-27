@@ -128,10 +128,16 @@ Pill {
                             text: String(wsChip.wsId)
                             font.family: Theme.fontMono
                             font.pixelSize: Theme.fs(12)
-                            font.weight: (wsChip.isActive || wsChip.isUrgent) ? Font.Bold : Font.Medium
+                            font.weight: (wsChip.isActive || wsChip.isUrgent)
+                                ? Font.Bold
+                                : (wsChip.isOccupied ? Font.DemiBold : Font.Medium)
                             color: wsChip.isActive
                                 ? Theme.fgAccent
-                                : (wsChip.isUrgent ? Theme.error : (wsChip.isOccupied ? Theme.text : Theme.inkFaint))
+                                : (wsChip.isUrgent
+                                    ? Theme.error
+                                    : (wsChip.isOccupied
+                                        ? Theme.text
+                                        : Theme.alpha(Theme.text, wsMa.containsMouse ? 0.96 : 0.72)))
 
                             Behavior on color {
                                 ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
@@ -206,7 +212,7 @@ Pill {
                 anchors.centerIn: parent
                 text: "󰕰"
                 size: 12
-                color: ovMa.containsMouse ? Theme.accent : Theme.inkFaint
+                color: ovMa.containsMouse ? Theme.accent : Theme.alpha(Theme.text, 0.74)
             }
 
             MouseArea {

@@ -151,6 +151,30 @@ case "$cmd" in
     qs_call wallpaper toggle || true
     ;;
 
+  clipboard)
+    if qs_call clipboard toggle; then
+      exit 0
+    fi
+    exec "$QS_SCRIPTS/clipboard-picker.sh"
+    ;;
+
+  keybinds|cheatsheet)
+    qs_call keybinds toggle || true
+    ;;
+
+  windows|switcher)
+    qs_call windows toggle || true
+    ;;
+
+  colorpicker|pick)
+    if qs_call colorpicker pick; then
+      exit 0
+    fi
+    if command -v hyprpicker >/dev/null 2>&1; then
+      exec hyprpicker -a
+    fi
+    ;;
+
   launcher)
     if qs_call launcher toggle; then
       exit 0

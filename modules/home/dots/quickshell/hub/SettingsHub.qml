@@ -114,7 +114,7 @@ PanelWindow {
             group: "WORKFLOW",
             icon: "󰐰",
             label: "Widgets & Clock",
-            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format weather location city privacy hide recording open meteo celsius fahrenheit analog rings shape dot diamond square media calendar system notes resize pomodoro timer stopwatch world chrono dnd lyrics vinyl mini layout"
+            keywords: "desktop widgets cava spectrum visualizer edit mode clock 24h date format analog rings shape dot diamond square media calendar system notes resize pomodoro timer stopwatch world chrono dnd lyrics vinyl mini layout"
         },
         {
             id: "capture",
@@ -427,12 +427,19 @@ PanelWindow {
         }
     }
 
+    Binding {
+        target: AudioService
+        property: "hubOpen"
+        value: win.open && win.page === "devices"
+    }
+
     Component.onCompleted: {
         if (win.open)
             win._syncOpenState();
     }
 
     Component.onDestruction: {
+        AudioService.hubOpen = false;
         openTimer.stop();
         closeTimer.stop();
         captureFeedbackTimer.stop();
@@ -3723,202 +3730,53 @@ PanelWindow {
                             PageHeader {
                                 icon: "󰐰"
                                 title: "Widgets & Clock"
-                                subtitle: "Live Cava visualizer, Open-Meteo weather, clock formatting and desktop widgets"
+                                subtitle: "Live Cava visualizer, clock formatting, time suite and desktop widgets"
                             }
 
-                            // Top 2-column side-by-side live previews: Cava Spectrum + Weather Preview
-                            Row {
+                            // Full-width Live Cava Spectrum preview
+                            Card {
                                 width: parent.width
-                                spacing: 10
+                                height: 128
+                                padX: 14
+                                padY: 12
 
-                                readonly property int colW: Math.floor((width - 10) / 2)
+                                Column {
+                                    width: parent.width
+                                    spacing: 8
 
-                                // Left: Live Cava Spectrum
-                                Card {
-                                    width: parent.colW
-                                    height: 128
-                                    padX: 13
-                                    padY: 12
-
-                                    Column {
+                                    Item {
                                         width: parent.width
-                                        spacing: 8
+                                        height: 22
 
-                                        Item {
-                                            width: parent.width
-                                            height: 22
-
-                                            SectionTitle {
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                icon: "󰎈"
-                                                title: "LIVE CAVA SPECTRUM"
-                                            }
-
-                                            Text {
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: Prefs.cavaEnabled ? (Prefs.cavaBars + " bars") : "Off"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 10
-                                                font.weight: Font.Bold
-                                                color: Prefs.cavaEnabled ? Theme.tertiary : Theme.subtext
-                                            }
+                                        SectionTitle {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰎈"
+                                            title: "LIVE CAVA SPECTRUM"
                                         }
 
-                                        CavaBars {
-                                            width: parent.width
-                                            height: 70
-                                            demandId: "hub-cava-preview"
-                                            barCount: Prefs.cavaBars
-                                            activeDemand: win.open && win.page === "widgets" && Prefs.cavaEnabled
+                                        Text {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: Prefs.cavaEnabled ? (Prefs.cavaBars + " bars") : "Off"
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                            color: Prefs.cavaEnabled ? Theme.tertiary : Theme.subtext
                                         }
                                     }
-                                }
 
-                                // Right: Live Weather Preview
-                                Card {
-                                    width: parent.colW
-                                    height: 128
-                                    padX: 13
-                                    padY: 12
-
-                                    Column {
+                                    CavaBars {
                                         width: parent.width
-                                        spacing: 7
-
-                                        Item {
-                                            width: parent.width
-                                            height: 22
-
-                                            SectionTitle {
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                icon: "󰖕"
-                                                title: "LIVE WEATHER PREVIEW"
-                                            }
-
-                                            Chip {
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                icon: "󰑐"
-                                                chipHeight: 22
-                                                padX: 6
-                                                onClicked: WeatherService.refreshWeather()
-                                            }
-                                        }
-
-                                        Row {
-                                            width: parent.width
-                                            spacing: 10
-
-                                            Icon {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: WeatherService.icon
-                                                size: 30
-                                                color: Theme.accent
-                                            }
-
-                                            Column {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: parent.width - 118
-                                                spacing: 1
-
-                                                Text {
-                                                    text: WeatherService.loaded ? WeatherService.formatTemp(WeatherService.tempC) : (Prefs.weatherUnit === "f" ? "--°F" : "--°C")
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: 20
-                                                    font.weight: Font.Bold
-                                                    color: Theme.text
-                                                }
-
-                                                Text {
-                                                    width: parent.width
-                                                    text: WeatherService.conditionSubtitle
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: 10
-                                                    color: Theme.subtext
-                                                    elide: Text.ElideRight
-                                                }
-                                            }
-
-                                            Column {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 2
-
-                                                Text {
-                                                    horizontalAlignment: Text.AlignRight
-                                                    text: WeatherService.loaded ? ("↑" + WeatherService.tempNum(WeatherService.todayHigh) + "° ↓" + WeatherService.tempNum(WeatherService.todayLow) + "°") : ""
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: 10
-                                                    font.weight: Font.Bold
-                                                    color: Theme.text
-                                                }
-
-                                                Text {
-                                                    horizontalAlignment: Text.AlignRight
-                                                    text: WeatherService.loaded ? ("󰖎 " + WeatherService.humidity + "%") : ""
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: 10
-                                                    color: Theme.subtext
-                                                }
-                                            }
-                                        }
-
-                                        // Short 3-day forecast strip
-                                        Row {
-                                            visible: WeatherService.forecast.length > 0
-                                            width: parent.width
-                                            spacing: 6
-
-                                            Repeater {
-                                                model: WeatherService.forecast
-
-                                                Rectangle {
-                                                    required property var modelData
-                                                    width: Math.floor((parent.width - 12) / 3)
-                                                    height: 24
-                                                    radius: 6
-                                                    color: Theme.alpha(Theme.surfaceLow, 0.85)
-                                                    border.width: 1
-                                                    border.color: Theme.borderSoft
-
-                                                    Row {
-                                                        anchors.centerIn: parent
-                                                        spacing: 4
-
-                                                        Text {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: modelData.day
-                                                            font.family: Theme.fontFamily
-                                                            font.pixelSize: 9
-                                                            font.weight: Font.Bold
-                                                            color: Theme.subtext
-                                                        }
-
-                                                        Icon {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: modelData.icon
-                                                            size: 11
-                                                            color: Theme.accent
-                                                        }
-
-                                                        Text {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: WeatherService.tempNum(modelData.high) + "°/" + WeatherService.tempNum(modelData.low) + "°"
-                                                            font.family: Theme.fontFamily
-                                                            font.pixelSize: 9
-                                                            color: Theme.text
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        height: 70
+                                        demandId: "hub-cava-preview"
+                                        barCount: Prefs.cavaBars
+                                        activeDemand: win.open && win.page === "widgets" && Prefs.cavaEnabled
                                     }
                                 }
                             }
 
-                            // Card: Clock & Weather Settings
+                            // Card: Clock & Date Settings
                             Card {
                                 width: parent.width
                                 padX: 14
@@ -3928,7 +3786,7 @@ PanelWindow {
                                     width: parent.width
                                     spacing: 12
 
-                                    SectionTitle { icon: "󰥔"; title: "CLOCK & WEATHER" }
+                                    SectionTitle { icon: "󰥔"; title: "CLOCK & DATE" }
 
                                     ToggleRow {
                                         title: "24-Hour Clock Format"
@@ -3938,145 +3796,28 @@ PanelWindow {
                                         onToggled: Prefs.set("clock24h", !Prefs.clock24h)
                                     }
 
-                                    // Temperature Unit + Bar Date Format side by side
-                                    Row {
+                                    Column {
                                         width: parent.width
-                                        spacing: 12
+                                        spacing: 6
 
-                                        Column {
-                                            width: 170
-                                            spacing: 6
-
-                                            Text {
-                                                text: "Temperature Unit"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 12
-                                                font.weight: Font.DemiBold
-                                                color: Theme.text
-                                            }
-
-                                            Tabs {
-                                                width: parent.width
-                                                height: 30
-                                                currentId: Prefs.weatherUnit
-                                                tabs: [
-                                                    { id: "c", label: "°C" },
-                                                    { id: "f", label: "°F" }
-                                                ]
-                                                onSelected: (u) => Prefs.set("weatherUnit", u)
-                                            }
-                                        }
-
-                                        Column {
-                                            width: parent.width - 182
-                                            spacing: 6
-
-                                            Text {
-                                                text: "Bar Date Format"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 12
-                                                font.weight: Font.DemiBold
-                                                color: Theme.text
-                                            }
-
-                                            Tabs {
-                                                width: parent.width
-                                                height: 30
-                                                currentId: Prefs.clockDateFormat
-                                                tabs: [
-                                                    { id: "ddd_dm", label: "Wed 23/12" },
-                                                    { id: "d_mmm",  label: "23 Dec" },
-                                                    { id: "dmy",    label: "23/12/2026" }
-                                                ]
-                                                onSelected: (f) => Prefs.set("clockDateFormat", f)
-                                            }
-                                        }
-                                    }
-
-                                    ToggleRow {
-                                        title: "Hide Weather Location"
-                                        desc: "Masks city and region names across Clock, desktop widgets, and dashboard"
-                                        prefKey: "weatherHideLocation"
-                                        checked: Prefs.weatherHideLocation
-                                        onToggled: Prefs.set("weatherHideLocation", !Prefs.weatherHideLocation)
-                                    }
-
-                                    ToggleRow {
-                                        title: "Auto-Hide Location While Recording"
-                                        desc: "Automatically hides weather location whenever screen recording is active"
-                                        prefKey: "weatherAutoHideOnRec"
-                                        checked: Prefs.weatherAutoHideOnRec
-                                        onToggled: Prefs.set("weatherAutoHideOnRec", !Prefs.weatherAutoHideOnRec)
-                                    }
-
-                                    Text {
-                                        text: "Weather Location (saved locally only · city name or lat, lon)"
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.fs(12)
-                                        font.weight: Font.DemiBold
-                                        color: Theme.text
-                                    }
-
-                                    Rectangle {
-                                        width: parent.width
-                                        height: 32
-                                        radius: Theme.radiusSm
-                                        color: Theme.surfaceLow
-                                        border.width: 1
-                                        border.color: locationInput.activeFocus ? Theme.accent : Theme.borderSoft
-
-                                        TextInput {
-                                            id: locationInput
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 10
-                                            anchors.rightMargin: 10
-                                            verticalAlignment: Text.AlignVCenter
+                                        Text {
+                                            text: "Bar Date Format"
                                             font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fs(12)
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
                                             color: Theme.text
-                                            clip: true
-                                            text: Prefs.weatherLocation
-
-                                            Text {
-                                                visible: locationInput.text === ""
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: (Math.abs(Prefs.weatherLat) > 0.0001 || Math.abs(Prefs.weatherLon) > 0.0001)
-                                                    ? "Local coordinates active · type city or lat, lon to override"
-                                                    : "Auto-detect at runtime · or enter City / lat, lon"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: Theme.fs(11)
-                                                color: Theme.subtext
-                                            }
-                                        }
-                                    }
-
-                                    Row {
-                                        spacing: 8
-
-                                        Chip {
-                                            icon: "󰄬"
-                                            label: "Save & Refresh"
-                                            active: true
-                                            onClicked: {
-                                                const loc = locationInput.text.trim();
-                                                Prefs.set("weatherLocation", loc);
-                                                if (loc !== "")
-                                                    Prefs.set("weatherCity", "");
-                                                WeatherService.refreshWeather();
-                                            }
                                         }
 
-                                        Chip {
-                                            icon: "󰑐"
-                                            label: "Clear Location"
-                                            onClicked: {
-                                                Prefs.set("weatherLocation", "");
-                                                Prefs.set("weatherCity", "");
-                                                Prefs.set("weatherLat", 0.0);
-                                                Prefs.set("weatherLon", 0.0);
-                                                locationInput.text = "";
-                                                WeatherService.refreshWeather();
-                                            }
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: Prefs.clockDateFormat
+                                            tabs: [
+                                                { id: "ddd_dm", label: "Wed 23/12" },
+                                                { id: "d_mmm",  label: "23 Dec" },
+                                                { id: "dmy",    label: "23/12/2026" }
+                                            ]
+                                            onSelected: (f) => Prefs.set("clockDateFormat", f)
                                         }
                                     }
                                 }
@@ -4220,7 +3961,7 @@ PanelWindow {
                                         onToggled: Prefs.set("widgetsEnabled", !Prefs.widgetsEnabled)
                                     }
 
-                                    // Compact 2-column grid for all 10 desktop widget toggles
+                                    // Compact 2-column grid for all desktop widget toggles
                                     GridLayout {
                                         width: parent.width
                                         columns: 2
@@ -4257,14 +3998,6 @@ PanelWindow {
                                             prefKey: "widgetShape"
                                             checked: Prefs.widgetShape
                                             onToggled: Prefs.set("widgetShape", !Prefs.widgetShape)
-                                        }
-
-                                        WidgetToggleTile {
-                                            title: "Weather"
-                                            desc: "Local forecast & current conditions"
-                                            prefKey: "widgetWeather"
-                                            checked: Prefs.widgetWeather
-                                            onToggled: Prefs.set("widgetWeather", !Prefs.widgetWeather)
                                         }
 
                                         WidgetToggleTile {
@@ -5032,17 +4765,28 @@ PanelWindow {
                                             spacing: 6
 
                                             Repeater {
-                                                model: AudioService.sinks
+                                                model: AudioService.outputDevices.length > 0 ? AudioService.outputDevices : AudioService.sinks
 
                                                 Chip {
                                                     required property var modelData
-                                                    icon: modelData.active ? "󰕾" : "󰖀"
-                                                    label: modelData.desc || modelData.name
-                                                    active: !!modelData.active
+                                                    readonly property bool isPipewireNode: !!modelData.node
+                                                    readonly property bool isSelected: isPipewireNode ? !!modelData.isDefault : !!modelData.active
+                                                    readonly property string friendlyName: isPipewireNode
+                                                        ? (modelData.name || "Audio Output")
+                                                        : (AudioService.cleanDeviceLabel(modelData.desc || modelData.name) || "Audio Output")
+
+                                                    icon: isPipewireNode ? (modelData.icon || "󰕾") : (isSelected ? "󰕾" : "󰖀")
+                                                    label: friendlyName
+                                                    active: isSelected
                                                     chipHeight: 28
                                                     padX: 10
                                                     fontSize: 11
-                                                    onClicked: AudioService.setSink(modelData.name)
+                                                    onClicked: {
+                                                        if (isPipewireNode)
+                                                            AudioService.setDefaultOutput(modelData.node);
+                                                        else
+                                                            AudioService.setSink(modelData.name);
+                                                    }
                                                 }
                                             }
                                         }

@@ -13,6 +13,7 @@ Rectangle {
 
     property string source: ""
     property bool crossfade: false
+    property bool fadeIn: false
     property bool cacheImage: true
     property int iconSize: 18
     property string fallbackIcon: "󰎈"
@@ -26,8 +27,17 @@ Rectangle {
 
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property bool ready: artImg.status === Image.Ready
+    property real _readyOpacity: root.fadeIn ? (root.ready ? 1.0 : 0.0) : 1.0
     readonly property int innerRad: Math.max(0, root.radius - root.borderWidth)
     readonly property bool useMask: root.ready && root.innerRad > 0 && artImg.width > 0 && artImg.height > 0
+
+    Behavior on _readyOpacity {
+        enabled: root.fadeIn && !root.reducedMotion && root.visible
+        NumberAnimation {
+            duration: Math.round(140 * Theme.animScale)
+            easing.type: Easing.OutCubic
+        }
+    }
 
     radius: Theme.radiusSm
     color: Theme.surfaceHigh
@@ -77,7 +87,7 @@ Rectangle {
         cache: root.cacheImage
         smooth: true
         visible: root.ready && !root.useMask
-        opacity: root._artOpacity
+        opacity: root._artOpacity * root._readyOpacity
     }
 
     Rectangle {
@@ -94,7 +104,7 @@ Rectangle {
         anchors.fill: artImg
         source: artImg
         visible: root.useMask
-        opacity: root._artOpacity
+        opacity: root._artOpacity * root._readyOpacity
         maskEnabled: true
         maskSource: artMask
         maskThresholdMin: 0.5

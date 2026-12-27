@@ -261,10 +261,10 @@ Singleton {
         }
     }
 
-    // 200ms debounce for live wallpaper image switching while browsing
+    // 480ms debounce for live wallpaper image switching while browsing (prevents overlapping diagonal transitions)
     Timer {
         id: liveImgDebounce
-        interval: 200
+        interval: 480
         repeat: false
         onTriggered: {
             const p = root._pendingLiveImg;
@@ -326,8 +326,15 @@ Singleton {
 
     function previewLive(imgPath) {
         const clean = (imgPath || "").trim();
-        if (!clean || clean === root.activePath)
+        if (!clean)
             return;
+        if (clean === root.activePath) {
+            liveImgDebounce.stop();
+            livePaletteDebounce.stop();
+            root._pendingLiveImg = "";
+            root._pendingLivePalette = "";
+            return;
+        }
         root._pendingLiveImg = clean;
         liveImgDebounce.restart();
         if (Prefs.colorMode === "wallpaper") {

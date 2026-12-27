@@ -483,6 +483,7 @@ PopupSurface {
                                     sourceSize.width: 30
                                     sourceSize.height: 30
                                     asynchronous: true
+                                    cache: false
                                     smooth: true
                                 }
 
@@ -627,7 +628,9 @@ PopupSurface {
                                     readonly property string copyPayload: {
                                         const b = String(modelData.body || "").trim();
                                         if (b !== "") return b;
-                                        return String(modelData.summary || "").trim();
+                                        const s = String(modelData.summary || "").trim();
+                                        if (s !== "") return s;
+                                        return String(modelData.appName || groupSlot.modelData.appName || "").trim();
                                     }
 
                                     property bool copiedFeedback: false
@@ -635,7 +638,7 @@ PopupSurface {
                                     property int itemDismissDir: 1
 
                                     width: parent.width
-                                    height: itemCol.implicitHeight
+                                    height: itemCard.height
                                     opacity: itemSlot.itemDismissing
                                         ? 0.0
                                         : (itemSlot.compactPreview && itemSlot.index === 1 ? 0.55 : 1.0)
@@ -703,27 +706,32 @@ PopupSurface {
                                         onRightClicked: root.toggleGroupExpanded(groupSlot.modelData.appName)
                                     }
 
-                                    Column {
-                                        id: itemCol
+                                    Rectangle {
+                                        id: itemCard
                                         z: 1
+                                        readonly property int pad: groupSlot.isExpanded ? 8 : 0
                                         width: parent.width
+                                        height: itemCol.implicitHeight + pad * 2
                                         x: itemSlot.itemDismissing
                                             ? (itemSlot.itemDismissDir * (itemSlot.width + 24))
                                             : (itemDrag.dragging ? Math.round(itemDrag.dragDiffX) : 0)
-                                        spacing: itemSlot.compactPreview ? 2 : 5
+                                        radius: groupSlot.isExpanded ? Theme.radiusSm : 0
+                                        color: groupSlot.isExpanded ? Theme.alpha(Theme.surfaceLow, 0.62) : "transparent"
+                                        border.width: groupSlot.isExpanded ? 1 : 0
+                                        border.color: Theme.alpha(Theme.borderSoft, 0.72)
 
                                         Behavior on x {
                                             enabled: !itemDrag.dragging && !root.reducedMotion
                                             Anim { type: itemSlot.itemDismissing ? Anim.FastEffects : Anim.FastSpatial }
                                         }
 
-                                        // Subtle divider between expanded notifications in the same group
-                                        Rectangle {
-                                            visible: groupSlot.isExpanded && itemSlot.index > 0
-                                            width: parent.width
-                                            height: 1
-                                            color: Theme.alpha(Theme.borderSoft, 0.7)
-                                        }
+                                        Column {
+                                            id: itemCol
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: itemCard.pad
+                                            spacing: itemSlot.compactPreview ? 2 : 6
 
                                         // Content row: optional RoundedArt thumbnail + corner app badge | summary + body
                                         Row {
@@ -769,6 +777,7 @@ PopupSurface {
                                                         sourceSize.width: 24
                                                         sourceSize.height: 24
                                                         asynchronous: true
+                                                        cache: false
                                                         smooth: true
                                                     }
                                                 }
@@ -848,52 +857,54 @@ PopupSurface {
                                             }
                                         }
 
-                                        // Action chips (Copy OTP + App Actions + Universal 1-click Copy)
-                                        Flow {
-                                            visible: !itemSlot.compactPreview && (
-                                                (itemSlot.modelData.otpCode && itemSlot.modelData.otpCode !== "")
-                                                || (itemSlot.modelData.actions && itemSlot.modelData.actions.length > 0)
-                                                || (itemSlot.copyPayload !== "")
-                                            )
-                                            width: parent.width
-                                            spacing: 6
-
-                                            Chip {
-                                                visible: !!itemSlot.modelData.otpCode && itemSlot.modelData.otpCode !== ""
-                                                icon: "󰆏"
-                                                label: "Copy " + (itemSlot.modelData.otpCode || "")
-                                                active: true
-                                                chipHeight: 24
-                                                fontSize: 10
-                                                padX: 8
-                                                onClicked: NotificationService.copyOtp(itemSlot.modelData.uid, itemSlot.modelData.otpCode)
-                                            }
-
-                                            Repeater {
-                                                model: itemSlot.modelData.actions || []
+                                            // Action chips (Copy OTP + App Actions + Universal 1-click Copy)
+                                            Flow {
+                                                visible: !itemSlot.compactPreview && (
+                                                    (itemSlot.modelData.otpCode && itemSlot.modelData.otpCode !== "")
+                                                    || (itemSlot.modelData.actions && itemSlot.modelData.actions.length > 0)
+                                                    || (itemSlot.copyPayload !== "")
+                                                )
+                                                width: parent.width
+                                                topPadding: 2
+                                                spacing: 6
 
                                                 Chip {
-                                                    required property var modelData
-                                                    label: modelData.text
+                                                    visible: !!itemSlot.modelData.otpCode && itemSlot.modelData.otpCode !== ""
+                                                    icon: "󰆏"
+                                                    label: "Copy " + (itemSlot.modelData.otpCode || "")
+                                                    active: true
                                                     chipHeight: 24
                                                     fontSize: 10
                                                     padX: 8
-                                                    onClicked: NotificationService.invokeAction(itemSlot.modelData.uid, modelData.id)
+                                                    onClicked: NotificationService.copyOtp(itemSlot.modelData.uid, itemSlot.modelData.otpCode)
                                                 }
-                                            }
 
-                                            Chip {
-                                                visible: itemSlot.copyPayload !== ""
-                                                icon: itemSlot.copiedFeedback ? "󰄬" : "󰆏"
-                                                label: itemSlot.copiedFeedback ? "Copied" : "Copy"
-                                                active: itemSlot.copiedFeedback
-                                                chipHeight: 24
-                                                fontSize: 10
-                                                padX: 8
-                                                onClicked: {
-                                                    if (NotificationService.copyText(itemSlot.copyPayload, false)) {
-                                                        itemSlot.copiedFeedback = true;
-                                                        copyTimer.restart();
+                                                Repeater {
+                                                    model: itemSlot.modelData.actions || []
+
+                                                    Chip {
+                                                        required property var modelData
+                                                        label: modelData.text
+                                                        chipHeight: 24
+                                                        fontSize: 10
+                                                        padX: 8
+                                                        onClicked: NotificationService.invokeAction(itemSlot.modelData.uid, modelData.id)
+                                                    }
+                                                }
+
+                                                Chip {
+                                                    visible: itemSlot.copyPayload !== ""
+                                                    icon: itemSlot.copiedFeedback ? "󰄬" : "󰆏"
+                                                    label: itemSlot.copiedFeedback ? "Copied" : "Copy"
+                                                    active: itemSlot.copiedFeedback
+                                                    chipHeight: 24
+                                                    fontSize: 10
+                                                    padX: 8
+                                                    onClicked: {
+                                                        if (NotificationService.copyText(itemSlot.copyPayload, false)) {
+                                                            itemSlot.copiedFeedback = true;
+                                                            copyTimer.restart();
+                                                        }
                                                     }
                                                 }
                                             }

@@ -507,11 +507,69 @@ Singleton {
         void root.zoneRev;
         const local = refDate || new Date();
         const localEastMin = -local.getTimezoneOffset();
-        const eastMin = (root.zoneOffsets[tz] !== undefined) ? root.zoneOffsets[tz] : 0;
-        const shifted = new Date(local.getTime() + (eastMin - localEastMin) * 60000);
 
-        let h = shifted.getHours();
-        const m = pad2(shifted.getMinutes());
+        let year = 0;
+        let month = 0;
+        let day = 0;
+        let h = 0;
+        let mi = 0;
+        let eastMin = null;
+
+        // Primary: DST-aware IANA timezone resolution via Intl.DateTimeFormat
+        try {
+            if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {
+                const fmt = new Intl.DateTimeFormat("en-US", {
+                    timeZone: tz,
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false
+                });
+                const parts = fmt.formatToParts(local);
+                let py = NaN, pmo = NaN, pd = NaN, ph = NaN, pmi = NaN;
+                for (let i = 0; i < parts.length; i++) {
+                    const p = parts[i];
+                    if (p.type === "year") py = parseInt(p.value, 10);
+                    else if (p.type === "month") pmo = parseInt(p.value, 10);
+                    else if (p.type === "day") pd = parseInt(p.value, 10);
+                    else if (p.type === "hour") ph = parseInt(p.value, 10);
+                    else if (p.type === "minute") pmi = parseInt(p.value, 10);
+                }
+                if (!isNaN(py) && !isNaN(pmo) && !isNaN(pd) && !isNaN(ph) && !isNaN(pmi)) {
+                    year = py;
+                    month = pmo;
+                    day = pd;
+                    h = ph % 24;
+                    mi = pmi;
+                    const targetUtcMs = Date.UTC(year, month - 1, day, h, mi);
+                    const localUtcMs = Date.UTC(
+                        local.getUTCFullYear(),
+                        local.getUTCMonth(),
+                        local.getUTCDate(),
+                        local.getUTCHours(),
+                        local.getUTCMinutes()
+                    );
+                    eastMin = Math.round((targetUtcMs - localUtcMs) / 60000);
+                }
+            }
+        } catch (e) {
+            eastMin = null;
+        }
+
+        // Fallback: UTC shift using TZDIR-aware probed offset from zoneProbe
+        if (eastMin === null) {
+            eastMin = (root.zoneOffsets[tz] !== undefined) ? root.zoneOffsets[tz] : 0;
+            const shiftedUtc = new Date(local.getTime() + eastMin * 60000);
+            year = shiftedUtc.getUTCFullYear();
+            month = shiftedUtc.getUTCMonth() + 1;
+            day = shiftedUtc.getUTCDate();
+            h = shiftedUtc.getUTCHours();
+            mi = shiftedUtc.getUTCMinutes();
+        }
+
+        const m = pad2(mi);
         let timeStr = "";
         if (Prefs.clock24h) {
             timeStr = pad2(h) + ":" + m;
@@ -531,11 +589,11 @@ Singleton {
             diffStr = sign + dh + "h" + (dm > 0 ? (pad2(dm) + "m") : "");
         }
 
-        const localMid = new Date(local.getFullYear(), local.getMonth(), local.getDate()).getTime();
-        const shiftedMid = new Date(shifted.getFullYear(), shifted.getMonth(), shifted.getDate()).getTime();
-        const dayDelta = Math.round((shiftedMid - localMid) / 86400000);
+        const localMid = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate());
+        const targetMid = Date.UTC(year, month - 1, day);
+        const dayDelta = Math.round((targetMid - localMid) / 86400000);
         const dayStr = dayDelta === 0 ? "Today" : (dayDelta > 0 ? "Tomorrow" : "Yesterday");
-        const isNight = shifted.getHours() < 6 || shifted.getHours() >= 19;
+        const isNight = h < 6 || h >= 19;
 
         return {
             time: timeStr,
@@ -552,6 +610,7 @@ Singleton {
         zoneProbe.running = false;
         zoneProbe.command = [
             "sh", "-c",
+            "if [ -z \"${TZDIR:-}\" ]; then for d in /etc/zoneinfo /usr/share/zoneinfo; do [ -d \"$d\" ] && export TZDIR=\"$d\" && break; done; fi; " +
             "for z in \"$@\"; do printf '%s %s\\n' \"$z\" \"$(TZ=\"$z\" date +%z 2>/dev/null || echo +0000)\"; done",
             "arzon-tz-probe"
         ].concat(list);

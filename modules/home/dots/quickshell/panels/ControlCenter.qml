@@ -336,7 +336,7 @@ PopupSurface {
         KdeConnectService.activeOpen = isOpen && (root.page === "kdeconnect");
         TailscaleService.activeOpen = isOpen;
         AudioService.ccOpen = isOpen;
-        MediaService.panelOpen = isOpen;
+        MediaService.setPanelOpen("control-center", isOpen);
         if (!isOpen)
             root.wifiPromptSsid = "";
     }
@@ -1052,7 +1052,7 @@ PopupSurface {
                             Timer {
                                 interval: 55
                                 repeat: true
-                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && !HardwareService.gameMode && !HyprService.activeFullscreen && !HyprService.screenLocked
+                                running: root.open && root.page === "main" && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && Theme.animScale > 0.001 && !HardwareService.gameMode && !HyprService.activeFullscreen && !HyprService.screenLocked
                                 onTriggered: {
                                     waveProgress.phase = (waveProgress.phase + 0.24) % (Math.PI * 2);
                                 }

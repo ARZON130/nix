@@ -271,6 +271,7 @@ PopupSurface {
                             smooth: true
                             mipmap: true
                             asynchronous: false
+                            cache: false
                             visible: status === Image.Ready
                         }
 
@@ -658,6 +659,7 @@ PopupSurface {
                                                 smooth: true
                                                 mipmap: true
                                                 asynchronous: false
+                                                cache: false
                                                 layer.enabled: entryRow.symbolic
 
                                                 layer.effect: MultiEffect {

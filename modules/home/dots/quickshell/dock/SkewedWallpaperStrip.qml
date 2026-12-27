@@ -3,8 +3,11 @@ import ".."
 import "../ui"
 import "../services"
 
-// Shared Skewed Expanding Slices wallpaper carousel (180Hz-safe, zero idle cost).
-// Reused by both MorphDockLauncher and WallpaperCarouselView (DockDrawer).
+// Shared Skewed Expanding Slices wallpaper carousel built on continuous-loop PathView (180Hz-safe, zero idle cost):
+// - Mathematically locks the active expanded card at t = 0.5 (exact viewport center) at all times,
+//   even during rapid navigation, while filling both sides seamlessly with zero empty edge holes.
+// - Piecewise PathLine + PathPercent + PathAttribute guarantees a constant uniform diagonal gap (8px)
+//   between the active card and neighboring slices at every intermediate frame of expansion/collapse.
 Item {
     id: root
 
@@ -15,8 +18,8 @@ Item {
     property color edgeFadeColor: Theme.bg
     property int sliceWidth: 112
     property int expandedWidth: 456
-    property int skewOffset: 26
-    property int sliceSpacing: -16
+    property int skewOffset: 20
+    property int diagonalGap: 8
     property int cornerRadius: Math.min(12, Math.max(6, Theme.radiusSm))
     property int footerHeight: 26
 
@@ -27,7 +30,7 @@ Item {
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property int moveDuration: root.reducedMotion ? 0 : Math.round(240 * Theme.animScale)
     readonly property int effectiveExpandedW: root.width > 0
-        ? Math.max(240, Math.min(root.expandedWidth, Math.round(root.width * 0.60)))
+        ? Math.max(240, Math.min(root.expandedWidth, Math.round(root.width * 0.56)))
         : root.expandedWidth
     readonly property int edgeVignetteW: Math.max(36, Math.min(68, Math.round(root.width * 0.08)))
     readonly property var currentItem: (root.items && root.items.length > 0)
@@ -40,10 +43,10 @@ Item {
     }
 
     function centerOn(idx) {
-        if (!root.active || sliceList.count <= 0)
+        if (!root.active || slicePath.count <= 0)
             return;
-        const clamped = Math.max(0, Math.min(sliceList.count - 1, Math.round(idx)));
-        sliceList.positionViewAtIndex(clamped, ListView.Center);
+        const clamped = Math.max(0, Math.min(slicePath.count - 1, Math.round(idx)));
+        slicePath.positionViewAtIndex(clamped, PathView.Center);
     }
 
     function jumpToActiveOrFirst() {
@@ -68,31 +71,77 @@ Item {
         }
     }
 
-    ListView {
-        id: sliceList
+    PathView {
+        id: slicePath
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: stripFooter.top
         anchors.bottomMargin: 6
-        orientation: ListView.Horizontal
-        spacing: root.sliceSpacing
         clip: true
+        interactive: false
         currentIndex: root.selectedIndex
-
-        readonly property int sidePad: Math.max(0, Math.round((width - root.effectiveExpandedW) / 2))
-
-        preferredHighlightBegin: sidePad
-        preferredHighlightEnd: sidePad + root.effectiveExpandedW
-        highlightRangeMode: ListView.StrictlyEnforceRange
-        highlightFollowsCurrentItem: true
+        preferredHighlightBegin: 0.5
+        preferredHighlightEnd: 0.5
+        highlightRangeMode: PathView.StrictlyEnforceRange
         highlightMoveDuration: root.moveDuration
-        boundsBehavior: Flickable.StopAtBounds
-        cacheBuffer: 480
+        pathItemCount: Math.max(1, Math.min(9, slicePath.count))
+        cacheItemCount: 2
         model: (root.active && root.items && root.items.length > 0) ? root.items : []
 
-        header: Item { width: sliceList.sidePad; height: 1 }
-        footer: Item { width: sliceList.sidePad; height: 1 }
+        // Exact piecewise Path ensuring constant diagonal gap between every pair of slanted cards:
+        // SkewedArt insets its parallelogram by 3px on each side (6px total per card), so:
+        //   stepCenter = (E + S)/2 - skewOffset - 6 + diagonalGap
+        //   stepSide   = S - skewOffset - 6 + diagonalGap
+        path: Path {
+            id: stripPath
+            readonly property int n: Math.max(1, Math.min(9, slicePath.count))
+            readonly property real stepT: n >= 3 ? (1.0 / n) : 0.48
+            readonly property real tLeft1: Math.max(0.02, 0.5 - stepT)
+            readonly property real tRight1: Math.min(0.98, 0.5 + stepT)
+            readonly property real extraSteps: n >= 3 ? (n * 0.5 - 1.0) : 0.0
+            readonly property real cx: slicePath.width * 0.5
+            readonly property real cy: slicePath.height * 0.5
+            readonly property real stepCenter: (root.effectiveExpandedW + root.sliceWidth) * 0.5 - root.skewOffset - 6.0 + root.diagonalGap
+            readonly property real stepSide: root.sliceWidth - root.skewOffset - 6.0 + root.diagonalGap
+            readonly property real outerOpacity: n >= 7 ? 0.0 : 0.88
+
+            startX: stripPath.cx - stripPath.stepCenter - stripPath.extraSteps * stripPath.stepSide
+            startY: stripPath.cy
+
+            PathAttribute { name: "itemWidth"; value: root.sliceWidth }
+            PathAttribute { name: "itemZ"; value: 2 }
+            PathAttribute { name: "itemOpacity"; value: stripPath.outerOpacity }
+            PathAttribute { name: "itemDim"; value: 0.46 }
+
+            PathLine { x: stripPath.cx - stripPath.stepCenter; y: stripPath.cy }
+            PathPercent { value: stripPath.tLeft1 }
+            PathAttribute { name: "itemWidth"; value: root.sliceWidth }
+            PathAttribute { name: "itemZ"; value: 45 }
+            PathAttribute { name: "itemOpacity"; value: 1.0 }
+            PathAttribute { name: "itemDim"; value: 0.36 }
+
+            PathLine { x: stripPath.cx; y: stripPath.cy }
+            PathPercent { value: 0.5 }
+            PathAttribute { name: "itemWidth"; value: root.effectiveExpandedW }
+            PathAttribute { name: "itemZ"; value: 100 }
+            PathAttribute { name: "itemOpacity"; value: 1.0 }
+            PathAttribute { name: "itemDim"; value: 0.0 }
+
+            PathLine { x: stripPath.cx + stripPath.stepCenter; y: stripPath.cy }
+            PathPercent { value: stripPath.tRight1 }
+            PathAttribute { name: "itemWidth"; value: root.sliceWidth }
+            PathAttribute { name: "itemZ"; value: 45 }
+            PathAttribute { name: "itemOpacity"; value: 1.0 }
+            PathAttribute { name: "itemDim"; value: 0.36 }
+
+            PathLine { x: stripPath.cx + stripPath.stepCenter + stripPath.extraSteps * stripPath.stepSide; y: stripPath.cy }
+            PathPercent { value: 1.0 }
+            PathAttribute { name: "itemWidth"; value: root.sliceWidth }
+            PathAttribute { name: "itemZ"; value: 2 }
+            PathAttribute { name: "itemOpacity"; value: stripPath.outerOpacity }
+            PathAttribute { name: "itemDim"; value: 0.46 }
+        }
 
         MouseArea {
             anchors.fill: parent
@@ -116,43 +165,32 @@ Item {
             readonly property bool isFav: WallpaperService.isFavorite(sliceDel.modelData.path)
             readonly property bool isHovered: sliceMa.containsMouse || sliceFavMa.containsMouse
 
+            readonly property real _pathW: PathView.itemWidth !== undefined ? PathView.itemWidth : root.sliceWidth
+            readonly property real _pathZ: PathView.itemZ !== undefined ? PathView.itemZ : 2
+            readonly property real _pathOp: PathView.itemOpacity !== undefined ? PathView.itemOpacity : 1.0
+            readonly property real _pathDim: PathView.itemDim !== undefined ? PathView.itemDim : 0.36
+
             function pointInParallelogram(px, py, w, h) {
-                if (h <= 0 || w <= 0 || py < 0 || py > h)
+                const pad = 3.0;
+                const innerW = w - pad * 2;
+                const innerH = h - pad * 2;
+                if (innerH <= 0 || innerW <= 0 || py < pad || py > h - pad)
                     return false;
-                const sk = Math.min(Math.abs(root.skewOffset), Math.max(0, (w - 4) * 0.45));
-                const topLeft = root.skewOffset >= 0 ? sk : 0;
-                const topRight = root.skewOffset >= 0 ? w : w - sk;
-                const botRight = root.skewOffset >= 0 ? w - sk : w;
-                const botLeft = root.skewOffset >= 0 ? 0 : sk;
-                const t = py / h;
+                const sk = Math.min(Math.abs(root.skewOffset), Math.max(0, (innerW - 4) * 0.45));
+                const topLeft = root.skewOffset >= 0 ? (pad + sk) : pad;
+                const topRight = root.skewOffset >= 0 ? (w - pad) : (w - pad - sk);
+                const botRight = root.skewOffset >= 0 ? (w - pad - sk) : (w - pad);
+                const botLeft = root.skewOffset >= 0 ? pad : (pad + sk);
+                const t = (py - pad) / innerH;
                 const leftX = topLeft * (1.0 - t) + botLeft * t;
                 const rightX = topRight * (1.0 - t) + botRight * t;
                 return px >= leftX && px <= rightX;
             }
 
-            width: sliceDel.isSelected ? root.effectiveExpandedW : root.sliceWidth
-            height: sliceList.height
-            z: sliceDel.isSelected
-                ? 100
-                : (sliceDel.isHovered
-                    ? 90
-                    : Math.max(1, 50 - Math.min(49, Math.abs(sliceDel.index - root.selectedIndex))))
-
-            // Smoothstep lateral fade starting early so slanted edges dissolve organically before viewport bounds
-            readonly property real viewCenterX: sliceList.contentX + sliceList.width * 0.5
-            readonly property real itemCenterX: sliceDel.x + sliceDel.width * 0.5
-            readonly property real halfView: Math.max(1, sliceList.width * 0.5)
-            readonly property real normDist: Math.abs(itemCenterX - viewCenterX) / halfView
-            readonly property real _fadeT: Math.max(0.0, Math.min(1.0, (normDist - 0.46) / 0.48))
-            readonly property real edgeOpacity: 1.0 - (_fadeT * _fadeT * (3.0 - 2.0 * _fadeT))
-            opacity: sliceDel.isSelected ? 1.0 : sliceDel.edgeOpacity
-
-            Behavior on width {
-                NumberAnimation {
-                    duration: root.moveDuration
-                    easing.type: Easing.OutCubic
-                }
-            }
+            width: Math.max(root.sliceWidth, Math.round(sliceDel._pathW))
+            height: slicePath.height
+            z: sliceDel.isSelected ? 120 : (sliceDel.isHovered ? 95 : Math.round(sliceDel._pathZ))
+            opacity: sliceDel.isSelected ? 1.0 : sliceDel._pathOp
 
             containmentMask: Item {
                 function contains(point) {
@@ -163,8 +201,8 @@ Item {
             SkewedArt {
                 id: sliceArt
                 anchors.fill: parent
-                anchors.topMargin: 5
-                anchors.bottomMargin: 9
+                anchors.topMargin: 4
+                anchors.bottomMargin: 6
                 source: "file://" + (sliceDel.modelData.thumb || sliceDel.modelData.path)
                 focused: sliceDel.isSelected
                 zoomDuration: root.moveDuration
@@ -175,13 +213,10 @@ Item {
                 fallbackIcon: "󰸉"
                 iconSize: 22
                 fillColor: Theme.surfaceHigh
-                showShadow: true
-                shadowOffsetX: sliceDel.isSelected ? 3 : 2
-                shadowOffsetY: sliceDel.isSelected ? 6 : 3
-                shadowOpacity: sliceDel.isSelected ? 0.34 : 0.16
+                showShadow: false
                 showHalo: sliceDel.isSelected
                 haloColor: Theme.accent
-                dimOpacity: sliceDel.isSelected ? 0.0 : (sliceDel.isHovered ? 0.14 : 0.42)
+                dimOpacity: sliceDel.isSelected ? 0.0 : (sliceDel.isHovered ? 0.14 : sliceDel._pathDim)
                 showBorder: true
                 borderWidth: sliceDel.isSelected ? 2 : (sliceDel.isActive ? 2 : 1)
                 borderColor: sliceDel.isSelected
@@ -201,7 +236,6 @@ Item {
             // - Left-click inactive slice: focus/center
             // - Left-click focused slice: apply & close (Enter parity)
             // - Right-click any slice: toggle favorite immediately
-            // - Hover: visual highlight only (never changes selection or triggers live preview)
             MouseArea {
                 id: sliceMa
                 anchors.fill: sliceArt
@@ -229,8 +263,8 @@ Item {
                 id: sliceFavBtn
                 anchors.top: sliceArt.top
                 anchors.left: sliceArt.left
-                anchors.topMargin: 8
-                anchors.leftMargin: root.skewOffset + 8
+                anchors.topMargin: 10
+                anchors.leftMargin: root.skewOffset + 10
                 width: 24
                 height: 24
                 radius: 12
@@ -269,11 +303,11 @@ Item {
 
             // Active wallpaper pill in top-right corner
             Rectangle {
-                visible: sliceDel.isActive && (sliceDel.isSelected || sliceDel.width >= 100)
+                visible: sliceDel.isActive && (sliceDel.isSelected || sliceDel.width >= 110)
                 anchors.top: sliceArt.top
                 anchors.right: sliceArt.right
-                anchors.topMargin: 8
-                anchors.rightMargin: 10
+                anchors.topMargin: 10
+                anchors.rightMargin: 12
                 height: 20
                 width: Math.round(sliceActLbl.implicitWidth) + 12
                 radius: Theme.radiusPill
@@ -297,9 +331,9 @@ Item {
 
     // Soft passive lateral edge vignettes so outer slices melt smoothly into the panel surface
     Rectangle {
-        anchors.left: sliceList.left
-        anchors.top: sliceList.top
-        anchors.bottom: sliceList.bottom
+        anchors.left: slicePath.left
+        anchors.top: slicePath.top
+        anchors.bottom: slicePath.bottom
         width: root.edgeVignetteW
         z: 150
         enabled: false
@@ -313,9 +347,9 @@ Item {
     }
 
     Rectangle {
-        anchors.right: sliceList.right
-        anchors.top: sliceList.top
-        anchors.bottom: sliceList.bottom
+        anchors.right: slicePath.right
+        anchors.top: slicePath.top
+        anchors.bottom: slicePath.bottom
         width: root.edgeVignetteW
         z: 150
         enabled: false

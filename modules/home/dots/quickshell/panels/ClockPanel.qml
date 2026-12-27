@@ -218,7 +218,31 @@ PopupSurface {
 
     align: "center"
     panelWidth: 420
-    panelHeight: 556
+    panelHeight: {
+        if (root.activeTab === "today")
+            return 556;
+        if (root.activeTab === "calendar")
+            return 502;
+        if (root.activeTab === "pomodoro")
+            return 540;
+        if (root.activeTab === "timers") {
+            const count = ChronoService.timers.length;
+            const listCardH = count === 0 ? 116 : Math.min(304, 52 + count * 64);
+            return Math.min(556, Math.max(368, 252 + listCardH));
+        }
+        if (root.activeTab === "stopwatch") {
+            const count = ChronoService.laps.length;
+            const lapsCardH = count === 0 ? 92 : Math.min(290, 48 + count * 39);
+            return Math.min(556, Math.max(354, 266 + lapsCardH));
+        }
+        if (root.activeTab === "world") {
+            const searchH = root.worldQuery.trim() !== "" ? 104 : 52;
+            const count = ChronoService.worldZones.length;
+            const listH = count === 0 ? 84 : Math.min(344, count * 69 - 7);
+            return Math.min(556, Math.max(300, 126 + searchH + listH));
+        }
+        return 556;
+    }
     layerNamespace: "arzon-qs-clock"
 
     readonly property var monthNames: [
@@ -578,7 +602,7 @@ PopupSurface {
             Flickable {
                 readonly property bool tabActive: root.activeTab === "today"
                 opacity: tabActive ? 1.0 : 0.0
-                visible: opacity > 0.01
+                visible: tabActive
                 enabled: tabActive
                 anchors.fill: parent
                 contentWidth: width
@@ -586,7 +610,13 @@ PopupSurface {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
-                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                Behavior on opacity {
+                    enabled: tabActive && !root.reducedMotion
+                    NumberAnimation {
+                        duration: Math.round(115 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Column {
                     id: todayCol
@@ -1283,13 +1313,19 @@ PopupSurface {
             Card {
                 readonly property bool tabActive: root.activeTab === "calendar"
                 opacity: tabActive ? 1.0 : 0.0
-                visible: opacity > 0.01
+                visible: tabActive
                 enabled: tabActive
                 anchors.fill: parent
                 padX: 12
                 padY: 12
 
-                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                Behavior on opacity {
+                    enabled: tabActive && !root.reducedMotion
+                    NumberAnimation {
+                        duration: Math.round(115 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Column {
                     width: parent.width
@@ -1422,7 +1458,7 @@ PopupSurface {
             Flickable {
                 readonly property bool tabActive: root.activeTab === "pomodoro"
                 opacity: tabActive ? 1.0 : 0.0
-                visible: opacity > 0.01
+                visible: tabActive
                 enabled: tabActive
                 anchors.fill: parent
                 contentWidth: width
@@ -1430,7 +1466,13 @@ PopupSurface {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
-                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                Behavior on opacity {
+                    enabled: tabActive && !root.reducedMotion
+                    NumberAnimation {
+                        duration: Math.round(115 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Column {
                     id: pomoCol
@@ -1748,12 +1790,18 @@ PopupSurface {
             Column {
                 readonly property bool tabActive: root.activeTab === "timers"
                 opacity: tabActive ? 1.0 : 0.0
-                visible: opacity > 0.01
+                visible: tabActive
                 enabled: tabActive
                 anchors.fill: parent
                 spacing: 10
 
-                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                Behavior on opacity {
+                    enabled: tabActive && !root.reducedMotion
+                    NumberAnimation {
+                        duration: Math.round(115 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Card {
                     id: timerAddCard
@@ -1895,7 +1943,7 @@ PopupSurface {
                 // Timers list
                 Card {
                     width: parent.width
-                    height: Math.max(180, parent.height - timerAddCard.implicitHeight - 10)
+                    height: Math.max(96, parent.height - timerAddCard.implicitHeight - 10)
                     padX: 12
                     padY: 10
 
@@ -2055,12 +2103,18 @@ PopupSurface {
             Column {
                 readonly property bool tabActive: root.activeTab === "stopwatch"
                 opacity: tabActive ? 1.0 : 0.0
-                visible: opacity > 0.01
+                visible: tabActive
                 enabled: tabActive
                 anchors.fill: parent
                 spacing: 10
 
-                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                Behavior on opacity {
+                    enabled: tabActive && !root.reducedMotion
+                    NumberAnimation {
+                        duration: Math.round(115 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Card {
                     id: swTopCard
@@ -2141,7 +2195,7 @@ PopupSurface {
                 // Laps Card
                 Card {
                     width: parent.width
-                    height: Math.max(160, parent.height - swTopCard.implicitHeight - 10)
+                    height: Math.max(84, parent.height - swTopCard.implicitHeight - 10)
                     padX: 12
                     padY: 10
 
@@ -2233,12 +2287,18 @@ PopupSurface {
             Column {
                 readonly property bool tabActive: root.activeTab === "world"
                 opacity: tabActive ? 1.0 : 0.0
-                visible: opacity > 0.01
+                visible: tabActive
                 enabled: tabActive
                 anchors.fill: parent
                 spacing: 10
 
-                Behavior on opacity { Anim { type: Anim.FastEffects } }
+                Behavior on opacity {
+                    enabled: tabActive && !root.reducedMotion
+                    NumberAnimation {
+                        duration: Math.round(115 * Theme.animScale)
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 // Search / add city bar
                 Card {
@@ -2334,7 +2394,7 @@ PopupSurface {
                 // Active world clocks list
                 ListView {
                     width: parent.width
-                    height: Math.max(140, parent.height - worldSearchCard.implicitHeight - 10)
+                    height: Math.max(84, parent.height - worldSearchCard.implicitHeight - 10)
                     clip: true
                     spacing: 7
                     boundsBehavior: Flickable.StopAtBounds
@@ -2358,6 +2418,8 @@ PopupSurface {
 
                             Row {
                                 anchors.left: parent.left
+                                anchors.right: worldRightRow.left
+                                anchors.rightMargin: 8
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 10
 
@@ -2370,26 +2432,32 @@ PopupSurface {
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(60, parent.width - 28)
                                     spacing: 2
 
                                     Text {
+                                        width: parent.width
                                         text: ChronoService.cityLabel(modelData)
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 13
                                         font.weight: Font.Bold
                                         color: Theme.text
+                                        elide: Text.ElideRight
                                     }
 
                                     Text {
+                                        width: parent.width
                                         text: ChronoService.cityRegion(modelData) + "  ·  " + info.day + "  ·  " + info.diff
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 10
                                         color: Theme.subtext
+                                        elide: Text.ElideRight
                                     }
                                 }
                             }
 
                             Row {
+                                id: worldRightRow
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 8
@@ -2398,7 +2466,7 @@ PopupSurface {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: info.time
                                     font.family: Theme.fontMono
-                                    font.pixelSize: 18
+                                    font.pixelSize: Prefs.clock24h ? 18 : 16
                                     font.weight: Font.Bold
                                     color: Theme.text
                                 }

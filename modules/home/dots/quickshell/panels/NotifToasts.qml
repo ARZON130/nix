@@ -318,6 +318,7 @@ Variants {
                                         sourceSize.width: 32
                                         sourceSize.height: 32
                                         asynchronous: true
+                                        cache: false
                                         smooth: true
                                     }
 
@@ -422,6 +423,7 @@ Variants {
                                             sourceSize.width: 24
                                             sourceSize.height: 24
                                             asynchronous: true
+                                            cache: false
                                             smooth: true
                                         }
                                     }

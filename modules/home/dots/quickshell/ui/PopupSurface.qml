@@ -31,6 +31,7 @@ PanelWindow {
     property int screenWidth: 1920
 
     readonly property bool morphVisible: root._shown
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
 
     // Keyboard-first navigation state (focus ring appears strictly during keyboard navigation)
     property bool kbNavActive: false
@@ -134,7 +135,7 @@ PanelWindow {
             closeHideTimer.stop();
             root._closing = false;
             root.kbNavActive = false;
-            if (Prefs.animSpeed === "off") {
+            if (root.reducedMotion) {
                 openMorphTimer.stop();
                 root._shown = true;
                 root.morphOpen = true;
@@ -164,7 +165,7 @@ PanelWindow {
             openMorphTimer.stop();
             root.kbNavActive = false;
             if (root._shown) {
-                if (Prefs.animSpeed === "off") {
+                if (root.reducedMotion) {
                     closeHideTimer.stop();
                     root.morphOpen = false;
                     root._shown = false;
@@ -172,7 +173,7 @@ PanelWindow {
                 } else {
                     root._closing = true;
                     root.morphOpen = false;
-                    closeHideTimer.interval = Math.max(25, root.exitDuration + 35);
+                    closeHideTimer.interval = Math.max(20, root.exitDuration + 10);
                     closeHideTimer.restart();
                 }
             } else {
@@ -185,6 +186,11 @@ PanelWindow {
     Component.onCompleted: {
         if (root.open)
             root._syncOpenLifecycle();
+    }
+
+    Component.onDestruction: {
+        openMorphTimer.stop();
+        closeHideTimer.stop();
     }
 
     onOpenChanged: root._syncOpenLifecycle()
@@ -201,7 +207,7 @@ PanelWindow {
 
     Timer {
         id: closeHideTimer
-        interval: Math.max(25, root.exitDuration + 35)
+        interval: Math.max(20, root.exitDuration + 10)
         repeat: false
         onTriggered: {
             if (!root.open) {
@@ -278,7 +284,7 @@ PanelWindow {
         scale: frame.scale
         transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
         z: 1
-        Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on opacity { enabled: !root.reducedMotion; Anim { type: Anim.FastEffects } }
     }
 
     Rectangle {
@@ -296,7 +302,7 @@ PanelWindow {
         scale: frame.scale
         transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
         z: 1
-        Behavior on opacity { Anim { type: Anim.FastEffects } }
+        Behavior on opacity { enabled: !root.reducedMotion; Anim { type: Anim.FastEffects } }
     }
 
     // Dynamic GPU BarFlare concave wings (strictly active in Full bar mode when barPopupJoin is enabled)
@@ -345,44 +351,44 @@ PanelWindow {
         z: 3
 
         Behavior on x {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on y {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on width {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on height {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on scale {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.PopIn : Anim.FastEffects; duration: root.morphOpen ? Theme.durPopIn : root.exitDuration }
         }
         Behavior on opacity {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: Anim.FastEffects; duration: root.morphOpen ? Theme.durFastEffects : root.exitDuration }
         }
 
         Behavior on topLeftRadius {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on topRightRadius {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on bottomLeftRadius {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
         Behavior on bottomRightRadius {
-            enabled: root._shown
+            enabled: root._shown && !root.reducedMotion
             Anim { type: root.morphOpen ? Anim.SpatialSpring : Anim.FastEffects; duration: root.morphOpen ? Theme.durSpatialSpring : root.exitDuration }
         }
 
@@ -519,10 +525,14 @@ PanelWindow {
                 x: Math.round((frame.width - width) / 2)
                 y: Prefs.barBottom ? Math.round(frame.height - height - 14) : 14
 
-                opacity: root._shown ? Math.max(0.0, Math.min(1.0, (root.openProgress - 0.14) / 0.56)) : 0.0
-                scale: 0.96 + 0.04 * root.openProgress
+                // Synchronized with container opacity so content is visible from frame 1 on open
+                // and dissolves in lockstep with frame on close (eliminates empty dark box flashes).
+                opacity: root._closing
+                    ? 1.0
+                    : (root.morphOpen ? Math.max(0.28, Math.min(1.0, root.openProgress * 1.35)) : 0.0)
+                scale: 0.97 + 0.03 * root.openProgress
                 transformOrigin: Prefs.barBottom ? Item.Bottom : Item.Top
-                visible: opacity > 0.01
+                visible: root._shown && frame.opacity > 0.01 && opacity > 0.01
             }
         }
     }

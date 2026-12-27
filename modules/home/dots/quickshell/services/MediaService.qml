@@ -64,8 +64,29 @@ Singleton {
     property var searchResults: []
     property string filterText: ""
 
-    // Demand flag: true while MediaPlayerPanel or ControlCenter is open
-    property bool panelOpen: false
+    // Owner-keyed demand map: prevents LazyLoader destruction races when switching directly
+    // between ControlCenter and MediaPlayerPanel.
+    property var _panelOwners: ({})
+    readonly property bool panelOpen: Object.keys(root._panelOwners).length > 0
+
+    function setPanelOpen(owner, wanted) {
+        const key = String(owner || "");
+        if (!key)
+            return;
+        const has = root._panelOwners[key] === true;
+        if (has === !!wanted)
+            return;
+        const next = {};
+        for (const k in root._panelOwners) {
+            if (root._panelOwners[k])
+                next[k] = true;
+        }
+        if (wanted)
+            next[key] = true;
+        else
+            delete next[key];
+        root._panelOwners = next;
+    }
 
     function artUri(raw) {
         const s = String(raw || "").trim();

@@ -152,19 +152,19 @@ PopupSurface {
 
     Component.onCompleted: {
         if (root.open) {
-            MediaService.panelOpen = true;
+            MediaService.setPanelOpen("media-panel", true);
             if (MediaService.libraryItems.length === 0)
                 MediaService.refreshLibrary();
         }
     }
 
     Component.onDestruction: {
-        MediaService.panelOpen = false;
+        MediaService.setPanelOpen("media-panel", false);
         LyricsService.active = false;
     }
 
     onOpenChanged: {
-        MediaService.panelOpen = root.open;
+        MediaService.setPanelOpen("media-panel", root.open);
         if (root.open && MediaService.libraryItems.length === 0)
             MediaService.refreshLibrary();
     }
@@ -268,18 +268,18 @@ PopupSurface {
             }
         }
 
-        // Mode tabs: Player | My Music
+        // Mode tabs: Player | My Music (mutually exclusive with Lyrics view)
         Tabs {
             id: tabsRow
             width: parent.width
-            currentId: root.activeTab
+            currentId: root.showLyrics ? "" : root.activeTab
             tabs: [
                 { id: "player", label: "Player",   icon: "󰐊" },
                 { id: "music",  label: "My Music", icon: "󰲸" }
             ]
             onSelected: (tid) => {
                 root.activeTab = tid;
-                if (tid === "music" && root.showLyrics)
+                if (root.showLyrics)
                     root.showLyrics = false;
             }
         }

@@ -71,10 +71,12 @@ Item {
     }
 
     function centerCarousel(idx) {
-        if (root.slicesMode)
+        if (root.slicesMode) {
             skewedStrip.centerOn(idx);
-        else
-            carouselView.positionViewAtIndex(idx, ListView.Center);
+        } else if (carouselView.count > 0) {
+            const clamped = Math.max(0, Math.min(carouselView.count - 1, Math.round(idx)));
+            carouselView.positionViewAtIndex(clamped, PathView.Center);
+        }
     }
 
     onSlicesModeChanged: {
@@ -111,11 +113,9 @@ Item {
             return;
         const idx = Math.max(0, Math.min(n - 1, targetIdx));
         root.selectedIndex = idx;
-        if (root.viewMode === "carousel")
-            root.centerCarousel(idx);
-        else if (root.viewMode === "grid")
+        if (root.viewMode === "grid")
             gridView.positionViewAtIndex(idx, GridView.Contain);
-        else
+        else if (root.viewMode === "list")
             listView.positionViewAtIndex(idx, ListView.Contain);
         if (triggerLive && Prefs.wallpaperLiveReload && list[idx] && list[idx].path)
             WallpaperService.previewLive(list[idx].path);
@@ -173,7 +173,7 @@ Item {
             anchors.fill: parent
             visible: root.slicesMode
             enabled: root.slicesMode
-            active: root.active && root.viewMode === "carousel" && root.slicesMode && root.filteredWallpapers.length > 0
+            active: root.active && root.slicesMode && root.filteredWallpapers.length > 0 && (root.viewMode === "carousel" || carouselWrap.opacity > 0.01)
             items: root.filteredWallpapers
             selectedIndex: root.selectedIndex
             activeBadgeText: ""
@@ -187,7 +187,7 @@ Item {
             }
         }
 
-        ListView {
+        PathView {
             id: carouselView
             visible: !root.slicesMode
             enabled: !root.slicesMode
@@ -196,17 +196,45 @@ Item {
             anchors.top: parent.top
             anchors.bottom: carFooter.top
             anchors.bottomMargin: 6
-            orientation: ListView.Horizontal
-            spacing: 16
             clip: true
+            interactive: false
             currentIndex: root.selectedIndex
-            preferredHighlightBegin: Math.max(0, Math.round((width - 284) / 2))
-            preferredHighlightEnd: Math.max(284, Math.round((width + 284) / 2))
-            highlightRangeMode: ListView.StrictlyEnforceRange
+            preferredHighlightBegin: 0.5
+            preferredHighlightEnd: 0.5
+            highlightRangeMode: PathView.StrictlyEnforceRange
             highlightMoveDuration: Prefs.animSpeed === "off" ? 0 : Math.max(140, Math.round(240 * Theme.animScale))
-            boundsBehavior: Flickable.StopAtBounds
-            cacheBuffer: 620
-            model: (root.active && root.viewMode === "carousel" && !root.slicesMode && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+            pathItemCount: Math.max(1, Math.min(5, carouselView.count))
+            cacheItemCount: 2
+            model: (root.active && !root.slicesMode && root.filteredWallpapers.length > 0 && (root.viewMode === "carousel" || carouselWrap.opacity > 0.01)) ? root.filteredWallpapers : []
+
+            path: Path {
+                id: drawerCardPath
+                readonly property int n: Math.max(1, Math.min(5, carouselView.count))
+                readonly property real stepX: 276.0
+                readonly property real cx: carouselView.width * 0.5
+                readonly property real cy: carouselView.height * 0.5
+                readonly property real halfSpan: n >= 3 ? (n * 0.5 * stepX) : stepX
+                readonly property real edgeOp: n >= 5 ? 0.0 : 0.72
+
+                startX: drawerCardPath.cx - drawerCardPath.halfSpan
+                startY: drawerCardPath.cy
+
+                PathAttribute { name: "cardScale"; value: 0.80 }
+                PathAttribute { name: "cardOpacity"; value: drawerCardPath.edgeOp }
+                PathAttribute { name: "cardZ"; value: 1 }
+
+                PathLine { x: drawerCardPath.cx; y: drawerCardPath.cy }
+                PathPercent { value: 0.5 }
+                PathAttribute { name: "cardScale"; value: 1.0 }
+                PathAttribute { name: "cardOpacity"; value: 1.0 }
+                PathAttribute { name: "cardZ"; value: 10 }
+
+                PathLine { x: drawerCardPath.cx + drawerCardPath.halfSpan; y: drawerCardPath.cy }
+                PathPercent { value: 1.0 }
+                PathAttribute { name: "cardScale"; value: 0.80 }
+                PathAttribute { name: "cardOpacity"; value: drawerCardPath.edgeOp }
+                PathAttribute { name: "cardZ"; value: 1 }
+            }
 
             MouseArea {
                 anchors.fill: parent
@@ -225,12 +253,16 @@ Item {
                 required property var modelData
                 required property int index
 
-                width: 284
-                height: carouselView.height
-                z: carDel.isSelected ? 4 : (carMa.containsMouse ? 2 : 1)
-
                 readonly property bool isActive: carDel.modelData.path === WallpaperService.activePath
                 readonly property bool isSelected: carDel.index === root.selectedIndex
+                readonly property real _pScale: PathView.cardScale !== undefined ? PathView.cardScale : 0.84
+                readonly property real _pOp: PathView.cardOpacity !== undefined ? PathView.cardOpacity : 0.60
+                readonly property real _pZ: PathView.cardZ !== undefined ? PathView.cardZ : 1
+
+                width: 284
+                height: carouselView.height
+                z: carDel.isSelected ? 12 : (carMa.containsMouse ? 8 : Math.round(carDel._pZ))
+                opacity: carDel.isSelected ? 1.0 : (carMa.containsMouse ? Math.max(0.86, carDel._pOp) : carDel._pOp)
 
                 // Accent halo around focused center card
                 Rectangle {
@@ -256,22 +288,9 @@ Item {
                     border.width: carDel.isSelected ? 2 : (carDel.isActive ? 2 : 1)
                     border.color: carDel.isSelected ? Theme.accent
                                 : (carDel.isActive ? Theme.secondary : Theme.borderSoft)
-                    scale: carDel.isSelected ? (carMa.pressed ? 0.97 : 1.0) : (carMa.containsMouse ? 0.90 : 0.83)
-                    opacity: carDel.isSelected ? 1.0 : (carMa.containsMouse ? 0.86 : 0.56)
+                    scale: carDel.isSelected ? (carMa.pressed ? 0.97 : 1.0) : (carMa.containsMouse ? Math.max(0.90, carDel._pScale) : carDel._pScale)
                     clip: true
 
-                    Behavior on scale {
-                        NumberAnimation {
-                            duration: Prefs.animSpeed === "off" ? 0 : Math.round(220 * Theme.animScale)
-                            easing.type: Easing.OutQuint
-                        }
-                    }
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: Prefs.animSpeed === "off" ? 0 : Math.round(180 * Theme.animScale)
-                            easing.type: Easing.OutCubic
-                        }
-                    }
                     Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                     RoundedArt {
@@ -279,6 +298,8 @@ Item {
                         anchors.margins: 2
                         radius: Math.max(0, parent.radius - 2)
                         borderWidth: 0
+                        fadeIn: true
+                        cacheImage: false
                         color: Theme.surfaceHigh
                         fallbackIcon: "󰸉"
                         iconSize: 22
@@ -436,7 +457,7 @@ Item {
         cacheBuffer: 280
         cellWidth: Math.floor(width / root.gridCols)
         cellHeight: Math.round(cellWidth * 0.72)
-        model: (root.active && root.viewMode === "grid" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+        model: (root.active && root.filteredWallpapers.length > 0 && (root.viewMode === "grid" || gridView.opacity > 0.01)) ? root.filteredWallpapers : []
 
         Behavior on opacity { Anim { type: Anim.FastEffects } }
 
@@ -470,6 +491,8 @@ Item {
                     anchors.margins: 2
                     radius: Math.max(0, parent.radius - 2)
                     borderWidth: 0
+                    fadeIn: true
+                    cacheImage: false
                     color: Theme.surfaceHigh
                     fallbackIcon: "󰸉"
                     iconSize: 20
@@ -583,7 +606,7 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         cacheBuffer: 260
-        model: (root.active && root.viewMode === "list" && root.filteredWallpapers.length > 0) ? root.filteredWallpapers : []
+        model: (root.active && root.filteredWallpapers.length > 0 && (root.viewMode === "list" || listView.opacity > 0.01)) ? root.filteredWallpapers : []
 
         Behavior on opacity { Anim { type: Anim.FastEffects } }
 
@@ -618,6 +641,8 @@ Item {
                     height: 48
                     radius: Math.max(4, Theme.radiusSm - 2)
                     borderWidth: 0
+                    fadeIn: true
+                    cacheImage: false
                     color: Theme.surfaceLow
                     fallbackIcon: "󰸉"
                     iconSize: 16

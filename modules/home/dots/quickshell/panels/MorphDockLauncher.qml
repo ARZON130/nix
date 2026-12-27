@@ -99,11 +99,6 @@ PanelWindow {
     property string tooltipSub: ""
     property int tooltipCenterX: 0
 
-    readonly property var wpModeModel: [
-        { id: "carousel", label: "Carousel", icon: "󰕬" },
-        { id: "grid",     label: "Grid",     icon: "󰕰" }
-    ]
-
     readonly property var filterModel: [
         { id: "all",     label: "All",     icon: "󰍉" },
         { id: "apps",    label: "Apps",    icon: "󰀻" },
@@ -533,8 +528,9 @@ PanelWindow {
         if (root.wpSlicesMode) {
             if (wpSkewedLoader.item)
                 wpSkewedLoader.item.centerOn(idx);
-        } else {
-            wpCarousel.positionViewAtIndex(idx, ListView.Center);
+        } else if (wpCarousel.count > 0) {
+            const clamped = Math.max(0, Math.min(wpCarousel.count - 1, Math.round(idx)));
+            wpCarousel.positionViewAtIndex(clamped, PathView.Center);
         }
     }
 
@@ -545,9 +541,7 @@ PanelWindow {
             return;
         const clamped = Math.max(0, Math.min(n - 1, targetIdx));
         root.wpSelectedIndex = clamped;
-        if (root.wpViewMode === "carousel")
-            root.centerWpCarousel(clamped);
-        else
+        if (root.wpViewMode !== "carousel")
             wpGrid.positionViewAtIndex(clamped, GridView.Contain);
         if (triggerLive && Prefs.wallpaperLiveReload && list[clamped] && list[clamped].path)
             WallpaperService.previewLive(list[clamped].path);
@@ -1059,46 +1053,55 @@ PanelWindow {
                 anchors.fill: parent
             }
 
-            // Continuous open vector border when flush-docked: stops cleanly at the exact top of
-            // leftConcave and rightConcave so zero straight vertical line cuts through the concave curve
-            Shape {
-                id: dockedBorder
+            // Continuous open vector border when flush-docked (lazy-loaded so floating/hidden states allocate zero CurveRenderer Shapes)
+            Loader {
+                id: dockedBorderLoader
                 anchors.fill: parent
-                visible: root.dockedToBottom && morphCard.width > 8 && morphCard.height > 8 && morphCard.opacity > 0.01
-                antialiasing: true
-                preferredRendererType: Shape.CurveRenderer
                 z: 9
+                active: root.dockedToBottom && morphCard.width > 8 && morphCard.height > 8 && morphCard.opacity > 0.01
+                sourceComponent: dockedBorderComp
+            }
 
-                readonly property real w: morphCard.width
-                readonly property real h: morphCard.height
-                readonly property real cs: Math.min(Math.max(0, leftConcave.height), Math.max(0, h - 2))
-                readonly property real tr: Math.max(0, Math.min(morphCard.topLeftRadius, w / 2 - 1, Math.max(0, h - cs - 1)))
+            Component {
+                id: dockedBorderComp
 
-                ShapePath {
-                    fillColor: "transparent"
-                    strokeColor: morphCard.borderCol
-                    strokeWidth: 1
-                    capStyle: ShapePath.FlatCap
+                Shape {
+                    id: dockedBorder
+                    anchors.fill: parent
+                    antialiasing: true
+                    preferredRendererType: Shape.CurveRenderer
 
-                    startX: 0.5
-                    startY: Math.max(dockedBorder.tr, dockedBorder.h - dockedBorder.cs)
-                    PathLine { x: 0.5; y: dockedBorder.tr }
-                    PathArc {
-                        x: dockedBorder.tr
-                        y: 0.5
-                        radiusX: Math.max(0.5, dockedBorder.tr - 0.5)
-                        radiusY: Math.max(0.5, dockedBorder.tr - 0.5)
-                        direction: PathArc.Clockwise
+                    readonly property real w: morphCard.width
+                    readonly property real h: morphCard.height
+                    readonly property real cs: Math.min(Math.max(0, leftConcave.height), Math.max(0, h - 2))
+                    readonly property real tr: Math.max(0, Math.min(morphCard.topLeftRadius, w / 2 - 1, Math.max(0, h - cs - 1)))
+
+                    ShapePath {
+                        fillColor: "transparent"
+                        strokeColor: morphCard.borderCol
+                        strokeWidth: 1
+                        capStyle: ShapePath.FlatCap
+
+                        startX: 0.5
+                        startY: Math.max(dockedBorder.tr, dockedBorder.h - dockedBorder.cs)
+                        PathLine { x: 0.5; y: dockedBorder.tr }
+                        PathArc {
+                            x: dockedBorder.tr
+                            y: 0.5
+                            radiusX: Math.max(0.5, dockedBorder.tr - 0.5)
+                            radiusY: Math.max(0.5, dockedBorder.tr - 0.5)
+                            direction: PathArc.Clockwise
+                        }
+                        PathLine { x: Math.max(dockedBorder.tr, dockedBorder.w - dockedBorder.tr); y: 0.5 }
+                        PathArc {
+                            x: dockedBorder.w - 0.5
+                            y: dockedBorder.tr
+                            radiusX: Math.max(0.5, dockedBorder.tr - 0.5)
+                            radiusY: Math.max(0.5, dockedBorder.tr - 0.5)
+                            direction: PathArc.Clockwise
+                        }
+                        PathLine { x: dockedBorder.w - 0.5; y: Math.max(dockedBorder.tr, dockedBorder.h - dockedBorder.cs) }
                     }
-                    PathLine { x: Math.max(dockedBorder.tr, dockedBorder.w - dockedBorder.tr); y: 0.5 }
-                    PathArc {
-                        x: dockedBorder.w - 0.5
-                        y: dockedBorder.tr
-                        radiusX: Math.max(0.5, dockedBorder.tr - 0.5)
-                        radiusY: Math.max(0.5, dockedBorder.tr - 0.5)
-                        direction: PathArc.Clockwise
-                    }
-                    PathLine { x: dockedBorder.w - 0.5; y: Math.max(dockedBorder.tr, dockedBorder.h - dockedBorder.cs) }
                 }
             }
 
@@ -1660,6 +1663,7 @@ PanelWindow {
                                         sourceSize.width: 44
                                         sourceSize.height: 44
                                         asynchronous: true
+                                        cache: false
                                         smooth: true
                                     }
 
@@ -2137,7 +2141,7 @@ PanelWindow {
                             Loader {
                                 id: wpSkewedLoader
                                 anchors.fill: parent
-                                active: root.wallpaperActive && root.wpViewMode === "carousel" && root.wpSlicesMode && root.wpFiltered.length > 0
+                                active: root.wallpaperActive && root.wpSlicesMode && root.wpFiltered.length > 0 && (root.wpViewMode === "carousel" || carouselPane.opacity > 0.01)
                                 sourceComponent: wpSkewedComp
                             }
 
@@ -2146,7 +2150,7 @@ PanelWindow {
 
                                 SkewedWallpaperStrip {
                                     anchors.fill: parent
-                                    active: root.wallpaperActive && root.wpViewMode === "carousel" && root.wpSlicesMode
+                                    active: root.wallpaperActive && root.wpSlicesMode && (root.wpViewMode === "carousel" || carouselPane.opacity > 0.01)
                                     items: root.wpFiltered
                                     selectedIndex: root.wpSelectedIndex
                                     activeBadgeText: ""
@@ -2160,7 +2164,7 @@ PanelWindow {
                                 }
                             }
 
-                            ListView {
+                            PathView {
                                 id: wpCarousel
                                 visible: !root.wpSlicesMode
                                 enabled: !root.wpSlicesMode
@@ -2169,17 +2173,45 @@ PanelWindow {
                                 anchors.top: parent.top
                                 anchors.bottom: wpMetaBar.top
                                 anchors.bottomMargin: 8
-                                orientation: ListView.Horizontal
-                                spacing: 16
                                 clip: true
+                                interactive: false
                                 currentIndex: root.wpSelectedIndex
-                                preferredHighlightBegin: Math.max(0, Math.round((width - 296) / 2))
-                                preferredHighlightEnd: Math.max(296, Math.round((width + 296) / 2))
-                                highlightRangeMode: ListView.StrictlyEnforceRange
+                                preferredHighlightBegin: 0.5
+                                preferredHighlightEnd: 0.5
+                                highlightRangeMode: PathView.StrictlyEnforceRange
                                 highlightMoveDuration: Prefs.animSpeed === "off" ? 0 : Math.max(140, Math.round(240 * Theme.animScale))
-                                boundsBehavior: Flickable.StopAtBounds
-                                cacheBuffer: 660
-                                model: (root.wallpaperActive && root.wpViewMode === "carousel" && !root.wpSlicesMode) ? root.wpFiltered : []
+                                pathItemCount: Math.max(1, Math.min(5, wpCarousel.count))
+                                cacheItemCount: 2
+                                model: (root.wallpaperActive && !root.wpSlicesMode && (root.wpViewMode === "carousel" || carouselPane.opacity > 0.01)) ? root.wpFiltered : []
+
+                                path: Path {
+                                    id: wpCardPath
+                                    readonly property int n: Math.max(1, Math.min(5, wpCarousel.count))
+                                    readonly property real stepX: 288.0
+                                    readonly property real cx: wpCarousel.width * 0.5
+                                    readonly property real cy: wpCarousel.height * 0.5
+                                    readonly property real halfSpan: n >= 3 ? (n * 0.5 * stepX) : stepX
+                                    readonly property real edgeOp: n >= 5 ? 0.0 : 0.72
+
+                                    startX: wpCardPath.cx - wpCardPath.halfSpan
+                                    startY: wpCardPath.cy
+
+                                    PathAttribute { name: "cardScale"; value: 0.80 }
+                                    PathAttribute { name: "cardOpacity"; value: wpCardPath.edgeOp }
+                                    PathAttribute { name: "cardZ"; value: 1 }
+
+                                    PathLine { x: wpCardPath.cx; y: wpCardPath.cy }
+                                    PathPercent { value: 0.5 }
+                                    PathAttribute { name: "cardScale"; value: 1.0 }
+                                    PathAttribute { name: "cardOpacity"; value: 1.0 }
+                                    PathAttribute { name: "cardZ"; value: 10 }
+
+                                    PathLine { x: wpCardPath.cx + wpCardPath.halfSpan; y: wpCardPath.cy }
+                                    PathPercent { value: 1.0 }
+                                    PathAttribute { name: "cardScale"; value: 0.80 }
+                                    PathAttribute { name: "cardOpacity"; value: wpCardPath.edgeOp }
+                                    PathAttribute { name: "cardZ"; value: 1 }
+                                }
 
                                 MouseArea {
                                     anchors.fill: parent
@@ -2200,10 +2232,14 @@ PanelWindow {
 
                                     readonly property bool isSelected: carItem.index === root.wpSelectedIndex
                                     readonly property bool isDesktop: carItem.modelData.path === WallpaperService.activePath
+                                    readonly property real _pScale: PathView.cardScale !== undefined ? PathView.cardScale : 0.84
+                                    readonly property real _pOp: PathView.cardOpacity !== undefined ? PathView.cardOpacity : 0.60
+                                    readonly property real _pZ: PathView.cardZ !== undefined ? PathView.cardZ : 1
 
                                     width: 296
                                     height: wpCarousel.height
-                                    z: carItem.isSelected ? 4 : (carItemMa.containsMouse ? 2 : 1)
+                                    z: carItem.isSelected ? 12 : (carItemMa.containsMouse ? 8 : Math.round(carItem._pZ))
+                                    opacity: carItem.isSelected ? 1.0 : (carItemMa.containsMouse ? Math.max(0.86, carItem._pOp) : carItem._pOp)
 
                                     // Crisp subtle accent halo around centered selected card
                                     Rectangle {
@@ -2229,22 +2265,9 @@ PanelWindow {
                                         border.width: carItem.isSelected ? 2 : (carItem.isDesktop ? 2 : 1)
                                         border.color: carItem.isSelected ? Theme.accent
                                             : (carItem.isDesktop ? Theme.secondary : Theme.borderSoft)
-                                        scale: carItem.isSelected ? (carItemMa.pressed ? 0.97 : 1.0) : (carItemMa.containsMouse ? 0.90 : 0.83)
-                                        opacity: carItem.isSelected ? 1.0 : (carItemMa.containsMouse ? 0.86 : 0.56)
+                                        scale: carItem.isSelected ? (carItemMa.pressed ? 0.97 : 1.0) : (carItemMa.containsMouse ? Math.max(0.90, carItem._pScale) : carItem._pScale)
                                         clip: true
 
-                                        Behavior on scale {
-                                            NumberAnimation {
-                                                duration: Prefs.animSpeed === "off" ? 0 : Math.round(220 * Theme.animScale)
-                                                easing.type: Easing.OutQuint
-                                            }
-                                        }
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: Prefs.animSpeed === "off" ? 0 : Math.round(180 * Theme.animScale)
-                                                easing.type: Easing.OutCubic
-                                            }
-                                        }
                                         Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                                         RoundedArt {
@@ -2252,6 +2275,8 @@ PanelWindow {
                                             anchors.margins: 2
                                             radius: Math.max(0, parent.radius - 2)
                                             borderWidth: 0
+                                            fadeIn: true
+                                            cacheImage: false
                                             color: Theme.surfaceHigh
                                             fallbackIcon: "󰸉"
                                             iconSize: 24
@@ -2377,7 +2402,7 @@ PanelWindow {
                             readonly property int cols: Math.max(3, Math.floor(Math.max(1, width) / 184))
                             cellWidth: Math.floor(width / cols)
                             cellHeight: Math.round(cellWidth * 0.64)
-                            model: (root.wallpaperActive && root.wpViewMode === "grid") ? root.wpFiltered : []
+                            model: (root.wallpaperActive && (root.wpViewMode === "grid" || wpGrid.opacity > 0.01)) ? root.wpFiltered : []
 
                             Behavior on opacity { Anim { type: Anim.FastEffects } }
 
@@ -2411,6 +2436,8 @@ PanelWindow {
                                         anchors.margins: 2
                                         radius: Math.max(0, parent.radius - 2)
                                         borderWidth: 0
+                                        fadeIn: true
+                                        cacheImage: false
                                         color: Theme.surfaceHigh
                                         fallbackIcon: "󰸉"
                                         iconSize: 20

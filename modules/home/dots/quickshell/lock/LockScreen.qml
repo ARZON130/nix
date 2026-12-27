@@ -698,18 +698,25 @@ Scope {
                             }
                         }
 
-                        // 2. AUTH GLASS CARD (Dynamic Password Pill + Animated Dots + Compact Stable State Band)
+                        // 2. AUTH GLASS CARD (Dynamic Password Pill + Animated Dots + Compact Adaptive State Band)
                         Rectangle {
                             id: authCard
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: 336
-                            height: authCol.implicitHeight + 22
+                            height: Math.round(authCol.implicitHeight) + 32
                             radius: Theme.radius + 6
                             color: Theme.alpha(Theme.surfaceContainer, 0.86)
                             border.width: 1
                             border.color: root.phase === "failed" || root.phase === "error"
                                         ? Theme.error
                                         : (root.granted ? Theme.success : Theme.pillBorder)
+
+                            Behavior on height {
+                                NumberAnimation {
+                                    duration: root.reducedMotion ? 0 : Theme.animFast
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
 
                             Behavior on border.color {
                                 ColorAnimation { duration: root.reducedMotion ? 0 : Theme.animFast }
@@ -777,10 +784,10 @@ Scope {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
-                                anchors.topMargin: 14
+                                anchors.topMargin: 16
                                 anchors.leftMargin: 18
                                 anchors.rightMargin: 18
-                                spacing: 9
+                                spacing: 10
 
                                 // User identity row
                                 Row {
@@ -1167,14 +1174,24 @@ Scope {
                                     }
                                 }
 
-                                // 3. COMPACT FIXED-HEIGHT STATE / ERROR FEEDBACK BAND (zero layout jitter)
+                                // 3. COMPACT ADAPTIVE STATE / ERROR FEEDBACK BAND (collapses cleanly when idle)
                                 Item {
                                     id: statusBand
                                     width: parent.width
-                                    height: 18
+                                    height: statusBand.hasNotice ? 18 : 0
+                                    visible: height > 0
+                                    clip: true
 
                                     readonly property bool hasAuthMsg: root.statusMsg !== ""
                                     readonly property bool hasKbNotice: root.capsLock || root.numLock || root.kbLayout !== ""
+                                    readonly property bool hasNotice: hasAuthMsg || hasKbNotice
+
+                                    Behavior on height {
+                                        NumberAnimation {
+                                            duration: root.reducedMotion ? 0 : Theme.animFast
+                                            easing.type: Easing.OutCubic
+                                        }
+                                    }
                                     readonly property string kbSummary: {
                                         const items = [];
                                         if (root.capsLock)
@@ -1311,47 +1328,25 @@ Scope {
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: 336
                             height: 82
-                            radius: Theme.radius + 4
+                            radius: Theme.radius + 6
                             color: Theme.alpha(Theme.surfaceContainer, 0.86)
-                            border.width: 1
-                            border.color: Theme.pillBorder
+                            border.width: 0
                             clip: true
 
-                            // Full-bleed album art bounded in VRAM (strict int sourceSize)
-                            Image {
-                                id: lockMediaBg
+                            // True rounded-corner album art clipped cleanly inside card radius (zero corner leaks)
+                            RoundedArt {
+                                id: lockMediaArt
                                 anchors.fill: parent
+                                anchors.margins: 1
+                                radius: Math.max(0, lockMediaCard.radius - 1)
+                                borderWidth: 0
+                                color: "transparent"
+                                fallbackIcon: ""
+                                cacheImage: false
+                                maxSourceWidth: 360
+                                maxSourceHeight: 140
                                 source: (root.locked && lockMediaCard.visible && MediaService.art !== "") ? MediaService.art : ""
-                                sourceSize: Qt.size(360, 140)
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                                cache: true
-                                retainWhileLoading: true
-                                visible: false
-                            }
-
-                            Rectangle {
-                                id: lockMediaMask
-                                anchors.fill: parent
-                                radius: lockMediaCard.radius
-                                color: "#ffffff"
-                                layer.enabled: true
-                                layer.smooth: true
-                                visible: false
-                            }
-
-                            MultiEffect {
-                                anchors.fill: parent
-                                source: lockMediaBg
-                                visible: lockMediaBg.status === Image.Ready
-                                opacity: lockMediaBg.status === Image.Ready ? 1.0 : 0.0
-                                maskEnabled: true
-                                maskSource: lockMediaMask
-                                maskThresholdMin: 0.5
-                                maskSpreadAtMin: 1.0
-                                blurEnabled: true
-                                blur: 0.20
-                                blurMax: 14
+                                opacity: ready ? 1.0 : 0.0
 
                                 Behavior on opacity {
                                     NumberAnimation {
@@ -1361,11 +1356,28 @@ Scope {
                                 }
                             }
 
-                            // Readable dark surface scrim over full-bleed cover (~0.70)
+                            // Directional dark horizontal gradient scrim: strong behind text (left), softer over art (right)
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                radius: Math.max(0, lockMediaCard.radius - 1)
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0;  color: Theme.alpha(Theme.surface, 0.90) }
+                                    GradientStop { position: 0.52; color: Theme.alpha(Theme.surface, 0.78) }
+                                    GradientStop { position: 0.80; color: Theme.alpha(Theme.surface, 0.54) }
+                                    GradientStop { position: 1.0;  color: Theme.alpha(Theme.surface, 0.36) }
+                                }
+                            }
+
+                            // Crisp 1px top border drawn above cover art & scrim for clean sealed corners
                             Rectangle {
                                 anchors.fill: parent
                                 radius: lockMediaCard.radius
-                                color: Theme.alpha(Theme.surface, 0.70)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Theme.pillBorder
+                                z: 10
                             }
 
                             // Foreground metadata + Prev / Play-Pause / Next controls

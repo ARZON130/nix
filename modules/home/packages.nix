@@ -30,6 +30,9 @@
     vesktop
     megacmd
     megasync
+    (pkgs.writeShellScriptBin "antigravity" ''
+      exec env NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features "nix-command flakes" run --impure github:numtide/llm-agents.nix#antigravity-cli -- "$@"
+    '')
 
     # === Desktop Shell & GTK Runtime ===
     rofi

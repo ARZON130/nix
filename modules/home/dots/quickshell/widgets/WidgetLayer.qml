@@ -628,7 +628,7 @@ PanelWindow {
                     Timer {
                         interval: 55
                         repeat: true
-                        running: mediaCard.visible && root.visible && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && !HyprService.activeFullscreen && !HardwareService.gameMode && !HyprService.screenLocked
+                        running: mediaCard.visible && root.visible && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0 && Theme.animScale > 0.001 && !HyprService.activeFullscreen && !HardwareService.gameMode && !HyprService.screenLocked
                         onTriggered: widgetWave.phase = (widgetWave.phase + 0.24) % (Math.PI * 2)
                     }
 

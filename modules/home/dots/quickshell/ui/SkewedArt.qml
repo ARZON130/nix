@@ -31,37 +31,46 @@ Item {
     property int shadowOffsetX: 3
     property int shadowOffsetY: 6
     property real shadowOpacity: 0.30
+    property bool fadeIn: true
     property int zoomDuration: Theme.animScale <= 0.001 ? 0 : Math.round(240 * Theme.animScale)
 
     readonly property bool ready: artImg.status === Image.Ready
-    readonly property bool useMask: root.ready && root.width > 4 && root.height > 4
+    readonly property bool useMask: root.ready && root.width > 8 && root.height > 8
 
-    // Parallelogram geometry with rounded corners along slanted edges
-    readonly property real _w: Math.max(2, root.width)
-    readonly property real _h: Math.max(2, root.height)
-    readonly property real _skAbs: Math.min(Math.abs(root.skewOffset), Math.max(0, (_w - 4) * 0.45))
-    readonly property real _topLeft: root.skewOffset >= 0 ? _skAbs : 0
-    readonly property real _topRight: root.skewOffset >= 0 ? _w : _w - _skAbs
-    readonly property real _botRight: root.skewOffset >= 0 ? _w - _skAbs : _w
-    readonly property real _botLeft: root.skewOffset >= 0 ? 0 : _skAbs
+    // Symmetric inset (3px on all 4 sides) so 2px border and 4px focus halo stay 100% inside bounds
+    // without clipping any edge or corner on either side.
+    readonly property real _pad: 3.0
+    readonly property real _w: Math.max(8, root.width)
+    readonly property real _h: Math.max(8, root.height)
+    readonly property real _x0: _pad
+    readonly property real _y0: _pad
+    readonly property real _x1: Math.max(_pad + 2, _w - _pad)
+    readonly property real _y1: Math.max(_pad + 2, _h - _pad)
+    readonly property real _innerW: _x1 - _x0
+    readonly property real _innerH: _y1 - _y0
+    readonly property real _skAbs: Math.min(Math.abs(root.skewOffset), Math.max(0, (_innerW - 4) * 0.45))
+    readonly property real _topLeft: root.skewOffset >= 0 ? (_x0 + _skAbs) : _x0
+    readonly property real _topRight: root.skewOffset >= 0 ? _x1 : (_x1 - _skAbs)
+    readonly property real _botRight: root.skewOffset >= 0 ? (_x1 - _skAbs) : _x1
+    readonly property real _botLeft: root.skewOffset >= 0 ? _x0 : (_x0 + _skAbs)
     readonly property real _slantSx: _botLeft - _topLeft
-    readonly property real _slantLen: Math.max(0.001, Math.sqrt(_slantSx * _slantSx + _h * _h))
+    readonly property real _slantLen: Math.max(0.001, Math.sqrt(_slantSx * _slantSx + _innerH * _innerH))
     readonly property real _flatW: Math.max(0.001, _topRight - _topLeft)
     readonly property real _rEff: Math.max(0, Math.min(root.cornerRadius, _flatW * 0.5 - 1, _slantLen * 0.5 - 1))
     readonly property real _rUx: _rEff * _slantSx / _slantLen
-    readonly property real _rUy: _rEff * _h / _slantLen
+    readonly property real _rUy: _rEff * _innerH / _slantLen
     readonly property real _tlInX: _topLeft + _rUx
-    readonly property real _tlInY: _rUy
+    readonly property real _tlInY: _y0 + _rUy
     readonly property real _tlOutX: _topLeft + _rEff
     readonly property real _trInX: _topRight - _rEff
     readonly property real _trOutX: _topRight + _rUx
-    readonly property real _trOutY: _rUy
+    readonly property real _trOutY: _y0 + _rUy
     readonly property real _brInX: _botRight - _rUx
-    readonly property real _brInY: _h - _rUy
+    readonly property real _brInY: _y1 - _rUy
     readonly property real _brOutX: _botRight - _rEff
     readonly property real _blInX: _botLeft + _rEff
     readonly property real _blOutX: _botLeft - _rUx
-    readonly property real _blOutY: _h - _rUy
+    readonly property real _blOutY: _y1 - _rUy
 
     // Lightweight GPU-vector elevation shadow (zero Canvas, zero FBO)
     Shape {
@@ -84,15 +93,15 @@ Item {
             strokeColor: "transparent"
             strokeWidth: 0
             startX: root._tlOutX
-            startY: 0
-            PathLine { x: root._trInX; y: 0 }
-            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: 0 }
+            startY: root._y0
+            PathLine { x: root._trInX; y: root._y0 }
+            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: root._y0 }
             PathLine { x: root._brInX; y: root._brInY }
-            PathQuad { x: root._brOutX; y: root._h; controlX: root._botRight; controlY: root._h }
-            PathLine { x: root._blInX; y: root._h }
-            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._h }
+            PathQuad { x: root._brOutX; y: root._y1; controlX: root._botRight; controlY: root._y1 }
+            PathLine { x: root._blInX; y: root._y1 }
+            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._y1 }
             PathLine { x: root._tlInX; y: root._tlInY }
-            PathQuad { x: root._tlOutX; y: 0; controlX: root._topLeft; controlY: 0 }
+            PathQuad { x: root._tlOutX; y: root._y0; controlX: root._topLeft; controlY: root._y0 }
         }
     }
 
@@ -115,24 +124,25 @@ Item {
 
         ShapePath {
             fillColor: "transparent"
-            strokeColor: Theme.alpha(root.haloColor, 0.22)
-            strokeWidth: 7
+            strokeColor: Theme.alpha(root.haloColor, 0.24)
+            strokeWidth: 4
             startX: root._tlOutX
-            startY: 0
-            PathLine { x: root._trInX; y: 0 }
-            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: 0 }
+            startY: root._y0
+            PathLine { x: root._trInX; y: root._y0 }
+            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: root._y0 }
             PathLine { x: root._brInX; y: root._brInY }
-            PathQuad { x: root._brOutX; y: root._h; controlX: root._botRight; controlY: root._h }
-            PathLine { x: root._blInX; y: root._h }
-            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._h }
+            PathQuad { x: root._brOutX; y: root._y1; controlX: root._botRight; controlY: root._y1 }
+            PathLine { x: root._blInX; y: root._y1 }
+            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._y1 }
             PathLine { x: root._tlInX; y: root._tlInY }
-            PathQuad { x: root._tlOutX; y: 0; controlX: root._topLeft; controlY: 0 }
+            PathQuad { x: root._tlOutX; y: root._y0; controlX: root._topLeft; controlY: root._y0 }
         }
     }
 
-    // Parallelogram backdrop while loading or when image is unavailable
+    // Parallelogram backdrop while loading or fading in (hides once masked art is opaque)
     Shape {
         anchors.fill: parent
+        visible: artFx.opacity < 0.99
         antialiasing: true
         preferredRendererType: Shape.CurveRenderer
 
@@ -141,15 +151,15 @@ Item {
             strokeColor: "transparent"
             strokeWidth: 0
             startX: root._tlOutX
-            startY: 0
-            PathLine { x: root._trInX; y: 0 }
-            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: 0 }
+            startY: root._y0
+            PathLine { x: root._trInX; y: root._y0 }
+            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: root._y0 }
             PathLine { x: root._brInX; y: root._brInY }
-            PathQuad { x: root._brOutX; y: root._h; controlX: root._botRight; controlY: root._h }
-            PathLine { x: root._blInX; y: root._h }
-            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._h }
+            PathQuad { x: root._brOutX; y: root._y1; controlX: root._botRight; controlY: root._y1 }
+            PathLine { x: root._blInX; y: root._y1 }
+            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._y1 }
             PathLine { x: root._tlInX; y: root._tlInY }
-            PathQuad { x: root._tlOutX; y: 0; controlX: root._topLeft; controlY: 0 }
+            PathQuad { x: root._tlOutX; y: root._y0; controlX: root._topLeft; controlY: root._y0 }
         }
     }
 
@@ -174,11 +184,11 @@ Item {
             id: artImg
             anchors.fill: parent
             source: root.source
-            sourceSize: Qt.size(root.sourceWidth, root.sourceHeight)
+            sourceSize: Qt.size(Math.max(32, Math.round(root.sourceWidth)), Math.max(32, Math.round(root.sourceHeight)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             retainWhileLoading: true
-            cache: true
+            cache: false
             smooth: true
             transformOrigin: Item.Center
             scale: root.focused ? 1.0 : 1.06
@@ -223,15 +233,25 @@ Item {
         }
     }
 
-    // MultiEffect applied exclusively to the image wrapper
+    // MultiEffect applied exclusively to the image wrapper with short smooth ready fade-in
     MultiEffect {
+        id: artFx
         anchors.fill: artSource
         source: artSource
         visible: root.useMask
+        opacity: root.useMask ? 1.0 : 0.0
         maskEnabled: true
         maskSource: skewMask
-        maskThresholdMin: 0.4
-        maskSpreadAtMin: 0.6
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 0.15
+
+        Behavior on opacity {
+            enabled: root.fadeIn && root.zoomDuration > 0
+            NumberAnimation {
+                duration: Math.min(160, Math.round(140 * Theme.animScale))
+                easing.type: Easing.OutCubic
+            }
+        }
     }
 
     // Selective GPU-vector dim layer matching the exact parallelogram silhouette
@@ -254,15 +274,15 @@ Item {
             strokeColor: "transparent"
             strokeWidth: 0
             startX: root._tlOutX
-            startY: 0
-            PathLine { x: root._trInX; y: 0 }
-            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: 0 }
+            startY: root._y0
+            PathLine { x: root._trInX; y: root._y0 }
+            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: root._y0 }
             PathLine { x: root._brInX; y: root._brInY }
-            PathQuad { x: root._brOutX; y: root._h; controlX: root._botRight; controlY: root._h }
-            PathLine { x: root._blInX; y: root._h }
-            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._h }
+            PathQuad { x: root._brOutX; y: root._y1; controlX: root._botRight; controlY: root._y1 }
+            PathLine { x: root._blInX; y: root._y1 }
+            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._y1 }
             PathLine { x: root._tlInX; y: root._tlInY }
-            PathQuad { x: root._tlOutX; y: 0; controlX: root._topLeft; controlY: 0 }
+            PathQuad { x: root._tlOutX; y: root._y0; controlX: root._topLeft; controlY: root._y0 }
         }
     }
 
@@ -278,15 +298,15 @@ Item {
             strokeColor: root.borderColor
             strokeWidth: root.borderWidth
             startX: root._tlOutX
-            startY: 0
-            PathLine { x: root._trInX; y: 0 }
-            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: 0 }
+            startY: root._y0
+            PathLine { x: root._trInX; y: root._y0 }
+            PathQuad { x: root._trOutX; y: root._trOutY; controlX: root._topRight; controlY: root._y0 }
             PathLine { x: root._brInX; y: root._brInY }
-            PathQuad { x: root._brOutX; y: root._h; controlX: root._botRight; controlY: root._h }
-            PathLine { x: root._blInX; y: root._h }
-            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._h }
+            PathQuad { x: root._brOutX; y: root._y1; controlX: root._botRight; controlY: root._y1 }
+            PathLine { x: root._blInX; y: root._y1 }
+            PathQuad { x: root._blOutX; y: root._blOutY; controlX: root._botLeft; controlY: root._y1 }
             PathLine { x: root._tlInX; y: root._tlInY }
-            PathQuad { x: root._tlOutX; y: 0; controlX: root._topLeft; controlY: 0 }
+            PathQuad { x: root._tlOutX; y: root._y0; controlX: root._topLeft; controlY: root._y0 }
         }
     }
 }

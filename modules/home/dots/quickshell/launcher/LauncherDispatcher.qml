@@ -112,17 +112,30 @@ Item {
     }
 
     // === RUN COMMAND HISTORY STORE (~/.config/arzon/launcher-cmd-history.json) ===
-    function recordCommand(cmd) {
-        const clean = String(cmd || "").trim();
-        if (!clean) return;
-        const next = [clean];
-        for (let i = 0; i < root.cmdHistory.length; i++) {
-            if (root.cmdHistory[i] !== clean)
-                next.push(root.cmdHistory[i]);
-            if (next.length >= 25)
+    function _dedupeHistory(arr) {
+        const out = [];
+        const seen = ({});
+        if (!Array.isArray(arr))
+            return out;
+        for (let i = 0; i < arr.length; i++) {
+            if (typeof arr[i] !== "string")
+                continue;
+            const item = arr[i].trim();
+            if (!item || seen[item])
+                continue;
+            seen[item] = true;
+            out.push(item);
+            if (out.length >= 25)
                 break;
         }
-        root.cmdHistory = next;
+        return out;
+    }
+
+    function recordCommand(cmd) {
+        const clean = String(cmd || "").trim();
+        if (!clean)
+            return;
+        root.cmdHistory = root._dedupeHistory([clean].concat(root.cmdHistory || []));
         cmdHistorySaveTimer.restart();
     }
 
@@ -152,7 +165,7 @@ Item {
             try {
                 const arr = JSON.parse(cmdHistoryFile.text());
                 if (Array.isArray(arr))
-                    root.cmdHistory = arr.filter((x) => typeof x === "string" && x.trim() !== "");
+                    root.cmdHistory = root._dedupeHistory(arr);
             } catch (e) {
             }
         }
@@ -163,6 +176,8 @@ Item {
         { id: "color-picker", title: "Color Picker",                    subtitle: "Sample any screen pixel to #HEX (hyprpicker)", icon: "󰈊", shortcut: "",               needsConfirm: false, keys: "pick color picker eyedropper hex hyprpicker sample" },
         { id: "clipboard",    title: "Clipboard History",               subtitle: "Search, pin & copy text and image history",    icon: "󰅌", shortcut: ":",              needsConfirm: false, keys: "clipboard history copy paste cliphist snippets" },
         { id: "keybinds",     title: "Keybinds Cheat Sheet",            subtitle: "Browse live Hyprland shortcuts & 3D keycaps",  icon: "󰌌", shortcut: "",               needsConfirm: false, keys: "keybinds shortcuts cheatsheet keys hotkeys hyprland bindings" },
+        { id: "audio-mixer",  title: "Audio Mixer",                     subtitle: "Per-app PipeWire volumes & output/input switcher", icon: "󰕾", shortcut: "",           needsConfirm: false, keys: "audio mixer sound volume pipewire microphone output input streams" },
+        { id: "windows",      title: "Window Switcher",                 subtitle: "MRU Alt-Tab switcher with instant search & window actions", icon: "󰖯", shortcut: "",  needsConfirm: false, keys: "windows switcher tabs win alt-tab focus pull close" },
         { id: "lock",         title: "Lock Screen",                     subtitle: "Lock Wayland session via PAM",           icon: "󰌾", shortcut: "Super+Ctrl+Shift+L", needsConfirm: false, keys: "lock screen pam session" },
         { id: "shot-region",  title: "Screenshot · Frozen Area",        subtitle: "Freeze monitors, crop and annotate",     icon: "󰹑", shortcut: "Print",              needsConfirm: false, keys: "screenshot region area crop annotate capture shot" },
         { id: "shot-full",    title: "Screenshot · Instant Fullscreen", subtitle: "Capture focused monitor immediately",    icon: "󰊓", shortcut: "Super+Print",        needsConfirm: false, keys: "screenshot fullscreen full print instant shot" },
@@ -637,9 +652,14 @@ Item {
                 payload: { cmd: clean }
             });
         }
+        const seen = ({});
+        if (clean !== "")
+            seen[clean] = true;
         for (let i = 0; i < root.cmdHistory.length; i++) {
-            const h = root.cmdHistory[i];
-            if (h === clean) continue;
+            const h = String(root.cmdHistory[i] || "").trim();
+            if (!h || seen[h])
+                continue;
+            seen[h] = true;
             if (low !== "" && h.toLowerCase().indexOf(low) === -1)
                 continue;
             out.push({
@@ -864,7 +884,7 @@ Item {
         }
         if (item.kind === "action") {
             const actId = item.payload.actionId;
-            if (actId !== "wallpapers" && actId !== "clipboard" && actId !== "keybinds" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
+            if (actId !== "wallpapers" && actId !== "clipboard" && actId !== "keybinds" && actId !== "audio-mixer" && actId !== "windows" && actId !== "dropzone" && actId !== "hub" && actId !== "edit-widgets")
                 root.requestClose();
             root.triggerAction(actId);
             return true;
