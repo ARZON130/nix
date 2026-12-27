@@ -12,6 +12,7 @@ Rectangle {
     id: root
 
     property string source: ""
+    property string fallbackSource: ""
     property bool crossfade: false
     property bool fadeIn: false
     property bool cacheImage: true
@@ -22,8 +23,18 @@ Rectangle {
     property int borderWidth: 1
     property color borderColor: Theme.borderSoft
 
-    property string _displaySource: root.source
+    property bool _useFallback: false
+    readonly property string _resolvedSource: (root._useFallback && root.fallbackSource !== "")
+        ? root.fallbackSource
+        : (root.source !== "" ? root.source : root.fallbackSource)
+    property string _displaySource: root._resolvedSource
     property real _artOpacity: 1.0
+
+    onSourceChanged: root._useFallback = false
+    onFallbackSourceChanged: {
+        if (root.source === "")
+            root._useFallback = false;
+    }
 
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property bool ready: artImg.status === Image.Ready
@@ -88,6 +99,10 @@ Rectangle {
         smooth: true
         visible: root.ready && !root.useMask
         opacity: root._artOpacity * root._readyOpacity
+        onStatusChanged: {
+            if (status === Image.Error && !root._useFallback && root.fallbackSource !== "" && root.fallbackSource !== root.source)
+                root._useFallback = true;
+        }
     }
 
     Rectangle {

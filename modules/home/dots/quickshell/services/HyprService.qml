@@ -131,7 +131,6 @@ Singleton {
     }
 
     Component.onCompleted: {
-        root.refreshClients();
         root.refreshPlugins();
     }
 

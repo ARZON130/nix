@@ -43,7 +43,19 @@ vol_raw="$(timeout 1 playerctl -p "$pl" volume 2>/dev/null || echo '')"
 
 muted=false
 vol_pct=100
-if [ "$pl" = 'mpv' ] && [ -S /tmp/arzon-mpv.sock ]; then
+mpv_state=""
+mpv_error=""
+mpv_errors=0
+MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
+
+if [ "$pl" = 'mpv' ] && [ -s "$MPV_STATE_FILE" ]; then
+  IFS=$'\t' read -r mpv_state mpv_error mpv_errors mv mm < <(
+    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end)] | @tsv' "$MPV_STATE_FILE" 2>/dev/null || true
+  )
+  case "${mv:-}" in ''|*[!0-9]*) ;; *) vol_pct="$mv" ;; esac
+  case "${mpv_errors:-}" in ''|*[!0-9]*) mpv_errors=0 ;; esac
+  [ "${mm:-}" = 'true' ] && muted=true
+elif [ "$pl" = 'mpv' ] && [ -S /tmp/arzon-mpv.sock ] && command -v socat >/dev/null 2>&1; then
   mv="$(printf '{"command":["get_property","volume"]}\n' | timeout 0.4 socat - /tmp/arzon-mpv.sock 2>/dev/null | jq -r '.data // empty' 2>/dev/null || true)"
   mm="$(printf '{"command":["get_property","mute"]}\n' | timeout 0.4 socat - /tmp/arzon-mpv.sock 2>/dev/null | jq -r '.data // false' 2>/dev/null || echo false)"
   [ -n "$mv" ] && vol_pct="$(awk -v v="$mv" 'BEGIN{printf "%d", (v+0.5)}')"
@@ -252,6 +264,9 @@ jq -cn \
   --arg ar "$ar" \
   --arg au "$art_uri" \
   --arg tid "$tid" \
+  --arg ms "$mpv_state" \
+  --arg me "$mpv_error" \
+  --argjson mec "$mpv_errors" \
   --argjson pc "$pcount" \
   --arg pos "$pos" \
   --arg len "$len_us" \
@@ -270,6 +285,9 @@ jq -cn \
     art: $au,
     art_fetching: $af,
     track_id: $tid,
+    mpv_state: $ms,
+    mpv_error: $me,
+    mpv_errors: $mec,
     pos: $p,
     dur: $d,
     vol: $vp,

@@ -21,6 +21,7 @@ Scope {
     property bool locked: false
     property bool expanded: false
     property bool unlocking: false
+    property bool _exiting: false
 
     // Triggering ClockPill screen geometry for exact morph origin
     property string primaryScreenName: ""
@@ -41,7 +42,7 @@ Scope {
     property string kbLayout: ""
     readonly property date now: root.locked ? ClockService.secondDate : ClockService.date
 
-    readonly property bool reducedMotion: Theme.animScale <= 0.001
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property bool busy: root.phase === "checking"
     readonly property bool granted: root.phase === "granted"
     readonly property bool acceptsInput: root.locked && !root.busy && !root.granted && !root.unlocking
@@ -51,6 +52,7 @@ Scope {
             return;
         root.resetAuth();
         root.unlocking = false;
+        root._exiting = false;
         root.expanded = false;
 
         if (anchor && anchor.screen && anchor.screen.name) {
@@ -66,7 +68,7 @@ Scope {
 
         root.locked = true;
         root.probeKbState();
-        expandTimer.restart();
+        expandFailsafeTimer.restart();
     }
 
     function resetAuth() {
@@ -121,16 +123,21 @@ Scope {
         root.phase = "granted";
         root.statusMsg = "Welcome back";
         root.unlocking = true;
-        reverseMorphDelay.restart();
+        root._exiting = false;
+        fadeContentDelay.interval = root.reducedMotion ? 70 : 140;
+        fadeContentDelay.restart();
         failsafeUnlock.restart();
     }
 
     function _finishUnlock() {
         expandTimer.stop();
+        expandFailsafeTimer.stop();
+        fadeContentDelay.stop();
         reverseMorphDelay.stop();
         releaseLockTimer.stop();
         failsafeUnlock.stop();
         kbProbeDelay.stop();
+        root._exiting = false;
         root.expanded = false;
         root.unlocking = false;
         root.locked = false;
@@ -190,6 +197,8 @@ Scope {
     }
     Component.onDestruction: {
         expandTimer.stop();
+        expandFailsafeTimer.stop();
+        fadeContentDelay.stop();
         reverseMorphDelay.stop();
         releaseLockTimer.stop();
         failsafeUnlock.stop();
@@ -201,7 +210,7 @@ Scope {
 
     Timer {
         id: expandTimer
-        interval: 20
+        interval: 16
         repeat: false
         onTriggered: {
             if (root.locked && !root.unlocking)
@@ -209,9 +218,34 @@ Scope {
         }
     }
 
+    // Failsafe in case primary monitor name changed while locking
+    Timer {
+        id: expandFailsafeTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (root.locked && !root.expanded && !root.unlocking)
+                root.expanded = true;
+        }
+    }
+
+    // Hold "Welcome back" centered briefly, then fade content out in-place BEFORE collapsing morphBox
+    Timer {
+        id: fadeContentDelay
+        interval: 140
+        repeat: false
+        onTriggered: {
+            root._exiting = true;
+            if (root.reducedMotion)
+                root._finishUnlock();
+            else
+                reverseMorphDelay.restart();
+        }
+    }
+
     Timer {
         id: reverseMorphDelay
-        interval: 150
+        interval: 130
         repeat: false
         onTriggered: {
             root.expanded = false;
@@ -221,7 +255,7 @@ Scope {
 
     Timer {
         id: releaseLockTimer
-        interval: 290
+        interval: 260
         repeat: false
         onTriggered: root._finishUnlock()
     }
@@ -327,6 +361,39 @@ Scope {
             property bool showPassword: false
             property int _dotSeq: 0
             property bool _bulkRemoving: false
+            readonly property bool surfaceReady: pane.width > 0 && pane.height > 0
+            property bool _settled: false
+
+            function _checkSettle() {
+                if (!root.locked) {
+                    pane._settled = false;
+                    return;
+                }
+                if (pane.surfaceReady && !pane._settled) {
+                    Qt.callLater(() => {
+                        if (pane.surfaceReady && root.locked && !pane._settled) {
+                            pane._settled = true;
+                            if (pane.isPrimary && !root.expanded && !root.unlocking) {
+                                expandFailsafeTimer.stop();
+                                if (root.reducedMotion)
+                                    root.expanded = true;
+                                else
+                                    expandTimer.restart();
+                            }
+                        }
+                    });
+                }
+            }
+
+            onSurfaceReadyChanged: pane._checkSettle()
+            Component.onCompleted: pane._checkSettle()
+
+            Connections {
+                target: root
+                function onLockedChanged() {
+                    pane._checkSettle();
+                }
+            }
 
             readonly property bool isPrimary: {
                 if (!pane.screen)
@@ -384,17 +451,24 @@ Scope {
 
             // Ambient backdrop scrim behind the morphing pill so secondary & edges never flash raw desktop
             Rectangle {
+                visible: pane.surfaceReady
                 anchors.fill: parent
-                color: Theme.alpha(Theme.surface, root.expanded ? 0.92 : 0.0)
-                Behavior on color { ColorAnimation { duration: root.expanded ? 340 : 220; easing.type: Easing.OutCubic } }
+                color: Theme.alpha(Theme.surface, (pane._settled && root.expanded) ? 0.92 : 0.0)
+                Behavior on color {
+                    enabled: pane._settled && !root.reducedMotion
+                    ColorAnimation { duration: root.expanded ? 340 : 220; easing.type: Easing.OutCubic }
+                }
             }
 
             // Secondary monitor clean blurred wallpaper + dual-tone clock
             Item {
-                visible: !pane.isPrimary
+                visible: !pane.isPrimary && pane.surfaceReady
                 anchors.fill: parent
-                opacity: root.expanded ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: root.expanded ? 360 : 220; easing.type: Easing.OutCubic } }
+                opacity: (pane._settled && root.expanded && !root._exiting) ? 1.0 : 0.0
+                Behavior on opacity {
+                    enabled: pane._settled && !root.reducedMotion
+                    NumberAnimation { duration: root.expanded ? 340 : 160; easing.type: Easing.OutCubic }
+                }
 
                 Image {
                     id: secWall
@@ -469,7 +543,8 @@ Scope {
             // PRIMARY MONITOR: Signature ClockPill -> Fullscreen Morph Container
             Rectangle {
                 id: morphBox
-                visible: pane.isPrimary
+                visible: pane.isPrimary && pane.surfaceReady
+                opacity: pane._settled ? 1.0 : 0.0
 
                 x: root.expanded ? 0 : pane.startX
                 y: root.expanded ? 0 : pane.startY
@@ -481,45 +556,57 @@ Scope {
                 border.color: Theme.pillBorder
                 clip: true
 
+                Behavior on opacity {
+                    enabled: !root.reducedMotion
+                    NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                }
                 Behavior on x {
+                    enabled: pane._settled && !root.reducedMotion
                     NumberAnimation {
-                        duration: root.expanded ? 420 : 260
+                        duration: root.expanded ? 420 : 240
                         easing.type: Easing.Bezier
                         easing.bezierCurve: root.expanded ? Theme.curveEnter : Theme.curveExit
                     }
                 }
                 Behavior on y {
+                    enabled: pane._settled && !root.reducedMotion
                     NumberAnimation {
-                        duration: root.expanded ? 420 : 260
+                        duration: root.expanded ? 420 : 240
                         easing.type: Easing.Bezier
                         easing.bezierCurve: root.expanded ? Theme.curveEnter : Theme.curveExit
                     }
                 }
                 Behavior on width {
+                    enabled: pane._settled && !root.reducedMotion
                     NumberAnimation {
-                        duration: root.expanded ? 420 : 260
+                        duration: root.expanded ? 420 : 240
                         easing.type: Easing.Bezier
                         easing.bezierCurve: root.expanded ? Theme.curveEnter : Theme.curveExit
                     }
                 }
                 Behavior on height {
+                    enabled: pane._settled && !root.reducedMotion
                     NumberAnimation {
-                        duration: root.expanded ? 420 : 260
+                        duration: root.expanded ? 420 : 240
                         easing.type: Easing.Bezier
                         easing.bezierCurve: root.expanded ? Theme.curveEnter : Theme.curveExit
                     }
                 }
                 Behavior on radius {
+                    enabled: pane._settled && !root.reducedMotion
                     NumberAnimation {
-                        duration: root.expanded ? 380 : 240
+                        duration: root.expanded ? 380 : 220
                         easing.type: Easing.OutCubic
                     }
                 }
 
-                // Blurred active wallpaper background revealed inside morphBox (bounded VRAM decode)
+                // Blurred active wallpaper background revealed inside morphBox (screen-space anchored, bounded VRAM decode)
                 Image {
                     id: lockWall
-                    anchors.fill: parent
+                    x: -morphBox.x
+                    y: -morphBox.y
+                    width: pane.width
+                    height: pane.height
                     source: (root.locked && WallpaperService.activePath !== "") ? ("file://" + WallpaperService.activePath) : ""
                     sourceSize.width: Math.max(640, Math.min(1920, Math.round(pane.width)))
                     sourceSize.height: Math.max(360, Math.min(1080, Math.round(pane.height)))
@@ -527,36 +614,42 @@ Scope {
                     asynchronous: true
                     cache: false
                     visible: Prefs.lockBlur <= 0 && status === Image.Ready
-                    opacity: root.expanded ? 1.0 : 0.0
-                    Behavior on opacity { NumberAnimation { duration: root.expanded ? 360 : 180; easing.type: Easing.OutCubic } }
+                    opacity: (pane._settled && root.expanded) ? 1.0 : 0.0
+                    Behavior on opacity { enabled: pane._settled && !root.reducedMotion; NumberAnimation { duration: root.expanded ? 340 : 180; easing.type: Easing.OutCubic } }
                 }
 
                 MultiEffect {
-                    anchors.fill: parent
+                    x: -morphBox.x
+                    y: -morphBox.y
+                    width: pane.width
+                    height: pane.height
                     source: lockWall
                     visible: lockWall.status === Image.Ready && Prefs.lockBlur > 0
                     blurEnabled: Prefs.lockBlur > 0
                     blur: Math.max(0, Math.min(1, Prefs.lockBlur / 100.0))
                     blurMax: 48
-                    opacity: root.expanded ? 1.0 : 0.0
-                    Behavior on opacity { NumberAnimation { duration: root.expanded ? 360 : 180; easing.type: Easing.OutCubic } }
+                    opacity: (pane._settled && root.expanded) ? 1.0 : 0.0
+                    Behavior on opacity { enabled: pane._settled && !root.reducedMotion; NumberAnimation { duration: root.expanded ? 340 : 180; easing.type: Easing.OutCubic } }
                 }
 
                 // Dynamic Material 3 dark glass scrim over blurred wallpaper
                 Rectangle {
-                    anchors.fill: parent
+                    x: -morphBox.x
+                    y: -morphBox.y
+                    width: pane.width
+                    height: pane.height
                     color: Theme.alpha(Theme.mix(Theme.surface, Theme.primaryContainer, 0.14), 0.22 + (Prefs.lockBlur / 100.0) * 0.52)
-                    opacity: root.expanded ? 1.0 : 0.0
-                    Behavior on opacity { NumberAnimation { duration: root.expanded ? 340 : 180; easing.type: Easing.OutCubic } }
+                    opacity: (pane._settled && root.expanded) ? 1.0 : 0.0
+                    Behavior on opacity { enabled: pane._settled && !root.reducedMotion; NumberAnimation { duration: root.expanded ? 320 : 180; easing.type: Easing.OutCubic } }
                 }
 
                 // Compact ClockPill face visible only during the pill end of the morph
                 Row {
                     anchors.centerIn: parent
                     spacing: 8
-                    opacity: root.expanded ? 0.0 : 1.0
+                    opacity: (pane._settled && !root.expanded) ? 1.0 : 0.0
                     visible: opacity > 0.01
-                    Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { enabled: pane._settled && !root.reducedMotion; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                     Icon {
                         anchors.verticalCenter: parent.verticalCenter
@@ -576,23 +669,30 @@ Scope {
                 }
 
                 // Fullscreen Lock Content (Dual-Tone Hero Clock + Auth Card + Full-Bleed Media Card)
+                // Anchored strictly in screen-space so Welcome Back never jumps upward during unlock collapse.
                 Item {
                     id: lockContent
-                    anchors.fill: parent
-                    opacity: root.expanded ? 1.0 : 0.0
-                    scale: root.expanded ? 1.0 : 0.90
-                    transformOrigin: Item.Top
+                    x: -morphBox.x
+                    y: -morphBox.y
+                    width: pane.width
+                    height: pane.height
+                    opacity: (pane._settled && root.expanded && !root._exiting) ? 1.0 : 0.0
+                    scale: (pane._settled && root.expanded && !root._exiting) ? 1.0 : 0.96
+                    visible: opacity > 0.01
+                    transformOrigin: Item.Center
 
                     Behavior on opacity {
+                        enabled: pane._settled && !root.reducedMotion
                         SequentialAnimation {
-                            PauseAnimation { duration: root.expanded ? 120 : 0 }
-                            NumberAnimation { duration: root.expanded ? 260 : 130; easing.type: Easing.OutCubic }
+                            PauseAnimation { duration: (root.expanded && !root._exiting) ? 100 : 0 }
+                            NumberAnimation { duration: (root.expanded && !root._exiting) ? 240 : 120; easing.type: Easing.OutCubic }
                         }
                     }
                     Behavior on scale {
+                        enabled: pane._settled && !root.reducedMotion
                         SequentialAnimation {
-                            PauseAnimation { duration: root.expanded ? 90 : 0 }
-                            NumberAnimation { duration: root.expanded ? 320 : 160; easing.type: Easing.Bezier; easing.bezierCurve: root.expanded ? Theme.curveEnter : Theme.curveExit }
+                            PauseAnimation { duration: (root.expanded && !root._exiting) ? 80 : 0 }
+                            NumberAnimation { duration: (root.expanded && !root._exiting) ? 280 : 120; easing.type: Easing.Bezier; easing.bezierCurve: (root.expanded && !root._exiting) ? Theme.curveEnter : Theme.curveExit }
                         }
                     }
 

@@ -40,6 +40,7 @@ Singleton {
         trayCompactPile: false,
         showPrivacy: true,
         mediaLayout: "card",
+        musicRecapSync: true,
         blurAmount: 0.22,
         cornerRadius: 14,
         hyprGapsIn: 7,
@@ -84,6 +85,7 @@ Singleton {
         dynamicFolders: true,
         notifMode: "popups",
         notifSound: "default",
+        notifCornerBadge: false,
         soundNotif: true,
         soundRec: true,
         soundScreenshot: true,
@@ -99,7 +101,7 @@ Singleton {
         widgetClockRings: false,
         widgetShape: false,
         widgetShapeKind: "ring",
-        widgetWeather: true,
+        widgetWeather: false,
         widgetMedia: true,
         widgetCava: true,
         widgetCalendar: false,
@@ -144,16 +146,16 @@ Singleton {
     ]
 
     readonly property var defaultWidgetGeoms: ({
-        clock:       { x: 40,  y: 76,  w: 280, h: 112, minW: 190, minH: 84,  maxW: 520, maxH: 240 },
-        analogClock: { x: 344, y: 76,  w: 196, h: 196, minW: 140, minH: 140, maxW: 360, maxH: 360 },
-        clockRings:  { x: 560, y: 76,  w: 204, h: 204, minW: 140, minH: 140, maxW: 360, maxH: 360 },
-        shape:       { x: 788, y: 76,  w: 148, h: 148, minW: 84,  minH: 84,  maxW: 320, maxH: 320 },
-        weather:     { x: 40,  y: 204, w: 280, h: 136, minW: 210, minH: 108, maxW: 480, maxH: 260 },
-        media:       { x: 40,  y: 356, w: 300, h: 144, minW: 240, minH: 118, maxW: 520, maxH: 240 },
-        cava:        { x: 40,  y: 516, w: 300, h: 100, minW: 200, minH: 72,  maxW: 640, maxH: 240 },
-        calendar:    { x: 344, y: 288, w: 256, h: 224, minW: 216, minH: 196, maxW: 420, maxH: 380 },
-        system:      { x: 616, y: 76,  w: 312, h: 138, minW: 244, minH: 112, maxW: 520, maxH: 220 },
-        notes:       { x: 616, y: 230, w: 280, h: 196, minW: 200, minH: 120, maxW: 520, maxH: 420 }
+        clock:       { x: 32,   y: 72,  w: 296, h: 112, minW: 196, minH: 88,  maxW: 520, maxH: 240 },
+        analogClock: { x: 344,  y: 284, w: 196, h: 196, minW: 140, minH: 140, maxW: 360, maxH: 360 },
+        clockRings:  { x: 344,  y: 72,  w: 196, h: 196, minW: 144, minH: 144, maxW: 360, maxH: 360 },
+        shape:       { x: 556,  y: 72,  w: 140, h: 140, minW: 96,  minH: 96,  maxW: 320, maxH: 320 },
+        weather:     { x: 32,   y: 200, w: 280, h: 136, minW: 210, minH: 108, maxW: 480, maxH: 260 },
+        media:       { x: 32,   y: 200, w: 296, h: 148, minW: 268, minH: 138, maxW: 520, maxH: 260 },
+        cava:        { x: 32,   y: 364, w: 296, h: 100, minW: 200, minH: 76,  maxW: 640, maxH: 240 },
+        calendar:    { x: 1568, y: 228, w: 320, h: 236, minW: 236, minH: 214, maxW: 440, maxH: 400 },
+        system:      { x: 1568, y: 72,  w: 320, h: 140, minW: 248, minH: 116, maxW: 520, maxH: 220 },
+        notes:       { x: 1568, y: 480, w: 320, h: 184, minW: 204, minH: 124, maxW: 520, maxH: 420 }
     })
 
     // Bar appearance & layout
@@ -177,6 +179,7 @@ Singleton {
     property bool trayCompactPile: false
     property bool showPrivacy: true
     property string mediaLayout: "card"       // "card" | "vinyl" | "mini"
+    property bool musicRecapSync: true        // Mark mpv YouTube Music tracks watched in YT History after ~30s
 
     // Glass, typography, Hyprland window geometry & lock screen
     property real blurAmount: 0.22            // 0.0 (opaque) .. 1.0 (heavy glass)
@@ -246,6 +249,7 @@ Singleton {
     // Notifications & Sounds
     property string notifMode: "popups"             // "popups" | "panel" | "dnd"
     property string notifSound: "default"           // "default" | "chime" | "glint" | "pulse" | "tap" | "none"
+    property bool notifCornerBadge: false           // Show small app icon badge on notification thumbnails
     property bool soundNotif: true
     property bool soundRec: true
     property bool soundScreenshot: true
@@ -279,7 +283,7 @@ Singleton {
     property bool widgetClockRings: false
     property bool widgetShape: false
     property string widgetShapeKind: "ring"         // "dot" | "ring" | "diamond" | "square"
-    property bool widgetWeather: true
+    property bool widgetWeather: false
     property bool widgetMedia: true
     property bool widgetCava: true
     property bool widgetCalendar: false
@@ -287,16 +291,16 @@ Singleton {
     property bool widgetNotes: false
     property string widgetNotesText: ""
     property var widgetPositions: ({
-        clock:       { x: 40,  y: 76,  w: 280, h: 112 },
-        analogClock: { x: 344, y: 76,  w: 196, h: 196 },
-        clockRings:  { x: 560, y: 76,  w: 204, h: 204 },
-        shape:       { x: 788, y: 76,  w: 148, h: 148 },
-        weather:     { x: 40,  y: 204, w: 280, h: 136 },
-        media:       { x: 40,  y: 356, w: 300, h: 144 },
-        cava:        { x: 40,  y: 516, w: 300, h: 100 },
-        calendar:    { x: 344, y: 288, w: 256, h: 224 },
-        system:      { x: 616, y: 76,  w: 312, h: 138 },
-        notes:       { x: 616, y: 230, w: 280, h: 196 }
+        clock:       { x: 32,   y: 72,  w: 296, h: 112 },
+        analogClock: { x: 344,  y: 284, w: 196, h: 196 },
+        clockRings:  { x: 344,  y: 72,  w: 196, h: 196 },
+        shape:       { x: 556,  y: 72,  w: 140, h: 140 },
+        weather:     { x: 32,   y: 200, w: 280, h: 136 },
+        media:       { x: 32,   y: 200, w: 296, h: 148 },
+        cava:        { x: 32,   y: 364, w: 296, h: 100 },
+        calendar:    { x: 1568, y: 228, w: 320, h: 236 },
+        system:      { x: 1568, y: 72,  w: 320, h: 140 },
+        notes:       { x: 1568, y: 480, w: 320, h: 184 }
     })
 
     // Screenshot & Screen Recording preferences
@@ -385,12 +389,171 @@ Singleton {
         saveDebounce.restart();
     }
 
-    function resetWidgetPositions() {
+    function resetWidgetPositions(screenW, screenH) {
+        root.applyWidgetPreset("default", screenW, screenH, false);
+    }
+
+    function _clampedWidgetRect(id, x, y, w, h, sw, sh) {
+        const b = root.widgetBounds(id);
+        const cw = Math.max(b.minW, Math.min(b.maxW, Math.round(w)));
+        const ch = Math.max(b.minH, Math.min(b.maxH, Math.round(h)));
+        const maxX = Math.max(8, Math.round(sw) - cw - 8);
+        const maxY = Math.max(48, Math.round(sh) - ch - 8);
+        return {
+            x: Math.max(8, Math.min(maxX, Math.round(x))),
+            y: Math.max(48, Math.min(maxY, Math.round(y))),
+            w: cw,
+            h: ch
+        };
+    }
+
+    // Collision-free, screen-adaptive desktop widget presets ("default" | "compact" | "studio" | "focus").
+    // Never includes the retired Weather widget and guarantees every active & inactive widget occupies
+    // a non-overlapping rectangle clamped safely within (screenW, screenH).
+    function applyWidgetPreset(presetId, screenW, screenH, applyToggles) {
+        const sw = (typeof screenW === "number" && screenW >= 800) ? Math.round(screenW) : 1920;
+        const sh = (typeof screenH === "number" && screenH >= 600) ? Math.round(screenH) : 1080;
+        const topY = root.barBottom ? 24 : (root.barHeight + root.effectiveTopMargin + 22);
+        const padX = 28;
+        const gap = 16;
+        const mode = String(presetId || "default").toLowerCase();
+        const doToggles = (applyToggles !== false);
         const next = {};
-        for (const k in root.defaultWidgetGeoms) {
-            const d = root.defaultWidgetGeoms[k];
-            next[k] = { x: d.x, y: d.y, w: d.w, h: d.h };
+
+        function put(id, x, y, w, h) {
+            next[id] = root._clampedWidgetRect(id, x, y, w, h, sw, sh);
         }
+
+        if (mode === "compact") {
+            const lw = 272;
+            const rw = 276;
+            const lx = padX;
+            const rx = Math.max(lx + lw + gap, sw - padX - rw);
+            const cx = Math.min(rx - 244 - gap, lx + lw + gap);
+
+            put("media",       lx, topY,       lw, 138);
+            put("cava",        lx, topY + 154, lw, 84);
+            put("calendar",    lx, topY + 254, lw, 220);
+
+            put("system",      rx, topY,       rw, 122);
+            put("notes",       rx, topY + 138, rw, 168);
+            put("clockRings",  rx + Math.round((rw - 168) / 2), topY + 322, 168, 168);
+
+            put("clock",       cx, topY,       240, 96);
+            put("analogClock", cx, topY + 112, 168, 168);
+            put("shape",       cx, topY + 296, 120, 120);
+
+            if (doToggles) {
+                root.widgetClock = false;
+                root.widgetAnalogClock = false;
+                root.widgetClockRings = true;
+                root.widgetShape = false;
+                root.widgetWeather = false;
+                root.widgetMedia = true;
+                root.widgetCava = true;
+                root.widgetCalendar = true;
+                root.widgetSystem = true;
+                root.widgetNotes = true;
+            }
+        } else if (mode === "studio") {
+            const lw = Math.min(344, Math.max(280, Math.round(sw * 0.19)));
+            const rw = Math.min(316, Math.max(264, Math.round(sw * 0.17)));
+            const lx = padX;
+            const rx = Math.max(lx + lw + gap, sw - padX - rw);
+            const cx = Math.min(rx - 260 - gap, lx + lw + gap);
+
+            put("media",       lx, topY,       lw, 158);
+            put("cava",        lx, topY + 174, lw, 118);
+            put("system",      lx, topY + 308, lw, 144);
+
+            put("clockRings",  rx + Math.round((rw - 204) / 2), topY, 204, 204);
+            put("notes",       rx, topY + 220, rw, 232);
+
+            put("calendar",    cx, topY,       260, 224);
+            put("clock",       cx, topY + 240, 260, 108);
+            put("analogClock", cx, topY + 364, 176, 176);
+            put("shape",       cx + 276, topY, 132, 132);
+
+            if (doToggles) {
+                root.widgetClock = false;
+                root.widgetAnalogClock = false;
+                root.widgetClockRings = true;
+                root.widgetShape = false;
+                root.widgetWeather = false;
+                root.widgetMedia = true;
+                root.widgetCava = true;
+                root.widgetCalendar = false;
+                root.widgetSystem = true;
+                root.widgetNotes = true;
+            }
+        } else if (mode === "focus") {
+            const lw = 296;
+            const rw = 304;
+            const lx = padX;
+            const rx = Math.max(lx + lw + gap, sw - padX - rw);
+            const cx = Math.min(rx - 288 - gap, lx + lw + gap);
+
+            put("clock",       lx, topY,       lw, 116);
+            put("calendar",    lx, topY + 132, lw, 236);
+
+            put("notes",       rx, topY,       rw, 240);
+            put("system",      rx, topY + 256, rw, 138);
+
+            put("media",       cx, topY,       288, 142);
+            put("cava",        cx, topY + 158, 288, 96);
+            put("clockRings",  cx, topY + 270, 184, 184);
+            put("analogClock", cx + 200, topY + 270, 184, 184);
+            put("shape",       cx + 304, topY, 132, 132);
+
+            if (doToggles) {
+                root.widgetClock = true;
+                root.widgetAnalogClock = false;
+                root.widgetClockRings = false;
+                root.widgetShape = false;
+                root.widgetWeather = false;
+                root.widgetMedia = false;
+                root.widgetCava = false;
+                root.widgetCalendar = true;
+                root.widgetSystem = false;
+                root.widgetNotes = true;
+            }
+        } else {
+            // "default"
+            const lw = 296;
+            const rw = 316;
+            const lx = padX;
+            const rx = Math.max(lx + lw + gap, sw - padX - rw);
+            const cx = Math.min(rx - 212 - gap, lx + lw + gap);
+            const notesH = (sh >= 820) ? 176 : 136;
+
+            put("clock",       lx, topY,       lw, 112);
+            put("media",       lx, topY + 128, lw, 148);
+            put("cava",        lx, topY + 292, lw, 98);
+
+            put("system",      rx, topY,       rw, 140);
+            put("calendar",    rx, topY + 156, rw, 232);
+            put("notes",       rx, topY + 404, rw, notesH);
+
+            put("clockRings",  cx, topY,       196, 196);
+            put("analogClock", cx, topY + 212, 196, 196);
+            put("shape",       cx + 212, topY, 136, 136);
+
+            if (doToggles) {
+                root.widgetClock = true;
+                root.widgetAnalogClock = false;
+                root.widgetClockRings = false;
+                root.widgetShape = false;
+                root.widgetWeather = false;
+                root.widgetMedia = true;
+                root.widgetCava = true;
+                root.widgetCalendar = true;
+                root.widgetSystem = true;
+                root.widgetNotes = false;
+            }
+        }
+
+        // Preserve legacy key shape in widgetPositions cleanly without rendering it
+        next["weather"] = root._clampedWidgetRect("weather", padX, topY + 128, 280, 136, sw, sh);
         root.widgetPositions = next;
         saveDebounce.restart();
     }
@@ -774,6 +937,7 @@ Singleton {
             trayCompactPile: root.trayCompactPile,
             showPrivacy: root.showPrivacy,
             mediaLayout: root.mediaLayout,
+            musicRecapSync: root.musicRecapSync,
             blurAmount: root.blurAmount,
             cornerRadius: root.cornerRadius,
             hyprGapsIn: root.hyprGapsIn,
@@ -822,6 +986,7 @@ Singleton {
             dynamicFolders: root.dynamicFolders,
             notifMode: root.notifMode,
             notifSound: root.notifSound,
+            notifCornerBadge: root.notifCornerBadge,
             soundNotif: root.soundNotif,
             soundRec: root.soundRec,
             soundScreenshot: root.soundScreenshot,
@@ -906,6 +1071,8 @@ Singleton {
             root.showPrivacy = obj.showPrivacy;
         if (obj.mediaLayout === "card" || obj.mediaLayout === "vinyl" || obj.mediaLayout === "mini")
             root.mediaLayout = obj.mediaLayout;
+        if (typeof obj.musicRecapSync === "boolean")
+            root.musicRecapSync = obj.musicRecapSync;
         if (typeof obj.blurAmount === "number")
             root.blurAmount = Math.max(0, Math.min(1, obj.blurAmount));
         if (typeof obj.cornerRadius === "number")
@@ -1011,6 +1178,8 @@ Singleton {
             root.notifMode = obj.notifMode;
         if (obj.notifSound === "default" || obj.notifSound === "chime" || obj.notifSound === "glint" || obj.notifSound === "pulse" || obj.notifSound === "tap" || obj.notifSound === "none")
             root.notifSound = obj.notifSound;
+        if (typeof obj.notifCornerBadge === "boolean")
+            root.notifCornerBadge = obj.notifCornerBadge;
         if (typeof obj.soundNotif === "boolean")
             root.soundNotif = obj.soundNotif;
         if (typeof obj.soundRec === "boolean")

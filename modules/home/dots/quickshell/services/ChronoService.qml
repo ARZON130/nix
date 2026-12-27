@@ -13,7 +13,16 @@ Singleton {
     id: root
 
     readonly property string statePath: Quickshell.env("HOME") + "/.local/state/arzon/chrono.json"
+    readonly property string remindersPath: Quickshell.env("HOME") + "/.local/state/arzon/reminders.json"
     property bool loaded: false
+    property bool remindersLoaded: false
+
+    // Offline local calendar reminders persisted to ~/.local/state/arzon/reminders.json
+    // [{ id, title, date ("YYYY-MM-DD"), time ("" | "HH:MM"), recurrence ("once"|"daily"|"weekdays"|"weekly"), done, doneDates }]
+    property var calendarReminders: []
+    property int remindersRev: 0
+    property var _notifiedReminders: ({})
+    property string _lastReminderDayKey: ""
 
     // Wall-clock reference updated ONLY while ticking is true
     property real nowMs: Date.now()
@@ -790,6 +799,299 @@ Singleton {
                 "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
                 "arzon-chrono-save", root.statePath, payload
             ]);
+        }
+    }
+
+    // === Offline Calendar Reminders (~/.local/state/arzon/reminders.json) ===
+    function dateKey(year, month0, day) {
+        const y = Math.round(year);
+        const m = Math.round(month0) + 1;
+        const d = Math.round(day);
+        return String(y) + "-" + root.pad2(m) + "-" + root.pad2(d);
+    }
+
+    function _parseDateKey(dk) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dk || "").trim());
+        if (!m)
+            return null;
+        const y = parseInt(m[1], 10);
+        const mo = parseInt(m[2], 10) - 1;
+        const d = parseInt(m[3], 10);
+        const dt = new Date(y, mo, d);
+        if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d)
+            return null;
+        return { y: y, m: mo, d: d, dow: dt.getDay() };
+    }
+
+    // Returns "" when empty, "HH:MM" when valid, or null when malformed.
+    function normalizeReminderTime(raw) {
+        const s = String(raw || "").trim();
+        if (s === "")
+            return "";
+        const m = /^(\d{1,2}):(\d{1,2})$/.exec(s);
+        if (!m)
+            return null;
+        const hh = parseInt(m[1], 10);
+        const mm = parseInt(m[2], 10);
+        if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59)
+            return null;
+        return root.pad2(hh) + ":" + root.pad2(mm);
+    }
+
+    function recurrenceLabel(rec) {
+        if (rec === "daily") return "Daily";
+        if (rec === "weekdays") return "Weekdays";
+        if (rec === "weekly") return "Weekly";
+        return "Once";
+    }
+
+    function occursOnDate(rem, dk) {
+        if (!rem || typeof rem !== "object")
+            return false;
+        const start = root._parseDateKey(rem.date);
+        const target = root._parseDateKey(dk);
+        if (!start || !target)
+            return false;
+        if (dk < rem.date)
+            return false;
+        const rec = String(rem.recurrence || "once");
+        if (rec === "daily")
+            return true;
+        if (rec === "weekdays")
+            return target.dow >= 1 && target.dow <= 5;
+        if (rec === "weekly")
+            return target.dow === start.dow;
+        return dk === rem.date;
+    }
+
+    function isReminderDoneOnDate(rem, dk) {
+        if (!rem || typeof rem !== "object")
+            return false;
+        const rec = String(rem.recurrence || "once");
+        if (rec === "once")
+            return !!rem.done;
+        return Array.isArray(rem.doneDates) && rem.doneDates.indexOf(dk) !== -1;
+    }
+
+    function remindersForDate(dk) {
+        void root.remindersRev;
+        const key = String(dk || "");
+        if (!key)
+            return [];
+        const list = root.calendarReminders || [];
+        const out = [];
+        for (let i = 0; i < list.length; i++) {
+            const r = list[i];
+            if (!r || !root.occursOnDate(r, key))
+                continue;
+            out.push({
+                id: String(r.id || ""),
+                title: String(r.title || ""),
+                date: String(r.date || key),
+                time: String(r.time || ""),
+                recurrence: String(r.recurrence || "once"),
+                done: root.isReminderDoneOnDate(r, key)
+            });
+        }
+        out.sort((a, b) => {
+            const at = a.time !== "" ? a.time : "99:99";
+            const bt = b.time !== "" ? b.time : "99:99";
+            if (at !== bt)
+                return at < bt ? -1 : 1;
+            return a.title.localeCompare(b.title);
+        });
+        return out;
+    }
+
+    function hasRemindersOnDate(dk) {
+        void root.remindersRev;
+        const list = root.calendarReminders || [];
+        for (let i = 0; i < list.length; i++) {
+            if (root.occursOnDate(list[i], dk))
+                return true;
+        }
+        return false;
+    }
+
+    function hasPendingRemindersOnDate(dk) {
+        void root.remindersRev;
+        const list = root.calendarReminders || [];
+        for (let i = 0; i < list.length; i++) {
+            const r = list[i];
+            if (root.occursOnDate(r, dk) && !root.isReminderDoneOnDate(r, dk))
+                return true;
+        }
+        return false;
+    }
+
+    function addCalendarReminder(title, dk, timeRaw, recurrence) {
+        const cleanTitle = String(title || "").trim();
+        if (!cleanTitle || !root._parseDateKey(dk))
+            return false;
+        const normTime = root.normalizeReminderTime(timeRaw);
+        if (normTime === null)
+            return false;
+        const rec = (recurrence === "daily" || recurrence === "weekdays" || recurrence === "weekly")
+            ? recurrence : "once";
+        const next = (root.calendarReminders || []).slice();
+        next.push({
+            id: "rem_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 9999),
+            title: cleanTitle,
+            date: String(dk),
+            time: normTime,
+            recurrence: rec,
+            done: false,
+            doneDates: []
+        });
+        root.calendarReminders = next;
+        root.remindersRev += 1;
+        root._scheduleRemindersSave();
+        root._checkDueReminders(ClockService.date);
+        return true;
+    }
+
+    function toggleCalendarReminder(id, dk) {
+        const targetId = String(id || "");
+        const key = String(dk || "");
+        if (!targetId)
+            return;
+        root.calendarReminders = (root.calendarReminders || []).map((r) => {
+            if (!r || r.id !== targetId)
+                return r;
+            const copy = Object.assign({}, r);
+            const rec = String(copy.recurrence || "once");
+            if (rec === "once") {
+                copy.done = !copy.done;
+            } else {
+                const dates = Array.isArray(copy.doneDates) ? copy.doneDates.slice() : [];
+                const idx = dates.indexOf(key);
+                if (idx >= 0)
+                    dates.splice(idx, 1);
+                else if (key !== "")
+                    dates.push(key);
+                copy.doneDates = dates.slice(-60);
+            }
+            return copy;
+        });
+        root.remindersRev += 1;
+        root._scheduleRemindersSave();
+    }
+
+    function removeCalendarReminder(id) {
+        const targetId = String(id || "");
+        if (!targetId)
+            return;
+        root.calendarReminders = (root.calendarReminders || []).filter((r) => r && r.id !== targetId);
+        root.remindersRev += 1;
+        root._scheduleRemindersSave();
+    }
+
+    function _checkDueReminders(dt) {
+        if (!root.remindersLoaded || !dt)
+            return;
+        const list = root.calendarReminders || [];
+        if (list.length === 0)
+            return;
+        const dk = root.dateKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
+        const hhmm = root.pad2(dt.getHours()) + ":" + root.pad2(dt.getMinutes());
+        if (root._lastReminderDayKey !== dk) {
+            root._lastReminderDayKey = dk;
+            root._notifiedReminders = ({});
+        }
+        for (let i = 0; i < list.length; i++) {
+            const r = list[i];
+            if (!r || !r.time || r.time !== hhmm)
+                continue;
+            if (!root.occursOnDate(r, dk) || root.isReminderDoneOnDate(r, dk))
+                continue;
+            const occKey = String(r.id) + "@" + dk + "_" + hhmm;
+            if (root._notifiedReminders[occKey])
+                continue;
+            const nextMap = Object.assign({}, root._notifiedReminders);
+            nextMap[occKey] = true;
+            root._notifiedReminders = nextMap;
+            SoundService.playTimerDone();
+            Quickshell.execDetached([
+                "sh", "-c",
+                "command -v notify-send >/dev/null 2>&1 && notify-send -a Calendar \"$1\" \"$2\" || true",
+                "arzon-reminder-notify",
+                "Reminder · " + hhmm,
+                String(r.title || "Calendar Reminder")
+            ]);
+        }
+    }
+
+    function _scheduleRemindersSave() {
+        if (root.remindersLoaded)
+            remindersSaveDebounce.restart();
+    }
+
+    function _applyReminders(raw) {
+        if (!Array.isArray(raw))
+            return;
+        const clean = [];
+        for (let i = 0; i < raw.length; i++) {
+            const r = raw[i];
+            if (!r || typeof r !== "object")
+                continue;
+            const title = String(r.title || "").trim();
+            const dk = String(r.date || "").trim();
+            if (!title || !root._parseDateKey(dk))
+                continue;
+            const nt = root.normalizeReminderTime(r.time || "");
+            const rec = (r.recurrence === "daily" || r.recurrence === "weekdays" || r.recurrence === "weekly")
+                ? r.recurrence : "once";
+            clean.push({
+                id: String(r.id || ("rem_" + i)),
+                title: title,
+                date: dk,
+                time: nt === null ? "" : nt,
+                recurrence: rec,
+                done: !!r.done,
+                doneDates: Array.isArray(r.doneDates) ? r.doneDates.filter((d) => typeof d === "string") : []
+            });
+        }
+        root.calendarReminders = clean;
+        root.remindersRev += 1;
+    }
+
+    // Reuses ClockService's existing 1-minute SystemClock tick (0 extra polling timers in idle)
+    Connections {
+        target: ClockService
+        function onDateChanged() {
+            root._checkDueReminders(ClockService.date);
+        }
+    }
+
+    Timer {
+        id: remindersSaveDebounce
+        interval: 250
+        repeat: false
+        onTriggered: {
+            const payload = JSON.stringify(root.calendarReminders || [], null, 2) + "\n";
+            Quickshell.execDetached([
+                "sh", "-c",
+                "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+                "arzon-reminders-save", root.remindersPath, payload
+            ]);
+        }
+    }
+
+    FileView {
+        id: remindersFile
+        path: root.remindersPath
+        watchChanges: false
+        printErrors: false
+        onLoaded: {
+            try {
+                root._applyReminders(JSON.parse(remindersFile.text()));
+            } catch (e) {
+            }
+            root.remindersLoaded = true;
+            root._checkDueReminders(ClockService.date);
+        }
+        onLoadFailed: {
+            root.remindersLoaded = true;
         }
     }
 

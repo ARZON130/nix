@@ -20,10 +20,14 @@ PopupSurface {
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
 
     onPopupKeyPressed: (ev) => {
-        if (remInput.activeFocus || timerLabelInput.activeFocus || worldInput.activeFocus) {
+        if (remInput.activeFocus || timerLabelInput.activeFocus || worldInput.activeFocus || calRemTitleInput.activeFocus || calRemTimeInput.activeFocus) {
             if (ev.key === Qt.Key_Escape) {
                 if (remInput.activeFocus && remInput.text !== "")
                     remInput.text = "";
+                else if (calRemTitleInput.activeFocus && calRemTitleInput.text !== "")
+                    calRemTitleInput.text = "";
+                else if (calRemTimeInput.activeFocus && calRemTimeInput.text !== "")
+                    calRemTimeInput.text = "";
                 else if (timerLabelInput.activeFocus && timerLabelInput.text !== "")
                     timerLabelInput.text = "";
                 else if (worldInput.activeFocus && worldInput.text !== "")
@@ -171,6 +175,40 @@ PopupSurface {
     property int viewMonth: now.getMonth()
     property int selectedDay: now.getDate()
 
+    // Local offline calendar reminder composer state (Cal tab)
+    property bool calAddOpen: false
+    property string calNewRecurrence: "once"   // "once" | "daily" | "weekdays" | "weekly"
+    property string calInputError: ""
+    readonly property string selectedDateKey: ChronoService.dateKey(root.viewYear, root.viewMonth, root.selectedDay)
+    readonly property var selectedDayReminders: {
+        void ChronoService.remindersRev;
+        return ChronoService.remindersForDate(root.selectedDateKey);
+    }
+    readonly property string selectedDateLabel: {
+        const dt = new Date(root.viewYear, root.viewMonth, root.selectedDay);
+        return root.weekdayShort[dt.getDay()] + ", " + root.monthNames[root.viewMonth].slice(0, 3) + " " + root.selectedDay;
+    }
+
+    function submitCalendarReminder() {
+        const title = calRemTitleInput.text.trim();
+        const rawTime = calRemTimeInput.text.trim();
+        if (title === "") {
+            root.calInputError = "Enter a reminder title";
+            return;
+        }
+        if (rawTime !== "" && ChronoService.normalizeReminderTime(rawTime) === null) {
+            root.calInputError = "Invalid time — use HH:MM (00:00-23:59)";
+            return;
+        }
+        if (ChronoService.addCalendarReminder(title, root.selectedDateKey, rawTime, root.calNewRecurrence)) {
+            calRemTitleInput.text = "";
+            calRemTimeInput.text = "";
+            root.calNewRecurrence = "once";
+            root.calInputError = "";
+            root.calAddOpen = false;
+        }
+    }
+
     // Custom timer builder state (minutes & seconds)
     property int customMin: 5
     property int customSec: 0
@@ -222,7 +260,7 @@ PopupSurface {
         if (root.activeTab === "today")
             return 556;
         if (root.activeTab === "calendar")
-            return 502;
+            return 586;
         if (root.activeTab === "pomodoro")
             return 540;
         if (root.activeTab === "timers") {
@@ -385,8 +423,9 @@ PopupSurface {
         root.selectedDay = d.getDate();
     }
 
-    // Build 42-cell (6 weeks x 7 days) month matrix
+    // Build 42-cell (6 weeks x 7 days) month matrix with per-date reminder indicators
     readonly property var calendarCells: {
+        void ChronoService.remindersRev;
         const firstDay = new Date(root.viewYear, root.viewMonth, 1).getDay();
         const daysInMonth = new Date(root.viewYear, root.viewMonth + 1, 0).getDate();
         const daysInPrev = new Date(root.viewYear, root.viewMonth, 0).getDate();
@@ -396,15 +435,24 @@ PopupSurface {
         const cells = [];
 
         for (let i = firstDay - 1; i >= 0; i--)
-            cells.push({ day: daysInPrev - i, inMonth: false, isToday: false, isSelected: false });
+            cells.push({ day: daysInPrev - i, inMonth: false, isToday: false, isSelected: false, dateKey: "", hasRem: false, hasPending: false });
         for (let d = 1; d <= daysInMonth; d++) {
             const isT = (root.viewYear === todayY && root.viewMonth === todayM && d === todayD);
             const isS = (d === root.selectedDay);
-            cells.push({ day: d, inMonth: true, isToday: isT, isSelected: isS });
+            const dk = ChronoService.dateKey(root.viewYear, root.viewMonth, d);
+            cells.push({
+                day: d,
+                inMonth: true,
+                isToday: isT,
+                isSelected: isS,
+                dateKey: dk,
+                hasRem: ChronoService.hasRemindersOnDate(dk),
+                hasPending: ChronoService.hasPendingRemindersOnDate(dk)
+            });
         }
         let nextDay = 1;
         while (cells.length < 42)
-            cells.push({ day: nextDay++, inMonth: false, isToday: false, isSelected: false });
+            cells.push({ day: nextDay++, inMonth: false, isToday: false, isSelected: false, dateKey: "", hasRem: false, hasPending: false });
         return cells;
     }
 
@@ -1309,7 +1357,7 @@ PopupSurface {
                 }
             }
 
-            // === TAB 2: CALENDAR (Clean QML Month Grid) ===
+            // === TAB 2: CALENDAR (Month Grid + Offline Local Reminders) ===
             Card {
                 readonly property bool tabActive: root.activeTab === "calendar"
                 opacity: tabActive ? 1.0 : 0.0
@@ -1317,7 +1365,7 @@ PopupSurface {
                 enabled: tabActive
                 anchors.fill: parent
                 padX: 12
-                padY: 12
+                padY: 11
 
                 Behavior on opacity {
                     enabled: tabActive && !root.reducedMotion
@@ -1328,12 +1376,15 @@ PopupSurface {
                 }
 
                 Column {
+                    id: calTabCol
                     width: parent.width
-                    spacing: 10
+                    height: parent.height
+                    spacing: 8
 
                     Item {
+                        id: calMonthHead
                         width: parent.width
-                        height: 32
+                        height: 28
 
                         Text {
                             anchors.left: parent.left
@@ -1342,7 +1393,7 @@ PopupSurface {
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.monthNames[root.viewMonth] + " " + root.viewYear
                             font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fs(15)
+                            font.pixelSize: Theme.fs(14)
                             font.weight: Font.Bold
                             color: Theme.text
                             elide: Text.ElideRight
@@ -1352,14 +1403,14 @@ PopupSurface {
                             id: calNavRow
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 6
+                            spacing: 5
 
                             Chip {
                                 anchors.verticalCenter: parent.verticalCenter
                                 icon: "󰅁"
-                                iconSize: 13
-                                chipHeight: 28
-                                padX: 9
+                                iconSize: 12
+                                chipHeight: 26
+                                padX: 8
                                 onClicked: root.shiftMonth(-1)
                             }
 
@@ -1367,8 +1418,8 @@ PopupSurface {
                                 anchors.verticalCenter: parent.verticalCenter
                                 label: "Today"
                                 fontSize: 11
-                                chipHeight: 28
-                                padX: 11
+                                chipHeight: 26
+                                padX: 10
                                 active: root.viewYear === root.now.getFullYear() && root.viewMonth === root.now.getMonth()
                                 onClicked: root.jumpToday()
                             }
@@ -1376,15 +1427,16 @@ PopupSurface {
                             Chip {
                                 anchors.verticalCenter: parent.verticalCenter
                                 icon: "󰅂"
-                                iconSize: 13
-                                chipHeight: 28
-                                padX: 9
+                                iconSize: 12
+                                chipHeight: 26
+                                padX: 8
                                 onClicked: root.shiftMonth(1)
                             }
                         }
                     }
 
                     Grid {
+                        id: calWeekHeader
                         width: parent.width
                         columns: 7
 
@@ -1394,12 +1446,12 @@ PopupSurface {
                             Text {
                                 required property string modelData
                                 width: Math.floor(parent.width / 7)
-                                height: 24
+                                height: 20
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                                 text: modelData
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: 10
                                 font.weight: Font.Bold
                                 color: Theme.accent
                             }
@@ -1407,9 +1459,10 @@ PopupSurface {
                     }
 
                     Grid {
+                        id: calDaysGrid
                         width: parent.width
                         columns: 7
-                        rowSpacing: 4
+                        rowSpacing: 3
 
                         Repeater {
                             model: root.calendarCells
@@ -1417,7 +1470,7 @@ PopupSurface {
                             Rectangle {
                                 required property var modelData
                                 width: Math.floor(parent.width / 7)
-                                height: 46
+                                height: 34
                                 radius: Theme.radiusSm
                                 color: modelData.isToday
                                      ? Theme.accent
@@ -1428,14 +1481,29 @@ PopupSurface {
                                 border.color: Theme.accentBorder
 
                                 Text {
-                                    anchors.centerIn: parent
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.verticalCenterOffset: modelData.hasRem ? -3 : 0
                                     text: String(modelData.day)
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: 12
                                     font.weight: (modelData.isToday || (modelData.isSelected && modelData.inMonth)) ? Font.Bold : Font.Medium
                                     color: modelData.isToday
                                          ? Theme.fgAccent
-                                         : (modelData.inMonth ? Theme.text : Theme.alpha(Theme.subtext, 0.58))
+                                         : (modelData.inMonth ? Theme.text : Theme.alpha(Theme.subtext, 0.50))
+                                }
+
+                                Rectangle {
+                                    visible: modelData.inMonth && modelData.hasRem
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 4
+                                    width: 5
+                                    height: 5
+                                    radius: 3
+                                    color: modelData.isToday
+                                        ? Theme.fgAccent
+                                        : (modelData.hasPending ? Theme.accent : Theme.subtext)
                                 }
 
                                 MouseArea {
@@ -1444,8 +1512,348 @@ PopupSurface {
                                     hoverEnabled: true
                                     cursorShape: modelData.inMonth ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: {
-                                        if (modelData.inMonth)
+                                        if (modelData.inMonth) {
                                             root.selectedDay = modelData.day;
+                                            root.calInputError = "";
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.borderSoft
+                    }
+
+                    // Selected date header + Add toggle
+                    Item {
+                        id: calRemHead
+                        width: parent.width
+                        height: 26
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "󰃭"
+                                size: 13
+                                color: Theme.accent
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.selectedDateLabel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Bold
+                                color: Theme.text
+                            }
+
+                            Rectangle {
+                                visible: root.selectedDayReminders.length > 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 18
+                                width: Math.max(18, Math.round(calRemCountTxt.implicitWidth) + 10)
+                                radius: Theme.radiusPill
+                                color: Theme.accentTint
+
+                                Text {
+                                    id: calRemCountTxt
+                                    anchors.centerIn: parent
+                                    text: String(root.selectedDayReminders.length)
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                    font.weight: Font.Bold
+                                    color: Theme.accent
+                                }
+                            }
+                        }
+
+                        Chip {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: root.calAddOpen ? "󰅖" : "󰐕"
+                            label: root.calAddOpen ? "Cancel" : "Add"
+                            active: !root.calAddOpen
+                            chipHeight: 24
+                            padX: 8
+                            fontSize: 10
+                            onClicked: {
+                                root.calAddOpen = !root.calAddOpen;
+                                root.calInputError = "";
+                                if (root.calAddOpen)
+                                    Qt.callLater(function() { calRemTitleInput.forceActiveFocus(); });
+                            }
+                        }
+                    }
+
+                    // Inline reminder composer (Title + optional HH:MM + Recurrence)
+                    Column {
+                        id: calAddForm
+                        visible: root.calAddOpen
+                        width: parent.width
+                        spacing: 6
+
+                        Row {
+                            width: parent.width
+                            spacing: 6
+
+                            Rectangle {
+                                width: parent.width - 74
+                                height: 28
+                                radius: Theme.radiusPill
+                                color: Theme.alpha(Theme.surfaceLow, 0.92)
+                                border.width: 1
+                                border.color: calRemTitleInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                TextInput {
+                                    id: calRemTitleInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: Text.AlignVCenter
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    color: Theme.text
+                                    selectionColor: Theme.accent
+                                    selectedTextColor: Theme.fgAccent
+                                    clip: true
+                                    onTextChanged: root.calInputError = ""
+                                    onAccepted: root.submitCalendarReminder()
+
+                                    Text {
+                                        visible: calRemTitleInput.text === ""
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Reminder title..."
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        color: Theme.subtext
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 68
+                                height: 28
+                                radius: Theme.radiusPill
+                                color: Theme.alpha(Theme.surfaceLow, 0.92)
+                                border.width: 1
+                                border.color: calRemTimeInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                                TextInput {
+                                    id: calRemTimeInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    maximumLength: 5
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 11
+                                    color: Theme.text
+                                    selectionColor: Theme.accent
+                                    selectedTextColor: Theme.fgAccent
+                                    clip: true
+                                    onTextChanged: root.calInputError = ""
+                                    onAccepted: root.submitCalendarReminder()
+
+                                    Text {
+                                        visible: calRemTimeInput.text === ""
+                                        anchors.centerIn: parent
+                                        text: "HH:MM"
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        color: Theme.subtext
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: 24
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+
+                                Chip { label: "Once";     active: root.calNewRecurrence === "once";     chipHeight: 22; padX: 7; fontSize: 10; onClicked: root.calNewRecurrence = "once" }
+                                Chip { label: "Daily";    active: root.calNewRecurrence === "daily";    chipHeight: 22; padX: 7; fontSize: 10; onClicked: root.calNewRecurrence = "daily" }
+                                Chip { label: "Weekdays"; active: root.calNewRecurrence === "weekdays"; chipHeight: 22; padX: 7; fontSize: 10; onClicked: root.calNewRecurrence = "weekdays" }
+                                Chip { label: "Weekly";   active: root.calNewRecurrence === "weekly";   chipHeight: 22; padX: 7; fontSize: 10; onClicked: root.calNewRecurrence = "weekly" }
+                            }
+
+                            Chip {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "󰄬"
+                                label: "Save"
+                                active: true
+                                chipHeight: 24
+                                padX: 9
+                                fontSize: 10
+                                onClicked: root.submitCalendarReminder()
+                            }
+                        }
+
+                        Text {
+                            visible: root.calInputError !== ""
+                            width: parent.width
+                            text: root.calInputError
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            color: Theme.error
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    // Selected date reminders list
+                    Flickable {
+                        width: parent.width
+                        height: Math.max(54, calTabCol.height
+                            - calMonthHead.height - 8
+                            - calWeekHeader.height - 8
+                            - calDaysGrid.height - 8
+                            - 1 - 8
+                            - calRemHead.height - 8
+                            - (calAddForm.visible ? (calAddForm.implicitHeight + 8) : 0))
+                        contentWidth: width
+                        contentHeight: Math.max(height, calRemListCol.implicitHeight)
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        Column {
+                            id: calRemListCol
+                            width: parent.width
+                            spacing: 5
+
+                            Text {
+                                visible: root.selectedDayReminders.length === 0
+                                width: parent.width
+                                topPadding: 14
+                                horizontalAlignment: Text.AlignHCenter
+                                text: "No reminders for " + root.selectedDateLabel
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                color: Theme.subtext
+                            }
+
+                            Repeater {
+                                model: root.selectedDayReminders
+
+                                Rectangle {
+                                    id: calRemRow
+                                    required property var modelData
+                                    width: parent.width
+                                    height: 34
+                                    radius: Theme.radiusSm
+                                    color: Theme.alpha(Theme.surfaceLow, 0.68)
+                                    border.width: 1
+                                    border.color: modelData.done ? Theme.borderSoft : Theme.alpha(Theme.accent, 0.24)
+
+                                    Row {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 7
+
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: calRemRow.modelData.done ? "󰄲" : "󰄱"
+                                            size: 14
+                                            color: calRemRow.modelData.done ? Theme.accent : Theme.subtext
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: ChronoService.toggleCalendarReminder(calRemRow.modelData.id, root.selectedDateKey)
+                                            }
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.max(40, parent.width
+                                                - 14 - 7
+                                                - (calTimeBadge.visible ? (calTimeBadge.width + 7) : 0)
+                                                - (calRecBadge.visible ? (calRecBadge.width + 7) : 0)
+                                                - 12 - 7)
+                                            text: calRemRow.modelData.title
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: calRemRow.modelData.done ? Font.Normal : Font.DemiBold
+                                            font.strikeout: !!calRemRow.modelData.done
+                                            color: calRemRow.modelData.done ? Theme.subtext : Theme.text
+                                            elide: Text.ElideRight
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: ChronoService.toggleCalendarReminder(calRemRow.modelData.id, root.selectedDateKey)
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            id: calTimeBadge
+                                            visible: calRemRow.modelData.time !== ""
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 18
+                                            width: Math.round(calTimeTxt.implicitWidth) + 10
+                                            radius: Theme.radiusPill
+                                            color: Theme.accentTint
+
+                                            Text {
+                                                id: calTimeTxt
+                                                anchors.centerIn: parent
+                                                text: calRemRow.modelData.time
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                                color: Theme.accent
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            id: calRecBadge
+                                            visible: calRemRow.modelData.recurrence !== "once"
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 18
+                                            width: Math.round(calRecTxt.implicitWidth) + 10
+                                            radius: Theme.radiusPill
+                                            color: Theme.alpha(Theme.tertiary, 0.18)
+
+                                            Text {
+                                                id: calRecTxt
+                                                anchors.centerIn: parent
+                                                text: ChronoService.recurrenceLabel(calRemRow.modelData.recurrence)
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.DemiBold
+                                                color: Theme.tertiary
+                                            }
+                                        }
+
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "󰅖"
+                                            size: 12
+                                            color: Theme.subtext
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: ChronoService.removeCalendarReminder(calRemRow.modelData.id)
+                                            }
+                                        }
                                     }
                                 }
                             }

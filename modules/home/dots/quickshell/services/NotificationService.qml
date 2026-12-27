@@ -278,6 +278,117 @@ Singleton {
         root._pruneLiveMap();
     }
 
+    // Push a first-party local notification directly into history & toasts without external
+    // notify-send --action processes, so action buttons remain alive both in toasts and NotifPanel history.
+    function pushLocalNotification(opts) {
+        if (!opts || typeof opts !== "object")
+            return "";
+        const app = String(opts.appName || "System").trim() || "System";
+        const summary = root.stripMarkup(opts.summary || "");
+        const body = root.stripMarkup(opts.body || "");
+        const isCritical = !!opts.critical;
+        const isTransient = !!opts.transient;
+        const otp = root.extractOtpCode(summary, body);
+        const imageSrc = opts.image ? root._normalizeImgUrl(opts.image) : "";
+        const rawAppIcon = opts.appIcon ? String(opts.appIcon).trim() : "";
+        const appIconSrc = rawAppIcon !== "" ? Quickshell.iconPath(rawAppIcon, true) : "";
+        const iconSrc = imageSrc !== "" ? imageSrc : appIconSrc;
+
+        const acts = [];
+        if (Array.isArray(opts.actions)) {
+            for (let i = 0; i < opts.actions.length; i++) {
+                const a = opts.actions[i];
+                if (!a || !a.id)
+                    continue;
+                acts.push({
+                    id: String(a.id),
+                    text: String(a.text || "Open"),
+                    icon: String(a.icon || ""),
+                    active: !!a.active,
+                    exec: Array.isArray(a.exec) ? a.exec.map((arg) => String(arg)) : null
+                });
+            }
+        }
+
+        root._uidSeq += 1;
+        const uid = "local_" + root._uidSeq + "_" + Date.now();
+        const dur = (typeof opts.durationMs === "number")
+            ? (opts.durationMs <= 0 ? 0 : Math.max(2000, Math.min(20000, Math.round(opts.durationMs))))
+            : (isCritical ? 0 : 6000);
+        const nowMs = Date.now();
+
+        const rec = {
+            uid: uid,
+            id: root._uidSeq,
+            app: app,
+            summary: summary,
+            body: body,
+            urgency: isCritical ? "CRITICAL" : "NORMAL",
+            critical: isCritical,
+            otpCode: otp,
+            image: imageSrc,
+            appIcon: appIconSrc,
+            iconPath: iconSrc,
+            actions: acts,
+            ts: nowMs,
+            durationMs: dur,
+            remainingMs: dur,
+            expiresAt: dur > 0 ? (nowMs + dur) : 0
+        };
+
+        const filteredHist = root.history.filter((h) => {
+            if (!h) return false;
+            const same = h.app === rec.app && h.summary === rec.summary && h.body === rec.body && Math.abs(rec.ts - h.ts) < 2000;
+            return !same;
+        });
+
+        if (!isTransient)
+            root.history = [rec].concat(filteredHist).slice(0, 40);
+
+        const shouldShowBanner = (() => {
+            if (Prefs.notifMode === "dnd")
+                return isCritical;
+            if (Prefs.notifMode === "panel")
+                return isCritical || otp !== "";
+            if (root.fullscreenQuiet)
+                return isCritical || otp !== "";
+            return true;
+        })();
+
+        if (shouldShowBanner) {
+            const nextToasts = [rec].concat(root.toasts.filter((t) => {
+                return !(t.app === rec.app && t.summary === rec.summary && t.body === rec.body && Math.abs(rec.ts - t.ts) < 2000);
+            })).slice(0, 5);
+            root.toasts = nextToasts;
+
+            if (opts.playSound !== false && Prefs.notifMode !== "dnd")
+                SoundService.playNotify();
+        }
+        root._pruneLiveMap();
+        return uid;
+    }
+
+    function pushScreenshotNotification(filePath, copied) {
+        const cleanPath = String(filePath || "").trim();
+        if (!cleanPath)
+            return "";
+        const slash = cleanPath.lastIndexOf("/");
+        const fileName = slash >= 0 ? cleanPath.slice(slash + 1) : cleanPath;
+        const dirPath = slash > 0 ? cleanPath.slice(0, slash) : Prefs.screenshotDir;
+        return root.pushLocalNotification({
+            appName: "Screenshot",
+            summary: copied ? "Screenshot Copied & Saved" : "Screenshot Saved",
+            body: fileName,
+            image: "file://" + cleanPath,
+            durationMs: 6000,
+            playSound: false,
+            actions: [
+                { id: "open",   text: "Open",   icon: "󰏌", active: true,  exec: ["xdg-open", cleanPath] },
+                { id: "folder", text: "Folder", icon: "󰉋", active: false, exec: ["xdg-open", dirPath] }
+            ]
+        });
+    }
+
     // Release Notification QObjects no longer referenced by either history (cap 40) or active toasts
     function _pruneLiveMap() {
         const liveKeys = Object.keys(root._liveMap);
@@ -397,7 +508,33 @@ Singleton {
         return true;
     }
 
+    function _findRecord(uid) {
+        const key = String(uid || "");
+        if (!key)
+            return null;
+        for (let i = 0; i < root.toasts.length; i++) {
+            if (root.toasts[i] && root.toasts[i].uid === key)
+                return root.toasts[i];
+        }
+        for (let j = 0; j < root.history.length; j++) {
+            if (root.history[j] && root.history[j].uid === key)
+                return root.history[j];
+        }
+        return null;
+    }
+
     function invokeAction(uid, actionId) {
+        const rec = root._findRecord(uid);
+        if (rec && Array.isArray(rec.actions)) {
+            for (let k = 0; k < rec.actions.length; k++) {
+                const act = rec.actions[k];
+                if (act && String(act.id) === String(actionId) && Array.isArray(act.exec) && act.exec.length > 0) {
+                    Quickshell.execDetached(act.exec);
+                    root._dropToastOnly(uid);
+                    return;
+                }
+            }
+        }
         const live = root._liveMap[uid];
         if (live && live.actions) {
             for (let i = 0; i < live.actions.length; i++) {

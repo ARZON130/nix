@@ -15,6 +15,7 @@ Item {
     signal stopRequested()
     signal openControlRequested()
 
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property int targetWidth: pillBg.implicitWidth
 
     implicitWidth: root.active ? root.targetWidth : 0
@@ -29,14 +30,17 @@ Item {
     visible: opacity > 0.01 || implicitWidth > 0.5
 
     Behavior on implicitWidth {
+        enabled: !root.reducedMotion
         Anim { type: root.active ? Anim.SpatialSpring : Anim.FastEffects; duration: root.active ? Theme.durSpatialSpring : Theme.animExit }
     }
 
     Behavior on opacity {
+        enabled: !root.reducedMotion
         Anim { type: Anim.FastEffects }
     }
 
     Behavior on scale {
+        enabled: !root.reducedMotion
         Anim { type: root.active ? Anim.PopIn : Anim.FastEffects }
     }
 
@@ -45,39 +49,53 @@ Item {
 
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
-        implicitWidth: recRow.implicitWidth + 20
-        implicitHeight: Prefs.barFull ? Math.max(24, Prefs.barHeight - 10) : Prefs.barHeight
+        implicitWidth: Math.ceil(recRow.implicitWidth) + 22
+        implicitHeight: Prefs.barFull ? Math.max(26, Prefs.barHeight - 8) : Prefs.barHeight
         width: implicitWidth
         height: implicitHeight
 
         readonly property int pillRad: Prefs.barFull
             ? Math.round(height / 2)
             : (Prefs.barCapsule
-                ? Math.min(Theme.radius, Math.round(height * 0.42))
-                : Math.min(Theme.radius, Math.round(height / 2)))
+                ? Math.min(Theme.radius + 2, Math.round(height * 0.46))
+                : Math.min(Theme.radius + 2, Math.round(height / 2)))
 
         topLeftRadius: (Prefs.barCapsule && !Prefs.barBottom) ? 0 : pillRad
         topRightRadius: (Prefs.barCapsule && !Prefs.barBottom) ? 0 : pillRad
         bottomLeftRadius: (Prefs.barCapsule && Prefs.barBottom) ? 0 : pillRad
         bottomRightRadius: (Prefs.barCapsule && Prefs.barBottom) ? 0 : pillRad
 
+        // High-contrast dark translucent pill matching ClockPill height/shape over any light wallpaper
         color: ma.containsMouse
-            ? Theme.alpha(Theme.error, 0.30)
-            : Theme.alpha(Theme.error, 0.18)
+            ? Qt.rgba(0.06, 0.06, 0.08, 0.94)
+            : Qt.rgba(0.05, 0.05, 0.07, 0.86)
         border.width: 1
         border.color: ma.containsMouse
             ? Theme.error
-            : Theme.alpha(Theme.error, 0.62)
-        scale: ma.pressed ? 0.94 : (ma.containsMouse ? 1.04 : 1.0)
+            : Theme.alpha(Theme.error, 0.55)
+        scale: ma.pressed ? 0.95 : (ma.containsMouse ? 1.03 : 1.0)
 
         Behavior on color {
-            ColorAnimation { duration: 150 }
+            ColorAnimation { duration: root.reducedMotion ? 0 : 150 }
         }
         Behavior on border.color {
-            ColorAnimation { duration: 150 }
+            ColorAnimation { duration: root.reducedMotion ? 0 : 150 }
         }
         Behavior on scale {
+            enabled: !root.reducedMotion
             Anim { type: Anim.Jiggle }
+        }
+
+        // Subtle top highlight matching Islands pills
+        Rectangle {
+            visible: Prefs.barIslands && !Prefs.barFull
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Math.max(8, pillBg.pillRad)
+            anchors.rightMargin: Math.max(8, pillBg.pillRad)
+            y: 1
+            height: 1
+            color: Qt.rgba(1, 1, 1, 0.10)
         }
 
         Row {
@@ -85,17 +103,17 @@ Item {
             anchors.centerIn: parent
             spacing: 6
 
-            // Pulsing recording dot (Lucid-style)
+            // Pulsing recording dot (respects reducedMotion & Game Mode)
             Rectangle {
                 id: pulseDot
                 anchors.verticalCenter: parent.verticalCenter
                 width: 8
                 height: 8
                 radius: 4
-                color: Theme.error
+                color: "#ff4d57"
 
                 SequentialAnimation on opacity {
-                    running: root.active && root.visible && !HyprService.activeFullscreen && !HardwareService.gameMode && !HyprService.screenLocked
+                    running: root.active && root.visible && !root.reducedMotion && !HyprService.activeFullscreen && !HyprService.screenLocked
                     loops: Animation.Infinite
                     onRunningChanged: {
                         if (!running)
@@ -120,18 +138,19 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "REC"
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fs(10)
+                font.pixelSize: Theme.fs(11)
                 font.weight: Font.Bold
-                color: Theme.error
+                color: "#ff5c66"
             }
 
             Text {
+                visible: HardwareService.recElapsed !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: HardwareService.recElapsed
                 font.family: Theme.fontMono
                 font.pixelSize: Theme.fs(12)
                 font.weight: Font.Bold
-                color: Theme.text
+                color: "#f5f6fa"
             }
         }
 

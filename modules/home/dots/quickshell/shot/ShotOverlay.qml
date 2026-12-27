@@ -24,6 +24,8 @@ Item {
 
     signal closeRequested()
     signal pinRequested(string filePath, string screenName, int px, int py, int pw, int ph)
+    signal exportCaptureRequested(string tmpPath, string finalDir, string finalPath, bool doCopy, bool doSave)
+    signal instantCaptureRequested(string monitorName, string finalDir, string finalPath, bool doCopy, bool doSave)
 
     readonly property var swatches: ["#f38ba8", "#f9e2af", "#a6e3a1", "#89dceb", Theme.accent.toString(), "#f5f5f5"]
 
@@ -111,23 +113,10 @@ Item {
     function _instantFullscreenNow() {
         const mon = HyprService.focusedMonitorName;
         const dir = Prefs.screenshotDir;
-        const cp = Prefs.screenshotCopy ? "1" : "0";
-        const sv = Prefs.screenshotSave ? "1" : "0";
+        const ts = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss");
+        const dst = dir + "/" + ts + ".png";
         SoundService.playScreenshot();
-        Quickshell.execDetached([
-            "sh", "-c",
-            "mon=\"$1\"; dir=\"$2\"; cp_f=\"$3\"; sv_f=\"$4\"; " +
-            "tmp=\"/tmp/arzon-shot-instant-$$.png\"; " +
-            "(if [ -n \"$mon\" ]; then grim -o \"$mon\" \"$tmp\"; else grim \"$tmp\"; fi) && " +
-            "dst=''; " +
-            "if [ \"$sv_f\" = '1' ]; then mkdir -p \"$dir\" && dst=\"$dir/$(date '+%Y-%m-%d_%H-%M-%S').png\" && cp -f \"$tmp\" \"$dst\"; fi; " +
-            "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -t image/png < \"$tmp\" || true; fi; " +
-            "msg=''; [ \"$cp_f\" = '1' ] && msg='Copied to clipboard'; " +
-            "[ -n \"$dst\" ] && msg=\"${msg:+${msg} · }$dst\"; " +
-            "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'Screenshot saved' \"$msg\" || true; " +
-            "rm -f \"$tmp\"",
-            "arzon-shot-instant", mon, dir, cp, sv
-        ]);
+        root.instantCaptureRequested(mon, dir, dst, Prefs.screenshotCopy, Prefs.screenshotSave);
     }
 
     Timer {
@@ -224,6 +213,33 @@ Item {
                 right: 0
             }
 
+            function restoreKeyFocus() {
+                if (win.visible && win.isActiveScreen && !win.textPromptOpen)
+                    shotKeyFocus.forceActiveFocus();
+            }
+
+            onVisibleChanged: {
+                if (win.visible && win.isActiveScreen)
+                    Qt.callLater(win.restoreKeyFocus);
+            }
+
+            onIsActiveScreenChanged: {
+                if (win.visible && win.isActiveScreen)
+                    Qt.callLater(win.restoreKeyFocus);
+            }
+
+            onToolChanged: {
+                if (win.tool !== "text" && win.textPromptOpen)
+                    win.commitText(annotTextInput.text);
+                if (!win.textPromptOpen)
+                    Qt.callLater(win.restoreKeyFocus);
+            }
+
+            onTextPromptOpenChanged: {
+                if (!win.textPromptOpen)
+                    Qt.callLater(win.restoreKeyFocus);
+            }
+
             function redactMarks() {
                 void win.redactRev;
                 const out = [];
@@ -308,19 +324,7 @@ Item {
                         return;
                     }
                     SoundService.playScreenshot();
-                    const copyFlag = doCopy ? "1" : "0";
-                    const saveFlag = doSave ? "1" : "0";
-                    Quickshell.execDetached([
-                        "sh", "-c",
-                        "tmp=\"$1\"; dir=\"$2\"; dst=\"$3\"; cp_f=\"$4\"; sv_f=\"$5\"; " +
-                        "if [ \"$sv_f\" = '1' ]; then mkdir -p \"$dir\" && cp -f \"$tmp\" \"$dst\"; fi; " +
-                        "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -t image/png < \"$tmp\"; fi; " +
-                        "msg=''; [ \"$cp_f\" = '1' ] && msg='Copied to clipboard'; " +
-                        "[ \"$sv_f\" = '1' ] && msg=\"${msg:+${msg} · }$dst\"; " +
-                        "command -v notify-send >/dev/null 2>&1 && notify-send -a Screenshot 'Screenshot ready' \"$msg\" || true; " +
-                        "rm -f \"$tmp\"",
-                        "arzon-shot-export", tmpOut, finalDir, finalOut, copyFlag, saveFlag
-                    ]);
+                    root.exportCaptureRequested(tmpOut, finalDir, finalOut, !!doCopy, !!doSave);
                     root.closeOverlay();
                 });
             }
@@ -558,6 +562,34 @@ Item {
                 sequence: "Return"
                 enabled: win.visible && win.isActiveScreen && win.hasSelection && !win.textPromptOpen && !win.colorPickerActive
                 onActivated: win.exportCapture(Prefs.screenshotCopy, Prefs.screenshotSave)
+            }
+
+            Shortcut {
+                sequence: "Ctrl+S"
+                enabled: win.visible && win.isActiveScreen && !win.colorPickerActive
+                onActivated: {
+                    if (win.textPromptOpen) {
+                        win.commitText(annotTextInput.text);
+                        Qt.callLater(function() {
+                            win.exportCapture(false, true);
+                        });
+                    } else {
+                        win.exportCapture(false, true);
+                    }
+                }
+            }
+
+            Shortcut {
+                sequence: "Ctrl+C"
+                enabled: win.visible && win.isActiveScreen && !win.colorPickerActive && !(win.textPromptOpen && annotTextInput.activeFocus)
+                onActivated: win.exportCapture(true, false)
+            }
+
+            // Dedicated keyboard focus anchor so shortcuts stay active immediately on open and after tool clicks
+            Item {
+                id: shotKeyFocus
+                anchors.fill: parent
+                focus: win.visible && win.isActiveScreen && !win.textPromptOpen
             }
 
             // Offscreen 48x48 rounded color swatch renderer for Color Picker notifications
@@ -1081,13 +1113,13 @@ Item {
                         anchors.centerIn: parent
                         spacing: 6
 
-                        Chip { icon: "󰆞"; active: win.tool === "select"; chipHeight: 28; padX: 8; onClicked: win.tool = "select" }
-                        Chip { icon: "󰁔"; active: win.tool === "arrow";  chipHeight: 28; padX: 8; onClicked: win.tool = "arrow" }
-                        Chip { icon: "󰄱"; active: win.tool === "rect";   chipHeight: 28; padX: 8; onClicked: win.tool = "rect" }
-                        Chip { icon: "󰝦"; active: win.tool === "circle"; chipHeight: 28; padX: 8; onClicked: win.tool = "circle" }
-                        Chip { icon: "󰏫"; active: win.tool === "pen";    chipHeight: 28; padX: 8; onClicked: win.tool = "pen" }
-                        Chip { icon: "󰊄"; active: win.tool === "text";   chipHeight: 28; padX: 8; onClicked: win.tool = "text" }
-                        Chip { icon: "󰘓"; label: "Redact"; active: win.tool === "redact"; chipHeight: 28; padX: 9; fontSize: 11; onClicked: win.tool = "redact" }
+                        Chip { icon: "󰆞"; active: win.tool === "select"; chipHeight: 28; padX: 8; onClicked: { win.tool = "select"; win.restoreKeyFocus(); } }
+                        Chip { icon: "󰁔"; active: win.tool === "arrow";  chipHeight: 28; padX: 8; onClicked: { win.tool = "arrow"; win.restoreKeyFocus(); } }
+                        Chip { icon: "󰄱"; active: win.tool === "rect";   chipHeight: 28; padX: 8; onClicked: { win.tool = "rect"; win.restoreKeyFocus(); } }
+                        Chip { icon: "󰝦"; active: win.tool === "circle"; chipHeight: 28; padX: 8; onClicked: { win.tool = "circle"; win.restoreKeyFocus(); } }
+                        Chip { icon: "󰏫"; active: win.tool === "pen";    chipHeight: 28; padX: 8; onClicked: { win.tool = "pen"; win.restoreKeyFocus(); } }
+                        Chip { icon: "󰊄"; active: win.tool === "text";   chipHeight: 28; padX: 8; onClicked: { win.tool = "text"; win.restoreKeyFocus(); } }
+                        Chip { icon: "󰘓"; label: "Redact"; active: win.tool === "redact"; chipHeight: 28; padX: 9; fontSize: 11; onClicked: { win.tool = "redact"; win.restoreKeyFocus(); } }
 
                         Rectangle { width: 1; height: 20; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderSoft }
 
@@ -1107,7 +1139,10 @@ Item {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.activeColor = modelData
+                                    onClicked: {
+                                        win.activeColor = modelData;
+                                        win.restoreKeyFocus();
+                                    }
                                 }
                             }
                         }
@@ -1118,11 +1153,14 @@ Item {
                             fontSize: 10
                             chipHeight: 26
                             padX: 7
-                            onClicked: win.strokeWidth = (win.strokeWidth === 2 ? 4 : (win.strokeWidth === 4 ? 6 : 2))
+                            onClicked: {
+                                win.strokeWidth = (win.strokeWidth === 2 ? 4 : (win.strokeWidth === 4 ? 6 : 2));
+                                win.restoreKeyFocus();
+                            }
                         }
 
-                        Chip { icon: "󰕌"; chipHeight: 28; padX: 8; onClicked: win.undoMark() }
-                        Chip { icon: "󰎟"; chipHeight: 28; padX: 8; onClicked: win.clearMarks() }
+                        Chip { icon: "󰕌"; chipHeight: 28; padX: 8; onClicked: { win.undoMark(); win.restoreKeyFocus(); } }
+                        Chip { icon: "󰎟"; chipHeight: 28; padX: 8; onClicked: { win.clearMarks(); win.restoreKeyFocus(); } }
                     }
                 }
 

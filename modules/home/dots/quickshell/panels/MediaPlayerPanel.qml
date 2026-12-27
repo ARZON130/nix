@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Effects
 import ".."
 import "../ui"
@@ -167,11 +168,34 @@ PopupSurface {
         MediaService.setPanelOpen("media-panel", root.open);
         if (root.open && MediaService.libraryItems.length === 0)
             MediaService.refreshLibrary();
+        if (root.open)
+            Qt.callLater(root.scrollToActivePlaylist);
     }
 
     onActiveTabChanged: {
         if (root.activeTab === "music" && MediaService.libraryItems.length === 0)
             MediaService.refreshLibrary();
+        if (root.activeTab === "music")
+            Qt.callLater(root.scrollToActivePlaylist);
+    }
+
+    function scrollToActivePlaylist() {
+        const list = MediaService.playlists || [];
+        let idx = -1;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id === MediaService.activePlaylistId) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx >= 0 && idx < playlistChips.count)
+            playlistChips.positionViewAtIndex(idx, ListView.Contain);
+    }
+
+    Connections {
+        target: MediaService
+        function onActivePlaylistIdChanged() { Qt.callLater(root.scrollToActivePlaylist); }
+        function onPlaylistsChanged() { Qt.callLater(root.scrollToActivePlaylist); }
     }
 
     function focusActiveTrack() {
@@ -186,46 +210,45 @@ PopupSurface {
         spacing: 10
 
         // Header + Layout switcher (Card / Vinyl / Mini) + Lyrics toggle + Player switcher
-        Item {
+        RowLayout {
             id: headerRow
             width: parent.width
             height: 28
+            spacing: 6
 
-            Row {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 7
+            Icon {
+                Layout.alignment: Qt.AlignVCenter
+                text: "󰎈"
+                size: 16
+                color: Theme.accent
+            }
 
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "󰎈"
-                    size: 16
-                    color: Theme.accent
-                }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: MediaService.hasPlayer ? MediaService.playerLabel : "My Music"
+                font.family: Theme.fontFamily
+                font.pixelSize: 14
+                font.weight: Font.Bold
+                color: Theme.text
+                elide: Text.ElideRight
+            }
 
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: MediaService.hasPlayer ? MediaService.playerLabel : "My Music"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                    color: Theme.text
-                }
-
-                Chip {
-                    visible: MediaService.playerCount > 1
-                    anchors.verticalCenter: parent.verticalCenter
-                    icon: "󰓡"
-                    chipHeight: 22
-                    padX: 6
-                    iconSize: 12
-                    onClicked: MediaService.nextPlayer()
-                }
+            Chip {
+                visible: MediaService.playerCount > 1
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredWidth: implicitWidth
+                icon: "󰓡"
+                chipHeight: 22
+                padX: 6
+                iconSize: 12
+                onClicked: MediaService.nextPlayer()
             }
 
             Row {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredWidth: implicitWidth
                 spacing: 4
 
                 Chip {
@@ -305,6 +328,7 @@ PopupSurface {
                         width: (root.activeTab === "player" && !root.showLyrics) ? 72 : 52
                         height: (root.activeTab === "player" && !root.showLyrics) ? 72 : 52
                         source: MediaService.art
+                        fallbackSource: MediaService.ytFallbackArt(MediaService.trackId)
                         crossfade: true
                         iconSize: (root.activeTab === "player" && !root.showLyrics) ? 26 : 18
                     }
@@ -337,10 +361,12 @@ PopupSurface {
                         Text {
                             id: cardArtistTxt
                             width: parent.width
-                            text: MediaService.artist !== "" ? MediaService.artist : (MediaService.hasPlayer ? MediaService.playerLabel : "Pick a track below")
+                            text: MediaService.buffering
+                                ? (MediaService.artist !== "" ? ("Loading… · " + MediaService.artist) : "Loading…")
+                                : (MediaService.artist !== "" ? MediaService.artist : (MediaService.hasPlayer ? MediaService.playerLabel : "Pick a track below"))
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fs(11)
-                            color: Theme.subtext
+                            color: MediaService.buffering ? Theme.accent : Theme.subtext
                             elide: Text.ElideRight
 
                             Behavior on text {
@@ -359,7 +385,25 @@ PopupSurface {
                             spacing: 6
 
                             Chip { icon: "󰒮"; chipHeight: 30; padX: 10; onClicked: MediaService.prev() }
-                            Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 30; padX: 14; onClicked: MediaService.playPause() }
+                            Chip {
+                                id: cardPlayBtn
+                                icon: MediaService.buffering ? "󰑐" : (MediaService.playing ? "󰏤" : "󰐊")
+                                active: MediaService.playing || MediaService.buffering
+                                chipHeight: 30
+                                padX: 14
+                                onClicked: MediaService.playPause()
+
+                                SequentialAnimation on opacity {
+                                    running: root.open && root.layoutMode === "card" && root.activeTab === "player" && !root.showLyrics && MediaService.buffering && !root.reducedMotion
+                                    loops: Animation.Infinite
+                                    NumberAnimation { to: 0.55; duration: 520; easing.type: Easing.InOutSine }
+                                    NumberAnimation { to: 1.0; duration: 520; easing.type: Easing.InOutSine }
+                                    onRunningChanged: {
+                                        if (!running)
+                                            cardPlayBtn.opacity = 1.0;
+                                    }
+                                }
+                            }
                             Chip { icon: "󰒭"; chipHeight: 30; padX: 10; onClicked: MediaService.next() }
                         }
                     }
@@ -370,7 +414,25 @@ PopupSurface {
                         spacing: 4
 
                         Chip { icon: "󰒮"; chipHeight: 28; padX: 7; onClicked: MediaService.prev() }
-                        Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 28; padX: 8; onClicked: MediaService.playPause() }
+                        Chip {
+                            id: cardCompactPlayBtn
+                            icon: MediaService.buffering ? "󰑐" : (MediaService.playing ? "󰏤" : "󰐊")
+                            active: MediaService.playing || MediaService.buffering
+                            chipHeight: 28
+                            padX: 8
+                            onClicked: MediaService.playPause()
+
+                            SequentialAnimation on opacity {
+                                running: root.open && root.layoutMode === "card" && (root.activeTab === "music" || root.showLyrics) && MediaService.buffering && !root.reducedMotion
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.55; duration: 520; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1.0; duration: 520; easing.type: Easing.InOutSine }
+                                onRunningChanged: {
+                                    if (!running)
+                                        cardCompactPlayBtn.opacity = 1.0;
+                                }
+                            }
+                        }
                         Chip { icon: "󰒭"; chipHeight: 28; padX: 7; onClicked: MediaService.next() }
                     }
                 }
@@ -456,6 +518,7 @@ PopupSurface {
                                 borderWidth: 1
                                 borderColor: Theme.alpha("#ffffff", 0.22)
                                 source: MediaService.art
+                                fallbackSource: MediaService.ytFallbackArt(MediaService.trackId)
                                 crossfade: true
                                 iconSize: vinylWrap.discSize >= 100 ? 20 : 14
                             }
@@ -480,11 +543,11 @@ PopupSurface {
                         spacing: 4
 
                         Text {
-                            text: MediaService.playing ? "SPINNING NOW" : "PAUSED"
+                            text: MediaService.buffering ? "LOADING…" : (MediaService.playing ? "SPINNING NOW" : "PAUSED")
                             font.family: Theme.fontSans
                             font.pixelSize: 10
                             font.weight: Font.Bold
-                            color: MediaService.playing ? Theme.accent : Theme.subtext
+                            color: (MediaService.buffering || MediaService.playing) ? Theme.accent : Theme.subtext
                         }
 
                         Text {
@@ -531,7 +594,25 @@ PopupSurface {
                             spacing: 6
 
                             Chip { icon: "󰒮"; chipHeight: 30; padX: 10; onClicked: MediaService.prev() }
-                            Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 30; padX: 14; onClicked: MediaService.playPause() }
+                            Chip {
+                                id: vinylPlayBtn
+                                icon: MediaService.buffering ? "󰑐" : (MediaService.playing ? "󰏤" : "󰐊")
+                                active: MediaService.playing || MediaService.buffering
+                                chipHeight: 30
+                                padX: 14
+                                onClicked: MediaService.playPause()
+
+                                SequentialAnimation on opacity {
+                                    running: root.open && root.isVinyl && MediaService.buffering && !root.reducedMotion
+                                    loops: Animation.Infinite
+                                    NumberAnimation { to: 0.55; duration: 520; easing.type: Easing.InOutSine }
+                                    NumberAnimation { to: 1.0; duration: 520; easing.type: Easing.InOutSine }
+                                    onRunningChanged: {
+                                        if (!running)
+                                            vinylPlayBtn.opacity = 1.0;
+                                    }
+                                }
+                            }
                             Chip { icon: "󰒭"; chipHeight: 30; padX: 10; onClicked: MediaService.next() }
                         }
                     }
@@ -549,6 +630,7 @@ PopupSurface {
                         height: 38
                         radius: 8
                         source: MediaService.art
+                        fallbackSource: MediaService.ytFallbackArt(MediaService.trackId)
                         crossfade: true
                         iconSize: 15
                     }
@@ -581,10 +663,12 @@ PopupSurface {
                         Text {
                             id: miniArtistTxt
                             width: parent.width
-                            text: MediaService.artist !== "" ? MediaService.artist : MediaService.playerLabel
+                            text: MediaService.buffering
+                                ? (MediaService.artist !== "" ? ("Loading… · " + MediaService.artist) : "Loading…")
+                                : (MediaService.artist !== "" ? MediaService.artist : MediaService.playerLabel)
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fs(10)
-                            color: Theme.subtext
+                            color: MediaService.buffering ? Theme.accent : Theme.subtext
                             elide: Text.ElideRight
 
                             Behavior on text {
@@ -603,7 +687,26 @@ PopupSurface {
                         spacing: 4
 
                         Chip { icon: "󰒮"; chipHeight: 26; padX: 6; iconSize: 12; onClicked: MediaService.prev() }
-                        Chip { icon: MediaService.playing ? "󰏤" : "󰐊"; active: MediaService.playing; chipHeight: 26; padX: 8; iconSize: 12; onClicked: MediaService.playPause() }
+                        Chip {
+                            id: miniPlayBtn
+                            icon: MediaService.buffering ? "󰑐" : (MediaService.playing ? "󰏤" : "󰐊")
+                            active: MediaService.playing || MediaService.buffering
+                            chipHeight: 26
+                            padX: 8
+                            iconSize: 12
+                            onClicked: MediaService.playPause()
+
+                            SequentialAnimation on opacity {
+                                running: root.open && root.isMini && MediaService.buffering && !root.reducedMotion
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.55; duration: 520; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1.0; duration: 520; easing.type: Easing.InOutSine }
+                                onRunningChanged: {
+                                    if (!running)
+                                        miniPlayBtn.opacity = 1.0;
+                                }
+                            }
+                        }
                         Chip { icon: "󰒭"; chipHeight: 26; padX: 6; iconSize: 12; onClicked: MediaService.next() }
                     }
                 }
@@ -950,15 +1053,19 @@ PopupSurface {
             }
         }
 
-        // === MY MUSIC TAB (YouTube Search + Full Native ListView) ===
+        // === MY MUSIC TAB (YouTube Search + Multi-Playlist Selector + Full Native ListView) ===
         Column {
+            id: musicTabCol
+            property bool addPlaylistOpen: false
+
             visible: root.activeTab === "music" && !root.showLyrics
             width: parent.width
             height: Math.max(200, Math.round(root.panelHeight - 28 - headerRow.height - tabsRow.height - nowCard.implicitHeight - 30))
-            spacing: 8
+            spacing: 7
 
             // YouTube Search bar
             Row {
+                id: ytSearchRow
                 width: parent.width
                 spacing: 6
 
@@ -1015,10 +1122,236 @@ PopupSurface {
                 }
             }
 
-            // Action row + local filter
+            // Multi-Playlist Selector Strip (scrollable chips + Discover + Add URL/ID)
+            Item {
+                id: playlistStrip
+                width: parent.width
+                height: 26
+
+                ListView {
+                    id: playlistChips
+                    anchors.left: parent.left
+                    anchors.right: plToolsRow.left
+                    anchors.rightMargin: 10
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    orientation: ListView.Horizontal
+                    spacing: 6
+                    rightMargin: 4
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: MediaService.playlists
+
+                    Component.onCompleted: Qt.callLater(root.scrollToActivePlaylist)
+
+                    delegate: Rectangle {
+                        id: plChip
+                        required property var modelData
+                        readonly property bool isCurrent: modelData.id === MediaService.activePlaylistId
+                        readonly property bool removable: !!modelData.manual && !modelData.builtin
+                        readonly property string countSuffix: (modelData.count || 0) > 0 ? (" (" + modelData.count + ")") : ""
+
+                        height: 26
+                        implicitWidth: Math.round(plChipRow.implicitWidth) + 18
+                        width: implicitWidth
+                        radius: Theme.radiusPill
+                        color: plChip.isCurrent
+                            ? Theme.accent
+                            : (plChipMa.containsMouse ? Theme.bgHover : Theme.alpha(Theme.surfaceHighest, 0.55))
+                        border.width: 1
+                        border.color: plChip.isCurrent
+                            ? Theme.accent
+                            : (plChipMa.containsMouse ? Theme.accentBorder : Theme.borderSoft)
+
+                        Row {
+                            id: plChipRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (plChip.modelData.title || plChip.modelData.id) + plChip.countSuffix
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                font.weight: plChip.isCurrent ? Font.Bold : Font.Medium
+                                color: plChip.isCurrent ? Theme.fgAccent : Theme.text
+                                elide: Text.ElideRight
+                                width: Math.min(Math.ceil(implicitWidth), 210)
+                            }
+
+                            Icon {
+                                visible: plChip.removable && (plChip.isCurrent || plChipMa.containsMouse || plRmMa.containsMouse)
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "󰅖"
+                                size: 11
+                                color: plRmMa.containsMouse
+                                    ? Theme.error
+                                    : (plChip.isCurrent ? Theme.fgAccent : Theme.subtext)
+                                z: 3
+
+                                MouseArea {
+                                    id: plRmMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: MediaService.removePlaylist(plChip.modelData.id)
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: plChipMa
+                            anchors.fill: parent
+                            anchors.rightMargin: plChip.removable ? 18 : 0
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: (mouse) => {
+                                if (mouse.button === Qt.RightButton && plChip.removable)
+                                    MediaService.removePlaylist(plChip.modelData.id);
+                                else
+                                    MediaService.selectPlaylist(plChip.modelData.id);
+                            }
+                        }
+                    }
+                }
+
+                // Soft horizontal edge fades when playlists extend past left/right clip bounds (zero idle CPU, click-through)
+                Rectangle {
+                    id: plFadeLeft
+                    anchors.left: playlistChips.left
+                    anchors.top: playlistChips.top
+                    anchors.bottom: playlistChips.bottom
+                    width: 24
+                    z: 5
+                    enabled: false
+                    visible: playlistChips.contentX > 2
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Theme.alpha(Theme.bgSolid, 0.96) }
+                        GradientStop { position: 0.55; color: Theme.alpha(Theme.bgSolid, 0.65) }
+                        GradientStop { position: 1.0; color: Theme.alpha(Theme.bgSolid, 0.0) }
+                    }
+                }
+
+                Rectangle {
+                    id: plFadeRight
+                    anchors.right: playlistChips.right
+                    anchors.top: playlistChips.top
+                    anchors.bottom: playlistChips.bottom
+                    width: 24
+                    z: 5
+                    enabled: false
+                    visible: (playlistChips.contentX + playlistChips.width) < (playlistChips.contentWidth - 2)
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Theme.alpha(Theme.bgSolid, 0.0) }
+                        GradientStop { position: 0.45; color: Theme.alpha(Theme.bgSolid, 0.65) }
+                        GradientStop { position: 1.0; color: Theme.alpha(Theme.bgSolid, 0.96) }
+                    }
+                }
+
+                Row {
+                    id: plToolsRow
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    Chip {
+                        icon: "󰇧"
+                        chipHeight: 26
+                        padX: 7
+                        iconSize: 12
+                        onClicked: MediaService.discoverPlaylists()
+                    }
+
+                    Chip {
+                        icon: musicTabCol.addPlaylistOpen ? "󰅖" : "󰐕"
+                        active: musicTabCol.addPlaylistOpen
+                        chipHeight: 26
+                        padX: 7
+                        iconSize: 12
+                        onClicked: {
+                            musicTabCol.addPlaylistOpen = !musicTabCol.addPlaylistOpen;
+                            if (musicTabCol.addPlaylistOpen)
+                                Qt.callLater(() => addPlInput.forceActiveFocus());
+                        }
+                    }
+                }
+            }
+
+            // Inline manual Add Playlist URL/ID bar (toggled by "+")
             Row {
+                id: addPlRow
+                visible: musicTabCol.addPlaylistOpen
                 width: parent.width
                 spacing: 6
+
+                Rectangle {
+                    width: parent.width - 66
+                    height: 28
+                    radius: Theme.radiusPill
+                    color: Theme.alpha(Theme.surfaceLow, 0.90)
+                    border.width: 1
+                    border.color: addPlInput.activeFocus ? Theme.accent : Theme.borderSoft
+
+                    TextInput {
+                        id: addPlInput
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: Text.AlignVCenter
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        color: Theme.text
+                        selectionColor: Theme.accent
+                        selectedTextColor: Theme.fgAccent
+                        clip: true
+                        onAccepted: {
+                            const val = addPlInput.text.trim();
+                            if (val !== "") {
+                                MediaService.addPlaylist(val);
+                                addPlInput.text = "";
+                                musicTabCol.addPlaylistOpen = false;
+                            }
+                        }
+
+                        Text {
+                            visible: addPlInput.text === ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Paste playlist URL or ID (PL..., VL..., RDCLAK...)"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            color: Theme.subtext
+                            elide: Text.ElideRight
+                            width: parent.width
+                        }
+                    }
+                }
+
+                Chip {
+                    icon: "󰐕"
+                    label: "Add"
+                    active: true
+                    chipHeight: 28
+                    padX: 9
+                    fontSize: 11
+                    onClicked: {
+                        const val = addPlInput.text.trim();
+                        if (val !== "") {
+                            MediaService.addPlaylist(val);
+                            addPlInput.text = "";
+                            musicTabCol.addPlaylistOpen = false;
+                        }
+                    }
+                }
+            }
+
+            // Action row + Recap Sync (YT History) toggle
+            Row {
+                id: musicActionRow
+                width: parent.width
+                spacing: 5
 
                 Chip {
                     icon: "󰐊"
@@ -1041,16 +1374,34 @@ PopupSurface {
 
                 Chip {
                     icon: "󰑐"
-                    label: "Sync"
+                    label: MediaService.syncing ? "Syncing" : "Sync"
+                    active: MediaService.syncing
+                    enabled: !MediaService.syncing
                     chipHeight: 26
                     padX: 8
                     fontSize: 11
-                    onClicked: MediaService.syncLiked()
+                    onClicked: MediaService.syncCurrentPlaylist()
                 }
 
-                // Inline filter input
+                Chip {
+                    icon: "󰋚"
+                    label: "YT History"
+                    active: Prefs.musicRecapSync
+                    chipHeight: 26
+                    padX: 8
+                    fontSize: 11
+                    onClicked: Prefs.set("musicRecapSync", !Prefs.musicRecapSync)
+                }
+            }
+
+            // Inline local filter + subtle sync/history status
+            Row {
+                id: filterRow
+                width: parent.width
+                spacing: 6
+
                 Rectangle {
-                    width: Math.max(80, parent.width - 244)
+                    width: (MediaService.currentTrackScrobbled || MediaService.scrobbling) ? (parent.width - historyBadge.width - 6) : parent.width
                     height: 26
                     radius: Theme.radiusPill
                     color: Theme.alpha(Theme.surfaceLow, 0.90)
@@ -1060,8 +1411,8 @@ PopupSurface {
                     TextInput {
                         id: filterInput
                         anchors.fill: parent
-                        anchors.leftMargin: 9
-                        anchors.rightMargin: 9
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
                         verticalAlignment: Text.AlignVCenter
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -1075,10 +1426,102 @@ PopupSurface {
                         Text {
                             visible: filterInput.text === ""
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Filter (" + MediaService.libraryCount + ")..."
+                            text: MediaService.busy && MediaService.statusMsg !== ""
+                                ? MediaService.statusMsg
+                                : ("Filter " + (MediaService.activePlaylist ? MediaService.activePlaylist.title : "Library") + " (" + MediaService.libraryCount + ")...")
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
-                            color: Theme.subtext
+                            color: MediaService.busy ? Theme.accent : Theme.subtext
+                            elide: Text.ElideRight
+                            width: parent.width
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: historyBadge
+                    visible: MediaService.currentTrackScrobbled || MediaService.scrobbling
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 26
+                    width: Math.round(historyBadgeRow.implicitWidth) + 14
+                    radius: Theme.radiusPill
+                    color: MediaService.currentTrackScrobbled
+                        ? Theme.alpha(Theme.success, 0.16)
+                        : Theme.accentTint
+                    border.width: 1
+                    border.color: MediaService.currentTrackScrobbled ? Theme.success : Theme.accentBorder
+
+                    Row {
+                        id: historyBadgeRow
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: MediaService.currentTrackScrobbled ? "󰄬" : "󰑐"
+                            size: 11
+                            color: MediaService.currentTrackScrobbled ? Theme.success : Theme.accent
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: MediaService.currentTrackScrobbled ? "Logged" : "Logging"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: MediaService.currentTrackScrobbled ? Theme.success : Theme.accent
+                        }
+                    }
+                }
+            }
+
+            // Compact error banner when Sync / Discover / Search fails (replaces infinite spinner)
+            Rectangle {
+                id: errorBanner
+                visible: MediaService.errorMsg !== ""
+                width: parent.width
+                height: 28
+                radius: Theme.radiusSm
+                color: Theme.alpha(Theme.error, 0.16)
+                border.width: 1
+                border.color: Theme.alpha(Theme.error, 0.55)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 9
+                    anchors.rightMargin: 6
+                    spacing: 6
+
+                    Icon {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: "󰀨"
+                        size: 13
+                        color: Theme.error
+                    }
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: MediaService.errorMsg
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: Theme.text
+                        elide: Text.ElideRight
+                    }
+
+                    Icon {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: "󰅖"
+                        size: 12
+                        color: Theme.subtext
+
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: MediaService.clearError()
                         }
                     }
                 }
@@ -1150,7 +1593,11 @@ PopupSurface {
                                     width: 26
                                     height: 26
                                     radius: 5
+                                    cacheImage: false
+                                    maxSourceWidth: 64
+                                    maxSourceHeight: 64
                                     source: MediaService.artUri(modelData.art || "")
+                                    fallbackSource: modelData.fallback_art || MediaService.ytFallbackArt(modelData.id)
                                     iconSize: 11
                                 }
 
@@ -1212,7 +1659,7 @@ PopupSurface {
                 }
             }
 
-            // Pinned active track bar with ◎ focus button (centers ListView on playing track)
+            // Pinned active track bar with ◎ focus button (symmetrical right-aligned RowLayout)
             Rectangle {
                 id: activeBar
                 visible: MediaService.activeIndexInFiltered() >= 0
@@ -1223,32 +1670,35 @@ PopupSurface {
                 border.width: 1
                 border.color: Theme.accentBorder
 
-                Row {
+                RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 9
-                    anchors.rightMargin: 6
-                    spacing: 6
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 5
+                    spacing: 7
 
                     Icon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "󰎈"
+                        Layout.alignment: Qt.AlignVCenter
+                        text: MediaService.buffering ? "󰑐" : "󰎈"
                         size: 12
                         color: Theme.accent
                     }
 
                     Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 78
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: (MediaService.activeIndexInFiltered() + 1) + "/" + MediaService.filteredLibrary.length + " · " + (MediaService.activeTrack ? MediaService.activeTrack.title : MediaService.title)
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                         color: Theme.text
                         elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
 
                     Chip {
-                        anchors.verticalCenter: parent.verticalCenter
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: implicitWidth
                         label: "◎"
                         fontSize: 12
                         active: true
@@ -1259,14 +1709,23 @@ PopupSurface {
                 }
             }
 
-            // FULL NATIVE QML LISTVIEW (all 150+ tracks, NEVER resets scroll when clicking a track!)
+            // FULL NATIVE QML LISTVIEW (up to 2000 tracks, lean cacheBuffer, NEVER resets scroll on click)
             ListView {
                 id: libraryList
                 property real savedScrollY: 0
                 width: parent.width
-                height: Math.max(120, parent.height - (searchCard.visible ? searchCard.height + 8 : 0) - (activeBar.visible ? 38 : 0) - 72)
+                height: Math.max(100, parent.height
+                    - ytSearchRow.height - 7
+                    - playlistStrip.height - 7
+                    - (addPlRow.visible ? addPlRow.height + 7 : 0)
+                    - musicActionRow.height - 7
+                    - filterRow.height - 7
+                    - (errorBanner.visible ? errorBanner.height + 7 : 0)
+                    - (searchCard.visible ? searchCard.height + 7 : 0)
+                    - (activeBar.visible ? activeBar.height + 7 : 0))
                 clip: true
                 spacing: 3
+                cacheBuffer: 240
                 boundsBehavior: Flickable.StopAtBounds
                 model: MediaService.filteredLibrary
 
@@ -1323,7 +1782,11 @@ PopupSurface {
                             width: 28
                             height: 28
                             radius: 5
+                            cacheImage: false
+                            maxSourceWidth: 64
+                            maxSourceHeight: 64
                             source: MediaService.artUri(modelData.art || "")
+                            fallbackSource: modelData.fallback_art || MediaService.ytFallbackArt(modelData.id)
                             iconSize: 11
                         }
 

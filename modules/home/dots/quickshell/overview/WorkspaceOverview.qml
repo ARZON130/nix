@@ -22,6 +22,7 @@ PanelWindow {
 
     property bool _shown: false
     property bool _revealed: false
+    readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
 
     // Hovered window full identity for crisp status readout
     property string hoveredApp: ""
@@ -158,10 +159,16 @@ PanelWindow {
 
     anchors {
         top: true
+        bottom: true
+        left: true
+        right: true
     }
 
     margins {
-        top: Prefs.barBottom ? 18 : (Prefs.barHeight + Prefs.effectiveTopMargin + 12)
+        top: 0
+        bottom: 0
+        left: 0
+        right: 0
     }
 
     readonly property var targetScreenObj: {
@@ -177,12 +184,12 @@ PanelWindow {
         ? Math.round(root.targetScreenObj.width) : 1920
     readonly property int screenH: (root.targetScreenObj && root.targetScreenObj.height > 0)
         ? Math.round(root.targetScreenObj.height) : 1080
-    readonly property int frameW: Math.min(1140, Math.max(760, root.screenW - 36))
+    readonly property int frameW: Math.min(1160, Math.max(760, root.screenW - 64))
     readonly property int cardW: Math.floor((root.frameW - 32 - 40) / 5)
-    readonly property int previewW: Math.max(80, root.cardW - 12)
-    readonly property int previewH: Math.max(72, Math.round(root.previewW * root.screenH / Math.max(1, root.screenW)))
+    readonly property int previewW: Math.max(88, root.cardW - 12)
+    readonly property int previewH: Math.max(80, Math.min(132, Math.round(root.previewW * root.screenH / Math.max(1, root.screenW))))
     readonly property int cardH: 28 + root.previewH + 6
-    readonly property int frameH: 16 + 30 + 12 + (root.cardH * 2 + 10) + 12 + 118 + 16
+    readonly property int frameH: Math.min(root.screenH - 64, 16 + 30 + 12 + (root.cardH * 2 + 10) + 12 + 118 + 16)
 
     Binding {
         target: root
@@ -190,9 +197,6 @@ PanelWindow {
         value: root.targetScreenObj
         when: root.targetScreenObj !== null
     }
-
-    implicitWidth: root.frameW + 24
-    implicitHeight: root.frameH + 24
 
     HyprlandFocusGrab {
         active: root.open && root._shown
@@ -384,28 +388,126 @@ PanelWindow {
         }
     }
 
+    // Compute clean, non-overlapping miniature rectangles for a workspace's windows.
+    // Preserves real proportional Hyprland geometry whenever windows do not bury each other,
+    // and automatically upgrades stacked/floating/overlapping windows into a clean tiled mini-grid.
+    function layoutWindowsFor(wins, areaW, areaH) {
+        const list = Array.isArray(wins) ? wins : [];
+        const n = list.length;
+        const wTotal = Math.max(40, Math.round(areaW));
+        const hTotal = Math.max(32, Math.round(areaH));
+        if (n === 0)
+            return [];
+
+        const gap = 3;
+        const prop = [];
+        for (let i = 0; i < n; i++) {
+            const m = list[i];
+            const mb = root.monitorBoundsFor(m && typeof m.monitor === "number" ? m.monitor : 0);
+            const rx = (m && Array.isArray(m.at) && m.at.length >= 2)
+                ? Math.max(0.0, Math.min(0.95, (m.at[0] - mb.x) / mb.w)) : 0.0;
+            const ry = (m && Array.isArray(m.at) && m.at.length >= 2)
+                ? Math.max(0.0, Math.min(0.95, (m.at[1] - mb.y) / mb.h)) : 0.0;
+            const rw = (m && Array.isArray(m.size) && m.size.length >= 2 && m.size[0] > 0)
+                ? Math.max(0.14, Math.min(1.0, m.size[0] / mb.w)) : 1.0;
+            const rh = (m && Array.isArray(m.size) && m.size.length >= 2 && m.size[1] > 0)
+                ? Math.max(0.18, Math.min(1.0, m.size[1] / mb.h)) : 1.0;
+
+            const cw = Math.max(30, Math.min(wTotal - gap * 2, Math.round(rw * wTotal) - gap * 2));
+            const ch = Math.max(24, Math.min(hTotal - gap * 2, Math.round(rh * hTotal) - gap * 2));
+            const cx = Math.max(gap, Math.min(Math.max(gap, wTotal - cw - gap), Math.round(rx * wTotal) + gap));
+            const cy = Math.max(gap, Math.min(Math.max(gap, hTotal - ch - gap), Math.round(ry * hTotal) + gap));
+            prop.push({ x: cx, y: cy, w: cw, h: ch });
+        }
+
+        if (n === 1)
+            return prop;
+
+        let hasOverlap = false;
+        for (let a = 0; a < n && !hasOverlap; a++) {
+            for (let b = a + 1; b < n; b++) {
+                const A = prop[a];
+                const B = prop[b];
+                const ix = Math.max(0, Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x));
+                const iy = Math.max(0, Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y));
+                const inter = ix * iy;
+                const minArea = Math.max(1, Math.min(A.w * A.h, B.w * B.h));
+                if (inter / minArea > 0.22) {
+                    hasOverlap = true;
+                    break;
+                }
+            }
+        }
+
+        if (!hasOverlap)
+            return prop;
+
+        // Clean non-overlapping grid fallback when stacked / monocle / floating windows overlap
+        const cols = n <= 2 ? 2 : (n <= 4 ? 2 : 3);
+        const rows = Math.ceil(n / cols);
+        const g = 4;
+        const out = [];
+        for (let idx = 0; idx < n; idx++) {
+            const r = Math.floor(idx / cols);
+            const c = idx % cols;
+            const rowCount = (r === rows - 1) ? (n - r * cols) : cols;
+            const cellW = Math.max(28, Math.floor((wTotal - g * (rowCount + 1)) / Math.max(1, rowCount)));
+            const cellH = Math.max(24, Math.floor((hTotal - g * (rows + 1)) / Math.max(1, rows)));
+            out.push({
+                x: g + c * (cellW + g),
+                y: g + r * (cellH + g),
+                w: cellW,
+                h: cellH
+            });
+        }
+        return out;
+    }
+
+    // Soft dimmed backdrop scrim behind the centered Overview panel
+    Rectangle {
+        id: backdropScrim
+        anchors.fill: parent
+        color: Theme.alpha(Theme.scrim, root._revealed ? 0.56 : 0.0)
+        z: 0
+
+        Behavior on color {
+            enabled: !root.reducedMotion
+            ColorAnimation { duration: root._revealed ? Theme.durFastEffects : Theme.animExit; easing.type: Easing.OutCubic }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: root.open && !root.draggingWin
+            onClicked: root.closeRequested()
+        }
+    }
+
     Rectangle {
         id: overviewFrame
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root._revealed ? 6 : -14
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2) + (root._revealed ? 0 : 12)
         width: root.frameW
         height: root.frameH
-        radius: Theme.radius + 6
-        color: Theme.bg
+        radius: Theme.radius + 8
+        color: Theme.alpha(Theme.mix(Theme.surfaceContainer, Theme.surfaceLow, 0.22), 0.95)
         border.width: 1
         border.color: Theme.pillBorder
         clip: true
         opacity: root._revealed ? 1.0 : 0.0
-        scale: root._revealed ? 1.0 : 0.94
-        transformOrigin: Item.Top
+        scale: root._revealed ? 1.0 : 0.95
+        transformOrigin: Item.Center
+        z: 1
 
         Behavior on y {
+            enabled: !root.reducedMotion
             Anim { type: root._revealed ? Anim.SpatialSpring : Anim.FastEffects; duration: root._revealed ? Theme.durSpatialSpring : Theme.animExit }
         }
         Behavior on opacity {
+            enabled: !root.reducedMotion
             Anim { type: Anim.FastEffects; duration: root._revealed ? Theme.durFastEffects : Theme.animExit }
         }
         Behavior on scale {
+            enabled: !root.reducedMotion
             Anim { type: root._revealed ? Anim.PopIn : Anim.FastEffects; duration: root._revealed ? Theme.durPopIn : Theme.animExit }
         }
 
@@ -589,7 +691,7 @@ PanelWindow {
                             color: wsCard.isDropTarget ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.subtext, 0.22)
                         }
 
-                        // Proportional monitor canvas (strict 2px inset between adjacent tiled windows)
+                        // Proportional monitor canvas with automatic non-overlapping fallback for stacked/floating windows
                         Item {
                             id: previewArea
                             visible: wsCard.wins.length > 0
@@ -599,6 +701,8 @@ PanelWindow {
                             anchors.rightMargin: 6
                             anchors.bottomMargin: 6
                             z: 5
+
+                            readonly property var tileLayouts: root.layoutWindowsFor(wsCard.wins, width, height)
 
                             Repeater {
                                 model: wsCard.wins
@@ -618,32 +722,20 @@ PanelWindow {
                                     readonly property bool isFocusedWin: normAddr !== "" && normAddr === HyprService.activeAddress
                                     readonly property bool isBeingDragged: root.draggingWin && normAddr !== "" && normAddr === HyprService.normalizeAddress(root.dragAddr)
                                     readonly property bool isHoveredWin: !root.draggingWin && winMa.containsMouse
+                                    readonly property var tileRect: (previewArea.tileLayouts && previewArea.tileLayouts[index])
+                                        ? previewArea.tileLayouts[index]
+                                        : ({ x: 3, y: 3, w: Math.max(28, Math.round(previewArea.width) - 6), h: Math.max(24, Math.round(previewArea.height) - 6) })
 
-                                    readonly property var monBounds: root.monitorBoundsFor(modelData && typeof modelData.monitor === "number" ? modelData.monitor : 0)
-                                    readonly property real rawX: (modelData && Array.isArray(modelData.at) && modelData.at.length >= 2)
-                                        ? Math.max(0, Math.min(0.95, (modelData.at[0] - monBounds.x) / monBounds.w)) : 0.0
-                                    readonly property real rawY: (modelData && Array.isArray(modelData.at) && modelData.at.length >= 2)
-                                        ? Math.max(0, Math.min(0.95, (modelData.at[1] - monBounds.y) / monBounds.h)) : 0.0
-                                    readonly property real rawW: (modelData && Array.isArray(modelData.size) && modelData.size.length >= 2 && modelData.size[0] > 0)
-                                        ? Math.max(0.08, Math.min(1.0, modelData.size[0] / monBounds.w)) : 1.0
-                                    readonly property real rawH: (modelData && Array.isArray(modelData.size) && modelData.size.length >= 2 && modelData.size[1] > 0)
-                                        ? Math.max(0.08, Math.min(1.0, modelData.size[1] / monBounds.h)) : 1.0
+                                    x: tileRect.x
+                                    y: tileRect.y
+                                    width: tileRect.w
+                                    height: tileRect.h
+                                    z: isHoveredWin ? 20 : (isFocusedWin ? 12 : (isFloating ? 8 + index : index + 1))
 
-                                    // 2px inset on every side guarantees adjacent tiled windows never overlap hitboxes
-                                    readonly property int insetPx: 2
-                                    readonly property int calcW: Math.max(26, Math.min(previewArea.width - insetPx * 2, Math.round(rawW * previewArea.width) - insetPx * 2))
-                                    readonly property int calcH: Math.max(22, Math.min(previewArea.height - insetPx * 2, Math.round(rawH * previewArea.height) - insetPx * 2))
-
-                                    x: Math.max(insetPx, Math.min(Math.max(insetPx, previewArea.width - calcW - insetPx), Math.round(rawX * previewArea.width) + insetPx))
-                                    y: Math.max(insetPx, Math.min(Math.max(insetPx, previewArea.height - calcH - insetPx), Math.round(rawY * previewArea.height) + insetPx))
-                                    width: calcW
-                                    height: calcH
-                                    z: isFloating ? (24 + index) : (isHoveredWin ? 18 : (isFocusedWin ? 10 : index + 1))
-
-                                    radius: 6
+                                    radius: 7
                                     color: isFocusedWin
-                                        ? Theme.alpha(Theme.primaryContainer, 0.56)
-                                        : Theme.surfaceLow
+                                        ? Theme.alpha(Theme.primaryContainer, 0.62)
+                                        : Theme.alpha(Theme.surfaceHigh, 0.92)
                                     border.width: (isHoveredWin || isFocusedWin) ? 2 : 1
                                     border.color: isHoveredWin ? Theme.accent : (isFocusedWin ? Theme.accentBorder : Theme.borderSoft)
                                     opacity: isBeingDragged ? 0.35 : 1.0
@@ -722,8 +814,8 @@ PanelWindow {
                                         readonly property bool fitByWidth: (availW / Math.max(1, availH)) <= winAspect
                                         width: Math.max(16, fitByWidth ? availW : Math.round(availH * winAspect))
                                         height: Math.max(16, fitByWidth ? Math.round(availW / Math.max(0.05, winAspect)) : availH)
-                                        constraintSize.width: width
-                                        constraintSize.height: height
+                                        constraintSize.width: availW
+                                        constraintSize.height: availH
                                         captureSource: (root.open && winTile.wlHandle) ? winTile.wlHandle : null
                                         live: root.open && !HardwareService.gameMode
                                         visible: root.open && winTile.wlHandle !== null
@@ -1002,8 +1094,8 @@ PanelWindow {
                                     readonly property bool fitByWidth: (availW / Math.max(1, availH)) <= spAspect
                                     width: Math.max(16, fitByWidth ? availW : Math.round(availH * spAspect))
                                     height: Math.max(16, fitByWidth ? Math.round(availW / Math.max(0.05, spAspect)) : availH)
-                                    constraintSize.width: width
-                                    constraintSize.height: height
+                                    constraintSize.width: availW
+                                    constraintSize.height: availH
                                     captureSource: (root.open && spCard.spWlHandle) ? spCard.spWlHandle : null
                                     live: root.open && !HardwareService.gameMode
                                     visible: root.open && spCard.spWlHandle !== null
@@ -1152,8 +1244,8 @@ PanelWindow {
                     readonly property bool fitByWidth: (availW / Math.max(1, availH)) <= ghostAspect
                     width: Math.max(16, fitByWidth ? availW : Math.round(availH * ghostAspect))
                     height: Math.max(16, fitByWidth ? Math.round(availW / Math.max(0.05, ghostAspect)) : availH)
-                    constraintSize.width: width
-                    constraintSize.height: height
+                    constraintSize.width: availW
+                    constraintSize.height: availH
                     captureSource: (root.draggingWin && root.dragWlHandle) ? root.dragWlHandle : null
                     live: false
                     visible: root.draggingWin && root.dragWlHandle !== null

@@ -188,7 +188,7 @@ Singleton {
             if (clean !== "")
                 return clean;
         }
-        return root.masterDesc || "Audio Output";
+        return root._cleanDeviceLabel(root.masterDesc, "", false) || "Audio Output";
     }
 
     readonly property string activeOutputIcon: root._outputIconFor(root.defaultSink, root.activeOutputName)

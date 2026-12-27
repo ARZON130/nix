@@ -5,8 +5,8 @@ import Quickshell
 import Quickshell.Io
 import ".."
 
-// Media player & My Music (mpv + yt-dlp library) singleton.
-// Uses scripts/media-ctl.sh and exposes full 150+ track library for native QML ListView.
+// Media player & My Music (mpv + yt-dlp multi-playlist library + YouTube History scrobble) singleton.
+// Uses scripts/media-ctl.sh and exposes full multi-playlist library (up to 2000 tracks) for native QML ListView.
 Singleton {
     id: root
 
@@ -50,10 +50,18 @@ Singleton {
     readonly property bool playerBoostEnabled: AudioService.isAppBoosted(root.playerBoostKey, root.volumePct)
     readonly property int playerMaxPct: root.playerBoostEnabled ? 150 : 100
 
-    // Library & search state (populated by media-ctl.sh get)
-    property bool busy: false
+    // Library, playlists & search state (populated by libraryProc via media-ctl.sh library-json)
+    property bool syncing: false
+    property bool discovering: false
+    property bool searching: false
+    property bool _externalBusy: false
+    readonly property bool busy: root.syncing || root.discovering || root.searching || root._externalBusy
     property bool shuffleOn: false
     property string statusMsg: ""
+    property string errorMsg: ""
+    property bool buffering: false
+    property int playbackErrors: 0
+    property var _pendingTrack: null
     property string syncedAt: ""
     property int libraryCount: 0
     property int favoritesCount: 0
@@ -61,8 +69,69 @@ Singleton {
     property int activePos: -1
     property var libraryItems: []
     property string _libraryFingerprint: ""
+    property bool _pendingLibraryRefresh: false
     property var searchResults: []
     property string filterText: ""
+    property string _syncOut: ""
+    property string _syncErr: ""
+    property string _discoverOut: ""
+    property string _discoverErr: ""
+    property string _searchOut: ""
+    property string _selectOut: ""
+    property var playlists: [{ id: "LM", title: "Liked Music", count: 0, synced_at: "", manual: false, builtin: true }]
+    property string activePlaylistId: "LM"
+    readonly property var activePlaylist: {
+        const list = root.playlists || [];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id === root.activePlaylistId)
+                return list[i];
+        }
+        return list.length > 0 ? list[0] : { id: "LM", title: "Liked Music", count: root.libraryCount, synced_at: root.syncedAt, manual: false, builtin: true };
+    }
+
+    function formatPlayerLabel(rawName) {
+        const raw = String(rawName || "").trim();
+        if (!raw)
+            return "My Music";
+        const p = raw.toLowerCase();
+        if (p.indexOf("mpv") !== -1) return "My Music";
+        if (p.indexOf("kdeconnect") !== -1) return "KDE Connect";
+        if (p.indexOf("firefox") !== -1) return "Firefox";
+        if (p.indexOf("spotify") !== -1) return "Spotify";
+        if (p.indexOf("brave") !== -1) return "Brave";
+        if (p.indexOf("chromium") !== -1) return "Chromium";
+        if (p.indexOf("chrome") !== -1) return "Chrome";
+        if (p.indexOf("vlc") !== -1) return "VLC";
+        if (p.indexOf("vesktop") !== -1) return "Vesktop";
+        if (p.indexOf("discord") !== -1) return "Discord";
+        if (p.indexOf("plasma-browser-integration") !== -1) return "Browser";
+        let clean = raw
+            .replace(/^org\.mpris\.MediaPlayer2\./i, "")
+            .replace(/\.instance\d+$/i, "")
+            .replace(/\.mpris_[A-Za-z0-9_-]+$/i, "")
+            .replace(/_[0-9a-f]{8,}$/i, "");
+        const segs = clean.split(/[._-]+/).filter((s) => s.length > 0);
+        if (segs.length === 0)
+            return "Player";
+        const first = segs[0];
+        return first.charAt(0).toUpperCase() + first.slice(1);
+    }
+
+    // YouTube History / Recap Sync scrobble state (0% CPU when paused/idle/already synced)
+    property string scrobbledTrackId: ""
+    property bool scrobbling: false
+    property string _scrobbleRunningId: ""
+    property string _scrobbleFailedId: ""
+    property real _scrobbleAccumSec: 0
+    property double _scrobbleLastTickMs: 0
+    property int _scrobbleLastPos: 0
+    readonly property bool isMpvYoutubeTrack: root.hasPlayer
+        && root.playerName.toLowerCase().indexOf("mpv") !== -1
+        && root.trackId.indexOf("yt:") === 0
+    readonly property bool currentTrackScrobbled: root.trackId !== "" && root.scrobbledTrackId === root.trackId
+    readonly property int scrobbleTargetSec: (root.duration > 0 && root.duration < 60)
+        ? Math.max(5, Math.round(root.duration * 0.5))
+        : 30
 
     // Owner-keyed demand map: prevents LazyLoader destruction races when switching directly
     // between ControlCenter and MediaPlayerPanel.
@@ -97,6 +166,53 @@ Singleton {
         if (s.indexOf("/") === 0)
             return "file://" + s;
         return s;
+    }
+
+    function ytFallbackArt(trackId) {
+        const s = String(trackId || "").trim();
+        if (s.indexOf("yt:") === 0) {
+            const vid = s.slice(3);
+            if (/^[A-Za-z0-9_-]{11}$/.test(vid))
+                return "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg";
+        }
+        return "";
+    }
+
+    function isRawSlugTitle(raw) {
+        const s = String(raw || "").trim();
+        if (!s)
+            return true;
+        const low = s.toLowerCase();
+        if (low === "unknown track" || low === "nothing playing")
+            return true;
+        if (/^(https?:\/\/|watch\?v=|\/watch\?|youtu\.be\/|music\.youtube\.com\/|www\.youtube\.com\/|youtube\.com\/)/i.test(s))
+            return true;
+        if (/[?&]v=[A-Za-z0-9_-]{11}(?:&|$)/.test(s) && s.indexOf(" ") === -1)
+            return true;
+        if (/^[A-Za-z0-9_-]{11}$/.test(s))
+            return true;
+        return false;
+    }
+
+    function lookupKnownTrack(tid) {
+        const clean = String(tid || "").trim();
+        if (!clean)
+            return null;
+        if (root._pendingTrack && root._pendingTrack.id === clean)
+            return root._pendingTrack;
+        if (root.activeTrack && root.activeTrack.id === clean)
+            return root.activeTrack;
+        const lists = [root.libraryItems, root.searchResults];
+        for (let l = 0; l < lists.length; l++) {
+            const arr = lists[l];
+            if (!Array.isArray(arr))
+                continue;
+            for (let i = 0; i < arr.length; i++) {
+                if (arr[i] && arr[i].id === clean)
+                    return arr[i];
+            }
+        }
+        return null;
     }
 
     readonly property string posStr: formatTime(root.position)
@@ -157,13 +273,77 @@ Singleton {
             root.refreshPlayback();
     }
 
-    // Poll library while busy (search/sync running)
+    // Poll library only when an external process holds busy file (zero polling during idle)
     Timer {
         id: busyTimer
-        interval: 900
+        interval: 1200
         repeat: true
-        running: root.busy
+        running: root._externalBusy && !root.syncing && !root.discovering && !root.searching
         onTriggered: root.refreshLibrary()
+    }
+
+    // Safety guard so Sync / Discover / Search can never stay locked indefinitely
+    Timer {
+        id: syncTimeoutTimer
+        interval: 105000
+        repeat: false
+        onTriggered: {
+            if (syncProc.running)
+                syncProc.running = false;
+            if (root.syncing) {
+                root.syncing = false;
+                root.errorMsg = "Sync timed out";
+                root.statusMsg = "Sync timed out";
+                root.refreshLibrary();
+            }
+        }
+    }
+
+    Timer {
+        id: discoverTimeoutTimer
+        interval: 45000
+        repeat: false
+        onTriggered: {
+            if (discoverProc.running)
+                discoverProc.running = false;
+            if (root.discovering) {
+                root.discovering = false;
+                root.errorMsg = "Playlist discovery timed out";
+                root.statusMsg = "Playlist discovery timed out";
+                root.refreshLibrary();
+            }
+        }
+    }
+
+    Timer {
+        id: searchTimeoutTimer
+        interval: 35000
+        repeat: false
+        onTriggered: {
+            if (searchProc.running)
+                searchProc.running = false;
+            if (root.searching) {
+                root.searching = false;
+                root.errorMsg = "Search timed out";
+                root.refreshLibrary();
+            }
+        }
+    }
+
+    // Watchdog for streams stuck buffering at 0:00 / 0:00 for > 15s (zero idle CPU when not buffering)
+    Timer {
+        id: bufferingTimeoutTimer
+        interval: 15000
+        repeat: false
+        onTriggered: {
+            if (root.buffering && root.duration <= 0 && root.position <= 0) {
+                root.buffering = false;
+                root.errorMsg = "Stream timed out — check network or try another track";
+                root.statusMsg = root.errorMsg;
+                Quickshell.execDetached([root.mediaCtl, "stop-mpv"]);
+                postActionTimer.restart();
+            }
+        }
     }
 
     Timer {
@@ -184,12 +364,107 @@ Singleton {
         onTriggered: root.refreshPlayback()
     }
 
+    // YouTube History / Recap Sync real-playback accumulator:
+    // Strictly runs ONLY while playing a YouTube track in mpv with Recap Sync enabled and not yet scrobbled.
+    Timer {
+        id: scrobbleTimer
+        interval: 1000
+        repeat: true
+        running: Prefs.musicRecapSync
+            && root.isMpvYoutubeTrack
+            && root.playing
+            && !root.currentTrackScrobbled
+            && !root.scrobbling
+            && root._scrobbleFailedId !== root.trackId
+        onTriggered: {
+            const now = Date.now();
+            if (root._scrobbleLastTickMs > 0) {
+                const dt = Math.max(0, Math.min(2.5, (now - root._scrobbleLastTickMs) / 1000.0));
+                root._scrobbleAccumSec += dt;
+            }
+            root._scrobbleLastTickMs = now;
+            if (root._scrobbleAccumSec >= root.scrobbleTargetSec)
+                root._triggerMarkWatched(root.trackId);
+        }
+    }
+
+    onTrackIdChanged: {
+        root._scrobbleAccumSec = 0;
+        root._scrobbleLastTickMs = root.playing ? Date.now() : 0;
+        root._scrobbleLastPos = 0;
+        root._scrobbleFailedId = "";
+        if (root.scrobbledTrackId !== root.trackId)
+            root.scrobbledTrackId = "";
+    }
+
+    onPlayingChanged: {
+        if (root.playing) {
+            root._scrobbleLastTickMs = Date.now();
+        } else {
+            root._scrobbleLastTickMs = 0;
+        }
+    }
+
+    onPositionChanged: {
+        // If the same track is restarted from the beginning after being scrobbled, allow a fresh scrobble
+        if (root.currentTrackScrobbled && root._scrobbleLastPos > 25 && root.position <= 3) {
+            root.scrobbledTrackId = "";
+            root._scrobbleAccumSec = 0;
+            root._scrobbleLastTickMs = root.playing ? Date.now() : 0;
+        }
+        root._scrobbleLastPos = root.position;
+    }
+
+    function _triggerMarkWatched(tid) {
+        const clean = String(tid || "");
+        if (!Prefs.musicRecapSync || clean.indexOf("yt:") !== 0 || root.scrobbling)
+            return;
+        const vid = clean.slice(3);
+        if (!/^[A-Za-z0-9_-]{6,32}$/.test(vid))
+            return;
+        root.scrobbling = true;
+        root._scrobbleRunningId = clean;
+        scrobbleProc.command = [root.mediaCtl, "mark-watched", vid];
+        scrobbleProc.running = true;
+    }
+
+    Process {
+        id: scrobbleProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const ok = text.trim().indexOf("OK") !== -1;
+                const finishedId = root._scrobbleRunningId;
+                root.scrobbling = false;
+                root._scrobbleRunningId = "";
+                if (ok && finishedId !== "") {
+                    if (finishedId === root.trackId)
+                        root.scrobbledTrackId = finishedId;
+                } else if (finishedId !== "") {
+                    root._scrobbleFailedId = finishedId;
+                }
+            }
+        }
+        onExited: (exitCode) => {
+            if (exitCode !== 0 && root.scrobbling) {
+                root._scrobbleFailedId = root._scrobbleRunningId;
+                root.scrobbling = false;
+                root._scrobbleRunningId = "";
+            }
+        }
+    }
+
     Connections {
         target: Prefs
         function onAppBoostMapChanged() {
             if (!root.playerBoostEnabled && root.volumePct > 100)
                 root.volumePct = 100;
             postActionTimer.restart();
+        }
+        function onMusicRecapSyncChanged() {
+            if (Prefs.musicRecapSync && root.playing && root.isMpvYoutubeTrack)
+                root._scrobbleLastTickMs = Date.now();
+            else
+                root._scrobbleLastTickMs = 0;
         }
     }
 
@@ -206,6 +481,9 @@ Singleton {
                     root.hasPlayer = !!obj.has_player;
                     if (!root.hasPlayer) {
                         root.playing = false;
+                        root.buffering = false;
+                        root._pendingTrack = null;
+                        bufferingTimeoutTimer.stop();
                         root.status = "Stopped";
                         root.title = "Nothing playing";
                         root.artist = "";
@@ -221,23 +499,104 @@ Singleton {
                     }
                     root.status = obj.status || "Stopped";
                     root.playing = (root.status === "Playing");
-                    root.title = obj.title || "Nothing playing";
-                    root.artist = obj.artist || "";
-                    root.art = root.artUri(obj.art || "");
-                    root.trackId = obj.track_id || "";
                     root.playerName = obj.player || "";
                     root.playerCount = obj.player_count || 1;
-                    const p = root.playerName.toLowerCase();
-                    root.playerLabel = p.indexOf("mpv") !== -1 ? "My Music"
-                                     : p.indexOf("firefox") !== -1 ? "Firefox"
-                                     : p.indexOf("spotify") !== -1 ? "Spotify"
-                                     : p.indexOf("chrom") !== -1 ? "Chromium"
-                                     : (root.playerName || "Player");
+                    root.playerLabel = root.formatPlayerLabel(root.playerName);
+                    const isMpv = root.playerName.toLowerCase().indexOf("mpv") !== -1;
+                    const mState = String(obj.mpv_state || "");
+                    const mErr = String(obj.mpv_error || "");
+                    const mErrCnt = (typeof obj.mpv_errors === "number") ? Math.max(0, Math.round(obj.mpv_errors)) : 0;
+                    const incomingTrackId = obj.track_id || "";
+                    const incomingDur = Math.max(0, obj.dur || 0);
+                    const incomingPos = Math.max(0, obj.pos || 0);
+                    let known = root.lookupKnownTrack(incomingTrackId);
+                    if (!known && isMpv && mState === "loading" && root._pendingTrack
+                        && (incomingTrackId === "" || incomingTrackId === root._pendingTrack.id)) {
+                        known = root._pendingTrack;
+                    }
+                    const rawTitle = String(obj.title || "").trim();
+                    const rawArtist = String(obj.artist || "").trim();
+                    const rawArt = root.artUri(obj.art || "");
+                    const isLoadingMpv = isMpv && (mState === "loading" || (root.playing && incomingDur <= 0 && incomingPos <= 0));
+
+                    if (isMpv && (root.isRawSlugTitle(rawTitle) || (isLoadingMpv && known && known.title))) {
+                        if (known && known.title && !root.isRawSlugTitle(known.title)) {
+                            root.title = known.title;
+                        } else if (!root.isRawSlugTitle(root.title)
+                            && (incomingTrackId === "" || incomingTrackId === root.trackId || isLoadingMpv)) {
+                            // Keep current clean playlist title while stream resolves
+                        } else if (rawTitle !== "" && !root.isRawSlugTitle(rawTitle)) {
+                            root.title = rawTitle;
+                        } else {
+                            root.title = "Loading track...";
+                        }
+                    } else {
+                        root.title = rawTitle || (known && known.title ? known.title : "Nothing playing");
+                    }
+
+                    if (rawArtist !== "") {
+                        root.artist = rawArtist;
+                    } else if (isMpv && known && known.artist) {
+                        root.artist = known.artist;
+                    } else if (isMpv && isLoadingMpv && (incomingTrackId === "" || incomingTrackId === root.trackId)) {
+                        // Preserve known artist during buffering
+                    } else {
+                        root.artist = "";
+                    }
+
+                    if (rawArt !== "") {
+                        root.art = rawArt;
+                    } else if (isMpv && known && known.art) {
+                        root.art = root.artUri(known.art);
+                    } else if (isMpv && incomingTrackId !== "") {
+                        root.art = root.ytFallbackArt(incomingTrackId);
+                    } else if (isMpv && isLoadingMpv && (incomingTrackId === "" || incomingTrackId === root.trackId)) {
+                        // Preserve known cover art during buffering
+                    } else {
+                        root.art = "";
+                    }
+
+                    if (incomingTrackId !== "")
+                        root.trackId = incomingTrackId;
+                    else if (!isMpv || !isLoadingMpv)
+                        root.trackId = "";
+
                     if (!root.seeking) {
-                        root.position = Math.max(0, obj.pos || 0);
-                        root.duration = Math.max(0, obj.dur || 0);
+                        root.position = incomingPos;
+                        root.duration = incomingDur;
                     }
                     root.canSeek = root.duration > 0;
+
+                    // Track mpv buffering & error state explicitly (never mistake 0:00/0:00 buffering for EOF)
+                    root.playbackErrors = mErrCnt;
+                    if (isMpv) {
+                        if (mState === "stopped_error") {
+                            root.buffering = false;
+                            root._pendingTrack = null;
+                            bufferingTimeoutTimer.stop();
+                            root.errorMsg = mErr || "Playback failed — check cookies/network";
+                        } else if (mState === "error" && mErr !== "") {
+                            root.errorMsg = mErr;
+                        } else if (root.duration > 0 || root.position > 0 || mState === "playing") {
+                            root.buffering = false;
+                            root._pendingTrack = null;
+                            bufferingTimeoutTimer.stop();
+                            if (mErrCnt === 0 && (root.errorMsg === "Track unavailable — skipped"
+                                || root.errorMsg === "Playback failed — check cookies/network"
+                                || root.errorMsg.indexOf("Stream timed out") === 0)) {
+                                root.errorMsg = "";
+                            }
+                        } else if (mState === "loading" || (root.playing && root.duration <= 0 && root.position <= 0)) {
+                            if (!root.buffering) {
+                                root.buffering = true;
+                                bufferingTimeoutTimer.restart();
+                            }
+                        }
+                    } else {
+                        root.buffering = false;
+                        root._pendingTrack = null;
+                        bufferingTimeoutTimer.stop();
+                    }
                     if (!root.draggingVolume && typeof obj.vol === "number") {
                         const v = Math.max(0, Math.min(150, Math.round(obj.vol)));
                         root.volumePct = v;
@@ -253,32 +612,10 @@ Singleton {
         }
     }
 
-    // Direct, reliable JSON reader for music-library.json, favorites, and search results
-    // (avoids media-ctl.sh get's jq error so all 150+ tracks always load cleanly)
+    // Reliable --slurpfile JSON reader via media-ctl.sh library-json (no 128KB argv E2BIG ceiling)
     Process {
         id: libraryProc
-        command: [
-            "sh", "-c",
-            "st=\"$1\"; " +
-            "lib='{\"synced_at\":\"\",\"tracks\":[]}'; [ -s \"$st/music-library.json\" ] && lib=$(cat \"$st/music-library.json\" 2>/dev/null || echo '{\"synced_at\":\"\",\"tracks\":[]}'); " +
-            "fav='[]'; [ -s \"$st/music-favorites.json\" ] && fav=$(cat \"$st/music-favorites.json\" 2>/dev/null || echo '[]'); " +
-            "sr='[]'; [ -s /tmp/arzon-wl-music-search.json ] && sr=$(cat /tmp/arzon-wl-music-search.json 2>/dev/null || echo '[]'); " +
-            "cur_id=''; [ -r \"$st/media-current-id\" ] && IFS= read -r cur_id < \"$st/media-current-id\" || true; " +
-            "shuf=false; [ -r \"$st/music-shuffle\" ] && [ \"$(tr -d '[:space:]' < \"$st/music-shuffle\" 2>/dev/null)\" = 'true' ] && shuf=true; " +
-            "busy=false; [ -f /tmp/arzon-wl-music-busy ] && busy=true; " +
-            "smsg=''; [ -r /tmp/arzon-wl-music-status ] && IFS= read -r smsg < /tmp/arzon-wl-music-status || true; " +
-            "case \"$lib\" in '{'*) ;; *) lib='{\"synced_at\":\"\",\"tracks\":[]}' ;; esac; " +
-            "case \"$fav\" in '['*) ;; *) fav='[]' ;; esac; " +
-            "case \"$sr\" in '['*) ;; *) sr='[]' ;; esac; " +
-            "jq -cn --argjson lib \"$lib\" --argjson fav \"$fav\" --argjson sr \"$sr\" --arg cid \"$cur_id\" --argjson shuf \"$shuf\" --argjson busy \"$busy\" --arg smsg \"$smsg\" '" +
-            "($fav | map(if type == \"string\" then . elif type == \"object\" then (.id // empty) else empty end)) as $fids | " +
-            "def fmt_track: (.id // \"\") as $tid | {id: $tid, title: (.title // \"Untitled\"), artist: (.artist // \"YouTube Music\"), art: (.thumb_path // .art // .thumb // \"\"), fav: (($fids | index($tid)) != null)}; " +
-            "(($lib.tracks // []) | map(select(type == \"object\") | fmt_track)) as $items | " +
-            "(($sr // []) | map(select(type == \"object\") | fmt_track)) as $sitems | " +
-            "($items | map(.id) | index($cid)) as $apos | " +
-            "{busy: $busy, shuffle_on: $shuf, status_msg: $smsg, synced_at: ($lib.synced_at // \"\"), library_count: ($items | length), favorites_count: ($fids | length), active_pos: ($apos // -1), active_track: (if $apos != null then $items[$apos] else null end), library_items: $items, search_results: $sitems}'",
-            "arzon-media-lib", root.stateDir
-        ]
+        command: [root.mediaCtl, "library-json"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = text.trim();
@@ -286,16 +623,21 @@ Singleton {
                     return;
                 try {
                     const obj = JSON.parse(raw);
-                    root.busy = !!obj.busy;
+                    root._externalBusy = !!obj.busy;
                     root.shuffleOn = !!obj.shuffle_on;
-                    root.statusMsg = obj.status_msg || "";
+                    if (!root.syncing && !root.discovering && !root.searching)
+                        root.statusMsg = obj.status_msg || "";
                     root.syncedAt = obj.synced_at || "";
                     root.libraryCount = obj.library_count || 0;
                     root.favoritesCount = obj.favorites_count || 0;
                     root.activeTrack = obj.active_track || null;
                     root.activePos = (typeof obj.active_pos === "number") ? obj.active_pos : -1;
+                    if (typeof obj.active_playlist_id === "string" && obj.active_playlist_id !== "")
+                        root.activePlaylistId = obj.active_playlist_id;
+                    if (Array.isArray(obj.playlists) && obj.playlists.length > 0)
+                        root.playlists = obj.playlists;
                     if (Array.isArray(obj.library_items)) {
-                        let fp = "";
+                        let fp = root.activePlaylistId + ":" + obj.library_items.length + "\n";
                         for (let i = 0; i < obj.library_items.length; i++) {
                             const it = obj.library_items[i];
                             fp += (it.id || "") + "|" + (it.fav ? "1" : "0") + "|" + (it.art || "") + "\n";
@@ -311,6 +653,103 @@ Singleton {
                 }
             }
         }
+        onExited: (exitCode) => {
+            if (exitCode !== 0)
+                root._externalBusy = false;
+            if (root._pendingLibraryRefresh) {
+                root._pendingLibraryRefresh = false;
+                libraryProc.running = true;
+            }
+        }
+    }
+
+    Process {
+        id: syncProc
+        stdout: StdioCollector {
+            onStreamFinished: root._syncOut = text.trim()
+        }
+        stderr: StdioCollector {
+            onStreamFinished: root._syncErr = text.trim()
+        }
+        onExited: (exitCode) => {
+            syncTimeoutTimer.stop();
+            root.syncing = false;
+            root._externalBusy = false;
+            if (exitCode === 0) {
+                root.errorMsg = "";
+                if (root._syncOut !== "")
+                    root.statusMsg = root._syncOut;
+            } else {
+                const msg = root._syncErr || root._syncOut || "Sync failed — check Firefox YouTube sign-in";
+                root.errorMsg = msg;
+                root.statusMsg = msg;
+            }
+            root._syncOut = "";
+            root._syncErr = "";
+            root.refreshLibrary();
+        }
+    }
+
+    Process {
+        id: discoverProc
+        stdout: StdioCollector {
+            onStreamFinished: root._discoverOut = text.trim()
+        }
+        stderr: StdioCollector {
+            onStreamFinished: root._discoverErr = text.trim()
+        }
+        onExited: (exitCode) => {
+            discoverTimeoutTimer.stop();
+            root.discovering = false;
+            root._externalBusy = false;
+            if (exitCode === 0) {
+                root.errorMsg = "";
+                if (root._discoverOut !== "")
+                    root.statusMsg = root._discoverOut;
+            } else {
+                const msg = root._discoverErr || root._discoverOut || "Could not discover playlists";
+                root.errorMsg = msg;
+                root.statusMsg = msg;
+            }
+            root._discoverOut = "";
+            root._discoverErr = "";
+            root.refreshLibrary();
+        }
+    }
+
+    Process {
+        id: searchProc
+        stdout: StdioCollector {
+            onStreamFinished: root._searchOut = text.trim()
+        }
+        onExited: (exitCode) => {
+            searchTimeoutTimer.stop();
+            root.searching = false;
+            root._externalBusy = false;
+            if (exitCode !== 0)
+                root.errorMsg = "YouTube search failed";
+            else if (root._searchOut !== "")
+                root.statusMsg = root._searchOut;
+            root._searchOut = "";
+            root.refreshLibrary();
+        }
+    }
+
+    Process {
+        id: selectPlaylistProc
+        stdout: StdioCollector {
+            onStreamFinished: root._selectOut = text.trim()
+        }
+        onExited: (exitCode) => {
+            const out = root._selectOut;
+            root._selectOut = "";
+            root.refreshLibrary();
+            if (exitCode === 0 && out.indexOf("NEEDS_SYNC:") === 0) {
+                const pid = out.slice(11).trim();
+                if (pid)
+                    root.syncPlaylist(pid);
+            }
+        }
     }
 
     function refreshPlayback() {
@@ -319,8 +758,16 @@ Singleton {
     }
 
     function refreshLibrary() {
-        if (!libraryProc.running)
-            libraryProc.running = true;
+        if (libraryProc.running) {
+            root._pendingLibraryRefresh = true;
+            return;
+        }
+        root._pendingLibraryRefresh = false;
+        libraryProc.running = true;
+    }
+
+    function clearError() {
+        root.errorMsg = "";
     }
 
     function playPause() {
@@ -379,36 +826,140 @@ Singleton {
     }
 
     function playFrom(ctx, trackId) {
-        root.trackId = String(trackId);
-        Quickshell.execDetached([root.mediaCtl, "play-from", String(ctx), String(trackId)]);
+        const tid = String(trackId);
+        const known = root.lookupKnownTrack(tid);
+        root.trackId = tid;
+        if (known) {
+            root._pendingTrack = known;
+            root.hasPlayer = true;
+            if (known.title && !root.isRawSlugTitle(known.title))
+                root.title = known.title;
+            root.artist = known.artist || "";
+            root.art = root.artUri(known.art || "") || root.ytFallbackArt(tid);
+            root.position = 0;
+            root.duration = 0;
+            root.canSeek = false;
+        } else {
+            root._pendingTrack = null;
+        }
+        root.errorMsg = "";
+        root.buffering = true;
+        bufferingTimeoutTimer.restart();
+        Quickshell.execDetached([root.mediaCtl, "play-from", String(ctx), tid]);
         postActionTimer.restart();
     }
 
     function playAll() {
+        root.errorMsg = "";
+        root.buffering = true;
+        bufferingTimeoutTimer.restart();
         Quickshell.execDetached([root.mediaCtl, "play-all"]);
         postActionTimer.restart();
     }
 
     function shuffle() {
+        root.errorMsg = "";
+        root.buffering = true;
+        bufferingTimeoutTimer.restart();
         Quickshell.execDetached([root.mediaCtl, "shuffle"]);
         postActionTimer.restart();
     }
 
+    function syncPlaylist(pid) {
+        if (root.syncing || syncProc.running)
+            return;
+        const targetPid = String(pid || root.activePlaylistId || "LM").trim() || "LM";
+        let label = "Playlist";
+        const list = root.playlists || [];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id === targetPid && list[i].title) {
+                label = list[i].title;
+                break;
+            }
+        }
+        root.errorMsg = "";
+        root._syncOut = "";
+        root._syncErr = "";
+        root.syncing = true;
+        root.statusMsg = "Syncing " + label + "...";
+        syncProc.command = [root.mediaCtl, "sync", targetPid];
+        syncProc.running = true;
+        syncTimeoutTimer.restart();
+    }
+
+    function syncCurrentPlaylist() {
+        root.syncPlaylist(root.activePlaylistId || "LM");
+    }
+
     function syncLiked() {
-        root.busy = true;
-        root.statusMsg = "Syncing YouTube Liked Music...";
-        Quickshell.execDetached([root.mediaCtl, "sync"]);
+        root.syncCurrentPlaylist();
+    }
+
+    function selectPlaylist(pid) {
+        const clean = String(pid || "").trim();
+        if (!clean || clean === root.activePlaylistId)
+            return;
+        root.activePlaylistId = clean;
+        root.filterText = "";
+        root.errorMsg = "";
+        if (selectPlaylistProc.running)
+            selectPlaylistProc.running = false;
+        root._selectOut = "";
+        selectPlaylistProc.command = [root.mediaCtl, "select-playlist", clean];
+        selectPlaylistProc.running = true;
+    }
+
+    function discoverPlaylists() {
+        if (root.discovering || discoverProc.running)
+            return;
+        root.errorMsg = "";
+        root._discoverOut = "";
+        root._discoverErr = "";
+        root.discovering = true;
+        root.statusMsg = "Discovering YouTube playlists...";
+        discoverProc.command = [root.mediaCtl, "discover-playlists"];
+        discoverProc.running = true;
+        discoverTimeoutTimer.restart();
+    }
+
+    function addPlaylist(urlOrId) {
+        const clean = String(urlOrId || "").trim();
+        if (!clean || root.syncing || syncProc.running)
+            return;
+        root.errorMsg = "";
+        root._syncOut = "";
+        root._syncErr = "";
+        root.syncing = true;
+        root.statusMsg = "Adding & syncing playlist...";
+        syncProc.command = [root.mediaCtl, "add-playlist", clean];
+        syncProc.running = true;
+        syncTimeoutTimer.restart();
+    }
+
+    function removePlaylist(pid) {
+        const clean = String(pid || "").trim();
+        if (!clean || clean === "LM")
+            return;
+        Quickshell.execDetached([root.mediaCtl, "remove-playlist", clean]);
         postActionTimer.restart();
     }
 
     function searchYouTube(query) {
         const q = (query || "").trim();
+        root.errorMsg = "";
+        if (searchProc.running)
+            searchProc.running = false;
+        root._searchOut = "";
         if (q !== "") {
-            root.busy = true;
+            root.searching = true;
             root.statusMsg = "Searching \"" + q + "\"...";
+            searchTimeoutTimer.restart();
+        } else {
+            root.searching = false;
+            searchTimeoutTimer.stop();
         }
-        Quickshell.execDetached([root.mediaCtl, "search", q]);
-        postActionTimer.restart();
+        searchProc.command = [root.mediaCtl, "search", q];
+        searchProc.running = true;
     }
 
     function queueTrack(trackId) {

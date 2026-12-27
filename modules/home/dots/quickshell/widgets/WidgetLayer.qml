@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import ".."
@@ -7,7 +8,7 @@ import "../services"
 
 // Floating desktop widgets layer (WlrLayer.Bottom) with click-through Region mask,
 // proportional scaling for user-resized dimensions, and automatic hide in fullscreen.
-// Widgets: Digital Clock, Analog Clock (Lucid-style), Weather, Media (with progress wave),
+// Widgets: Digital Clock, Analog Clock (Lucid-style), Clock Rings, Accent Shape, Media (with progress wave),
 // Cava Spectrum, Calendar, System Monitor (CPU/RAM/Disk/GPU), and Quick Notes.
 PanelWindow {
     id: root
@@ -15,13 +16,16 @@ PanelWindow {
     property var targetScreen: null
     property bool editMode: false
 
+    readonly property string screenName: root.targetScreen ? String(root.targetScreen.name || "") : ""
+    readonly property bool underFullscreen: HyprService.fullscreenOnScreen(root.screenName)
+
     readonly property bool anyWidgetEnabled: Prefs.widgetClock || Prefs.widgetAnalogClock
         || Prefs.widgetClockRings || Prefs.widgetShape
         || Prefs.widgetMedia || Prefs.widgetCava
         || Prefs.widgetCalendar || Prefs.widgetSystem || Prefs.widgetNotes
 
     readonly property bool showAny: (Prefs.widgetsEnabled || root.editMode)
-        && !HyprService.activeFullscreen
+        && !root.underFullscreen
         && !HyprService.hyprspaceOpen
         && root.anyWidgetEnabled
 
@@ -65,7 +69,6 @@ PanelWindow {
         Region { x: analogCard.x;     y: analogCard.y;     width: analogCard.visible     ? analogCard.width     : 0; height: analogCard.visible     ? analogCard.height     : 0 }
         Region { x: clockRingsCard.x; y: clockRingsCard.y; width: clockRingsCard.visible ? clockRingsCard.width : 0; height: clockRingsCard.visible ? clockRingsCard.height : 0 }
         Region { x: shapeCard.x;      y: shapeCard.y;      width: shapeCard.visible      ? shapeCard.width      : 0; height: shapeCard.visible      ? shapeCard.height      : 0 }
-        Region { x: weatherCard.x;    y: weatherCard.y;    width: weatherCard.visible    ? weatherCard.width    : 0; height: weatherCard.visible    ? weatherCard.height    : 0 }
         Region { x: mediaCard.x;      y: mediaCard.y;      width: mediaCard.visible      ? mediaCard.width      : 0; height: mediaCard.visible      ? mediaCard.height      : 0 }
         Region { x: cavaCard.x;       y: cavaCard.y;       width: cavaCard.visible       ? cavaCard.width       : 0; height: cavaCard.visible       ? cavaCard.height       : 0 }
         Region { x: calCard.x;        y: calCard.y;        width: calCard.visible        ? calCard.width        : 0; height: calCard.visible        ? calCard.height        : 0 }
@@ -90,6 +93,7 @@ PanelWindow {
         color: Theme.pillBg
         border.width: root.editMode ? 2 : 1
         border.color: root.editMode ? Theme.accent : Theme.pillBorder
+        clip: true
 
         Behavior on x { enabled: !Prefs.widgetInteracting; NumberAnimation { duration: Theme.animEnter; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
         Behavior on y { enabled: !Prefs.widgetInteracting; NumberAnimation { duration: Theme.animEnter; easing.type: Easing.Bezier; easing.bezierCurve: Theme.curveEnter } }
@@ -370,185 +374,208 @@ PanelWindow {
         }
     }
 
-    // 2C) ACCENT SHAPE WIDGET (Minimalist decorative geometric mark: dot | ring | diamond | square)
+    // 2C) ACCENT SHAPE WIDGET (Minimalist decorative geometric mark: ring | dot | diamond | square)
     WidgetBox {
         id: shapeCard
         widgetId: "shape"
         visible: Prefs.widgetShape
-        color: root.editMode ? Theme.alpha(Theme.pillBg, 0.40) : "transparent"
+        color: root.editMode ? Theme.alpha(Theme.pillBg, 0.52) : "transparent"
         border.width: root.editMode ? 2 : 0
         border.color: root.editMode ? Theme.accent : "transparent"
+        clip: false
 
         readonly property string kind: Prefs.widgetShapeKind || "ring"
-        readonly property bool isOutline: kind === "ring"
-        readonly property int dim: Math.max(48, Math.round(Math.min(width, height) - 18))
-        readonly property int stroke: Math.max(3, Math.round(dim * 0.045))
+        readonly property int dim: Math.max(56, Math.round(Math.min(width, height) - 20))
+        readonly property int outerStroke: Math.max(4, Math.round(dim * 0.065))
+        readonly property int innerStroke: Math.max(3, Math.round(dim * 0.045))
 
+        // Concentric Accent Rings (default "ring" form)
         Item {
+            visible: shapeCard.kind === "ring"
             anchors.centerIn: parent
-            width: shapeCard.kind === "diamond" ? Math.round(shapeCard.dim / 1.42) : shapeCard.dim
-            height: width
-            rotation: shapeCard.kind === "diamond" ? 45 : 0
+            width: shapeCard.dim
+            height: shapeCard.dim
 
             Rectangle {
                 anchors.fill: parent
-                radius: (shapeCard.kind === "dot" || shapeCard.kind === "ring")
-                    ? Math.round(width / 2)
-                    : (shapeCard.kind === "square" ? Math.round(width * 0.26) : Math.round(width * 0.14))
-                color: shapeCard.isOutline ? "transparent" : Theme.alpha(Theme.accent, 0.88)
-                border.width: shapeCard.isOutline ? shapeCard.stroke : 0
+                radius: Math.round(width / 2)
+                color: Theme.alpha(Theme.primaryContainer, 0.24)
+                border.width: shapeCard.outerStroke
                 border.color: Theme.accent
             }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.max(24, Math.round(shapeCard.dim * 0.66))
+                height: width
+                radius: Math.round(width / 2)
+                color: "transparent"
+                border.width: shapeCard.innerStroke
+                border.color: Theme.alpha(Theme.tertiary, 0.88)
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.max(10, Math.round(shapeCard.dim * 0.18))
+                height: width
+                radius: Math.round(width / 2)
+                color: Theme.accent
+            }
+        }
+
+        // Solid Accent Dot
+        Item {
+            visible: shapeCard.kind === "dot"
+            anchors.centerIn: parent
+            width: shapeCard.dim
+            height: shapeCard.dim
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Math.round(width / 2)
+                color: Theme.alpha(Theme.accent, 0.22)
+                border.width: 2
+                border.color: Theme.alpha(Theme.accent, 0.55)
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.max(28, Math.round(shapeCard.dim * 0.72))
+                height: width
+                radius: Math.round(width / 2)
+                color: Theme.alpha(Theme.accent, 0.90)
+            }
+        }
+
+        // Rotated Diamond
+        Item {
+            visible: shapeCard.kind === "diamond"
+            anchors.centerIn: parent
+            width: Math.max(36, Math.round(shapeCard.dim / 1.44))
+            height: width
+            rotation: 45
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Math.max(6, Math.round(width * 0.16))
+                color: Theme.alpha(Theme.accent, 0.88)
+                border.width: 2
+                border.color: Theme.alpha(Theme.fgPrimaryContainer, 0.35)
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.max(16, Math.round(parent.width * 0.50))
+                height: width
+                radius: Math.max(4, Math.round(width * 0.16))
+                color: "transparent"
+                border.width: Math.max(2, Math.round(shapeCard.innerStroke * 0.8))
+                border.color: Theme.fgAccent
+            }
+        }
+
+        // Rounded Squircle
+        Item {
+            visible: shapeCard.kind === "square"
+            anchors.centerIn: parent
+            width: Math.max(40, Math.round(shapeCard.dim * 0.86))
+            height: width
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Math.max(10, Math.round(width * 0.28))
+                color: Theme.alpha(Theme.accent, 0.88)
+                border.width: 2
+                border.color: Theme.alpha(Theme.fgPrimaryContainer, 0.35)
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.max(18, Math.round(parent.width * 0.52))
+                height: width
+                radius: Math.max(6, Math.round(width * 0.28))
+                color: "transparent"
+                border.width: Math.max(2, Math.round(shapeCard.innerStroke * 0.8))
+                border.color: Theme.fgAccent
+            }
         }
     }
 
-    // 3) WEATHER WIDGET (hidden globally; replaced by offline Day Horizon & Time Pulse in Clock suite)
-    WidgetBox {
-        id: weatherCard
-        widgetId: "weather"
-        visible: false
-
-        readonly property int tempPx: Math.max(20, Math.min(44, Math.round(Math.min(width * 0.11, height * 0.21))))
-        readonly property int iconPx: Math.max(26, Math.min(54, Math.round(Math.min(width * 0.14, height * 0.28))))
-        readonly property int subPx: Math.max(10, Math.min(15, Math.round(height * 0.085)))
-
-        Column {
-            anchors.fill: parent
-            anchors.margins: Math.max(10, Math.round(Math.min(parent.width, parent.height) * 0.09))
-            spacing: Math.max(4, Math.round(parent.height * 0.05))
-
-            Row {
-                width: parent.width
-                spacing: 6
-
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "󰍎"
-                    size: Math.max(12, weatherCard.subPx + 1)
-                    color: Theme.accent
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 22
-                    text: WeatherService.displayLocation
-                    font.family: Theme.fontFamily
-                    font.pixelSize: weatherCard.subPx
-                    font.weight: Font.DemiBold
-                    color: Theme.subtext
-                    elide: Text.ElideRight
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: 12
-
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: WeatherService.icon
-                    size: weatherCard.iconPx
-                    color: Theme.accent
-                }
-
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - weatherCard.iconPx - 14
-                    spacing: 2
-
-                    Text {
-                        text: WeatherService.loaded ? WeatherService.formatTemp(WeatherService.tempC) : (Prefs.weatherUnit === "f" ? "--°F" : "--°C")
-                        font.family: Theme.fontFamily
-                        font.pixelSize: weatherCard.tempPx
-                        font.weight: Font.Bold
-                        color: Theme.text
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: WeatherService.condition
-                        font.family: Theme.fontFamily
-                        font.pixelSize: weatherCard.subPx
-                        color: Theme.secondary
-                        elide: Text.ElideRight
-                    }
-                }
-            }
-
-            Text {
-                visible: WeatherService.loaded
-                width: parent.width
-                text: "↑" + WeatherService.tempNum(WeatherService.todayHigh) + "°  ↓" + WeatherService.tempNum(WeatherService.todayLow) + "°  ·  󰖎 " + WeatherService.humidity + "%"
-                font.family: Theme.fontFamily
-                font.pixelSize: weatherCard.subPx
-                color: Theme.subtext
-                elide: Text.ElideRight
-            }
-        }
-    }
-
-    // 4) MEDIA WIDGET (Larger proportional cover + Lucid-style live progress/wave bar)
+    // 3) MEDIA WIDGET (Responsive cover + controls + live progress/wave bar that never collapses on resize)
     WidgetBox {
         id: mediaCard
         widgetId: "media"
         visible: Prefs.widgetMedia
 
-        readonly property int artSz: Math.max(54, Math.min(120, Math.round(Math.min(height - 48, width * 0.30))))
-        readonly property int titlePx: Math.max(12, Math.min(18, Math.round(height * 0.10)))
-        readonly property int subPx: Math.max(10, Math.min(14, Math.round(height * 0.08)))
+        readonly property int pad: Math.max(9, Math.min(14, Math.round(Math.min(width, height) * 0.07)))
+        readonly property int innerW: Math.max(160, Math.round(width) - pad * 2)
+        readonly property int innerH: Math.max(100, Math.round(height) - pad * 2)
+        readonly property int waveRowH: 16
+        readonly property int topRowH: Math.max(72, innerH - waveRowH - 6)
+        readonly property int artSz: Math.max(50, Math.min(104, Math.min(topRowH, Math.round(innerW * 0.28))))
+        readonly property int titlePx: Math.max(11, Math.min(17, Math.round(Math.min(width * 0.044, topRowH * 0.17))))
+        readonly property int subPx: Math.max(10, Math.min(13, Math.round(Math.min(width * 0.036, topRowH * 0.135))))
+        readonly property int btnH: topRowH >= 86 ? 26 : 22
         readonly property real mediaFrac: (MediaService.hasPlayer && MediaService.duration > 0)
             ? Math.max(0, Math.min(1, MediaService.position / MediaService.duration)) : 0
 
-        Column {
+        ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 8
+            anchors.margins: mediaCard.pad
+            spacing: 6
 
-            Row {
-                width: parent.width
-                height: mediaCard.artSz
-                spacing: 12
+            RowLayout {
+                id: mediaTopRow
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 10
 
                 RoundedArt {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: mediaCard.artSz
-                    height: mediaCard.artSz
+                    id: mediaArtBox
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: mediaCard.artSz
+                    Layout.preferredHeight: mediaCard.artSz
                     radius: Math.max(8, Math.round(mediaCard.artSz * 0.16))
                     source: MediaService.art
-                    iconSize: Math.max(20, Math.round(mediaCard.artSz * 0.34))
+                    iconSize: Math.max(18, Math.round(mediaCard.artSz * 0.34))
                 }
 
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - mediaCard.artSz - 12
-                    spacing: 3
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 2
 
                     Text {
-                        width: parent.width
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: MediaService.hasPlayer ? MediaService.title : "My Music"
                         font.family: Theme.fontFamily
                         font.pixelSize: mediaCard.titlePx
                         font.weight: Font.Bold
                         color: Theme.text
                         elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
 
                     Text {
-                        width: parent.width
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: MediaService.artist || MediaService.playerLabel
                         font.family: Theme.fontFamily
                         font.pixelSize: mediaCard.subPx
                         color: Theme.subtext
                         elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
 
                     Row {
-                        topPadding: 4
-                        spacing: 6
+                        Layout.topMargin: mediaCard.topRowH >= 86 ? 3 : 1
+                        spacing: 5
 
                         Chip {
                             icon: "󰒮"
-                            chipHeight: 26
+                            chipHeight: mediaCard.btnH
                             padX: 7
                             onClicked: MediaService.prev()
                         }
@@ -556,14 +583,14 @@ PanelWindow {
                         Chip {
                             icon: MediaService.playing ? "󰏤" : "󰐊"
                             active: MediaService.playing
-                            chipHeight: 26
+                            chipHeight: mediaCard.btnH
                             padX: 9
                             onClicked: MediaService.playPause()
                         }
 
                         Chip {
                             icon: "󰒭"
-                            chipHeight: 26
+                            chipHeight: mediaCard.btnH
                             padX: 7
                             onClicked: MediaService.next()
                         }
@@ -571,18 +598,19 @@ PanelWindow {
                 }
             }
 
-            // Lucid-style progress/wave bar synced to MediaService.position & duration
+            // Lucid-style progress/wave bar anchored safely at bottom
             Item {
-                width: parent.width
-                height: 14
+                id: mediaWaveRow
+                Layout.fillWidth: true
+                Layout.preferredHeight: mediaCard.waveRowH
 
                 Text {
                     id: wPosTxt
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 30
+                    width: 32
                     text: MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.posStr : "0:00"
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontMono
                     font.pixelSize: 10
                     color: Theme.subtext
                 }
@@ -591,10 +619,10 @@ PanelWindow {
                     id: wDurTxt
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 30
+                    width: 32
                     horizontalAlignment: Text.AlignRight
                     text: MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.durStr : "--:--"
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontMono
                     font.pixelSize: 10
                     color: Theme.subtext
                 }
@@ -731,14 +759,15 @@ PanelWindow {
         }
     }
 
-    // 6) MINI CALENDAR WIDGET
+    // 5) MINI CALENDAR WIDGET (Responsive grid that adapts cleanly across every valid resize dimension)
     WidgetBox {
         id: calCard
         widgetId: "calendar"
         visible: Prefs.widgetCalendar
 
-        readonly property int cellH: Math.max(20, Math.floor((height - 62) / 6))
-        readonly property int dayPx: Math.max(10, Math.min(15, Math.round(cellH * 0.48)))
+        readonly property int pad: Math.max(10, Math.min(14, Math.round(Math.min(width, height) * 0.05)))
+        readonly property int innerW: Math.max(140, Math.round(width) - pad * 2)
+        readonly property int innerH: Math.max(140, Math.round(height) - pad * 2)
         readonly property var monthNames: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
         readonly property var daysModel: {
             const y = root.now.getFullYear();
@@ -751,31 +780,49 @@ PanelWindow {
             for (let d = 1; d <= total; d++) arr.push({ d: String(d), today: d === today });
             return arr;
         }
+        readonly property int weekRows: Math.max(4, Math.ceil(calCard.daysModel.length / 7))
+        readonly property int headerH: Math.max(18, Math.min(26, Math.round(innerH * 0.11)))
+        readonly property int weekHeadH: Math.max(15, Math.min(22, Math.round(innerH * 0.09)))
+        readonly property int gridAvailH: Math.max(80, innerH - headerH - weekHeadH - 10)
+        readonly property int cellW: Math.max(20, Math.floor(innerW / 7))
+        readonly property int cellH: Math.max(16, Math.floor((gridAvailH - (weekRows - 1) * 2) / weekRows))
+        readonly property int dayPx: Math.max(10, Math.min(15, Math.round(Math.min(cellW, cellH) * 0.52)))
 
-        Column {
+        Item {
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 6
+            anchors.margins: calCard.pad
 
             Text {
+                id: calTitleTxt
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: calCard.headerH
+                verticalAlignment: Text.AlignVCenter
                 text: calCard.monthNames[root.now.getMonth()] + " " + root.now.getFullYear()
                 font.family: Theme.fontFamily
-                font.pixelSize: Math.max(12, calCard.dayPx + 2)
+                font.pixelSize: Math.max(12, Math.min(18, calCard.dayPx + 2))
                 font.weight: Font.Bold
                 color: Theme.accent
+                elide: Text.ElideRight
             }
 
-            Grid {
-                width: parent.width
-                columns: 7
-                rowSpacing: 2
+            Row {
+                id: calWeekRow
+                anchors.top: calTitleTxt.bottom
+                anchors.topMargin: 5
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: calCard.cellW * 7
+                height: calCard.weekHeadH
 
                 Repeater {
                     model: ["S", "M", "T", "W", "T", "F", "S"]
                     Text {
                         required property string modelData
-                        width: Math.floor(parent.width / 7)
+                        width: calCard.cellW
+                        height: calCard.weekHeadH
                         horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                         text: modelData
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.max(9, calCard.dayPx - 1)
@@ -783,14 +830,23 @@ PanelWindow {
                         color: Theme.secondary
                     }
                 }
+            }
+
+            Grid {
+                anchors.top: calWeekRow.bottom
+                anchors.topMargin: 4
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: calCard.cellW * 7
+                columns: 7
+                rowSpacing: 2
 
                 Repeater {
                     model: calCard.daysModel
                     Rectangle {
                         required property var modelData
-                        width: Math.floor(parent.width / 7)
+                        width: calCard.cellW
                         height: calCard.cellH
-                        radius: 6
+                        radius: Math.max(4, Math.min(8, Math.round(Math.min(width, height) * 0.28)))
                         color: modelData.today ? Theme.accent : "transparent"
 
                         Text {

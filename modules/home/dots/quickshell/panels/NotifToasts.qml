@@ -386,7 +386,7 @@ Variants {
 
                                 Item {
                                     visible: toastSlot.hasImage
-                                    width: 48
+                                    width: 64
                                     height: 48
                                     anchors.top: parent.top
 
@@ -395,14 +395,24 @@ Variants {
                                         source: toastSlot.modelData.image || ""
                                         cacheImage: false
                                         radius: Theme.radiusSm
-                                        maxSourceWidth: 96
-                                        maxSourceHeight: 96
+                                        maxSourceWidth: 160
+                                        maxSourceHeight: 120
                                         fallbackIcon: "󰋩"
                                         iconSize: 18
                                     }
 
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: toastSlot.modelData.actions && toastSlot.modelData.actions.length > 0
+                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: {
+                                            if (toastSlot.modelData.actions && toastSlot.modelData.actions.length > 0)
+                                                NotificationService.invokeAction(toastSlot.modelData.uid, toastSlot.modelData.actions[0].id);
+                                        }
+                                    }
+
                                     Rectangle {
-                                        visible: !!toastSlot.modelData.appIcon && toastSlot.modelData.appIcon !== "" && cornerBadgeImg.status === Image.Ready
+                                        visible: Prefs.notifCornerBadge && !!toastSlot.modelData.appIcon && toastSlot.modelData.appIcon !== "" && cornerBadgeImg.status === Image.Ready
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
                                         anchors.rightMargin: -2
@@ -419,7 +429,7 @@ Variants {
                                             anchors.centerIn: parent
                                             width: 12
                                             height: 12
-                                            source: toastSlot.modelData.appIcon || ""
+                                            source: Prefs.notifCornerBadge ? (toastSlot.modelData.appIcon || "") : ""
                                             sourceSize.width: 24
                                             sourceSize.height: 24
                                             asynchronous: true
@@ -430,7 +440,7 @@ Variants {
                                 }
 
                                 Column {
-                                    width: toastSlot.hasImage ? Math.max(80, parent.width - 58) : parent.width
+                                    width: toastSlot.hasImage ? Math.max(80, parent.width - 74) : parent.width
                                     spacing: 4
 
                                     Text {
@@ -487,7 +497,9 @@ Variants {
 
                                     Chip {
                                         required property var modelData
+                                        icon: modelData.icon || ""
                                         label: modelData.text
+                                        active: !!modelData.active
                                         chipHeight: 26
                                         fontSize: 11
                                         padX: 10

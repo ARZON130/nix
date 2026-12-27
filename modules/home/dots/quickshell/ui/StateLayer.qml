@@ -7,7 +7,7 @@ import "../services"
 // Zero idle RAM/VRAM/CPU cost: the CurveRenderer Shape is only instantiated while a ripple is actively
 // animating and torn down immediately once rippleOpacity reaches 0. Disabled under reduced motion or Game Mode.
 Item {
-    id: layer
+    id: root
 
     property bool hovered: false
     property bool pressed: false
@@ -33,14 +33,14 @@ Item {
     enabled: false
 
     function _clampCorner(r) {
-        const w = Math.max(0, layer.width);
-        const h = Math.max(0, layer.height);
-        return Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+        const w = Math.max(0, root.width);
+        const h = Math.max(0, root.height);
+        return Math.max(0, Math.min(Number(r) || 0, w * 0.5, h * 0.5));
     }
 
     function _maxCornerDist(px, py) {
-        const w = Math.max(1, layer.width);
-        const h = Math.max(1, layer.height);
+        const w = Math.max(1, root.width);
+        const h = Math.max(1, root.height);
         const d1 = px * px + py * py;
         const d2 = (w - px) * (w - px) + py * py;
         const d3 = px * px + (h - py) * (h - py);
@@ -49,64 +49,64 @@ Item {
     }
 
     function triggerRipple(px, py) {
-        if (layer.reducedMotion || layer.width <= 1 || layer.height <= 1)
+        if (root.reducedMotion || root.width <= 1 || root.height <= 1)
             return;
-        const cx = Math.max(0, Math.min(layer.width, px));
-        const cy = Math.max(0, Math.min(layer.height, py));
-        layer.pressX = cx;
-        layer.pressY = cy;
-        layer.endRadius = layer._maxCornerDist(cx, cy);
+        const cx = Math.max(0, Math.min(root.width, px));
+        const cy = Math.max(0, Math.min(root.height, py));
+        root.pressX = cx;
+        root.pressY = cy;
+        root.endRadius = root._maxCornerDist(cx, cy);
         fadeAnim.stop();
         rippleAnim.stop();
-        layer.circleRadius = 1.0;
-        layer.rippleOpacity = 0.16;
-        layer._rippleActive = true;
+        root.circleRadius = 1.0;
+        root.rippleOpacity = 0.16;
+        root._rippleActive = true;
         rippleAnim.restart();
     }
 
     onReducedMotionChanged: {
-        if (layer.reducedMotion) {
+        if (root.reducedMotion) {
             rippleAnim.stop();
             fadeAnim.stop();
-            layer.rippleOpacity = 0.0;
-            layer._rippleActive = false;
+            root.rippleOpacity = 0.0;
+            root._rippleActive = false;
         }
     }
 
     onPressedChanged: {
-        if (layer.pressed) {
-            if (layer.autoRipple)
-                layer.triggerRipple(layer.width * 0.5, layer.height * 0.5);
+        if (root.pressed) {
+            if (root.autoRipple)
+                root.triggerRipple(root.width * 0.5, root.height * 0.5);
         } else {
-            if (!rippleAnim.running && layer.rippleOpacity > 0.001)
+            if (!rippleAnim.running && root.rippleOpacity > 0.001)
                 fadeAnim.restart();
         }
     }
 
     NumberAnimation {
         id: rippleAnim
-        target: layer
+        target: root
         property: "circleRadius"
         from: 1.0
-        to: layer.endRadius
-        duration: layer.reducedMotion ? 0 : Math.round(320 * Theme.animScale)
+        to: root.endRadius
+        duration: root.reducedMotion ? 0 : Math.round(320 * Theme.animScale)
         easing.type: Easing.OutCubic
         alwaysRunToEnd: true
         onFinished: {
-            if (!layer.pressed && layer.rippleOpacity > 0.001)
+            if (!root.pressed && root.rippleOpacity > 0.001)
                 fadeAnim.restart();
         }
     }
 
     Anim {
         id: fadeAnim
-        target: layer
+        target: root
         property: "rippleOpacity"
         to: 0.0
         type: Anim.FastEffects
         onFinished: {
-            if (!rippleAnim.running && layer.rippleOpacity <= 0.001)
-                layer._rippleActive = false;
+            if (!rippleAnim.running && root.rippleOpacity <= 0.001)
+                root._rippleActive = false;
         }
     }
 
@@ -114,19 +114,19 @@ Item {
     Rectangle {
         id: base
         anchors.fill: parent
-        color: layer.tint
-        radius: layer.radius
-        topLeftRadius: layer.topLeftRadius
-        topRightRadius: layer.topRightRadius
-        bottomLeftRadius: layer.bottomLeftRadius
-        bottomRightRadius: layer.bottomRightRadius
-        opacity: layer.pressed
-            ? (layer.reducedMotion ? 0.16 : 0.10)
-            : (layer.hovered ? 0.08 : 0.0)
+        color: root.tint
+        radius: root.radius
+        topLeftRadius: root.topLeftRadius
+        topRightRadius: root.topRightRadius
+        bottomLeftRadius: root.bottomLeftRadius
+        bottomRightRadius: root.bottomRightRadius
+        opacity: root.pressed
+            ? (root.reducedMotion ? 0.16 : 0.10)
+            : (root.hovered ? 0.08 : 0.0)
 
         Behavior on opacity {
             NumberAnimation {
-                duration: layer.reducedMotion ? 0 : Theme.animFast
+                duration: root.reducedMotion ? 0 : Theme.animFast
                 easing.type: Easing.OutCubic
             }
         }
@@ -136,7 +136,7 @@ Item {
     Loader {
         id: rippleLoader
         anchors.fill: parent
-        active: layer._rippleActive && !layer.reducedMotion && layer.width > 1 && layer.height > 1
+        active: root._rippleActive && !root.reducedMotion && root.width > 1 && root.height > 1
         sourceComponent: rippleShapeComp
     }
 
@@ -147,37 +147,37 @@ Item {
             id: circle
             anchors.fill: parent
             enabled: false
-            opacity: layer.rippleOpacity
+            opacity: root.rippleOpacity
             visible: opacity > 0.001
             preferredRendererType: Shape.CurveRenderer
 
-            readonly property real tl: layer._clampCorner(layer.topLeftRadius)
-            readonly property real tr: layer._clampCorner(layer.topRightRadius)
-            readonly property real br: layer._clampCorner(layer.bottomRightRadius)
-            readonly property real bl: layer._clampCorner(layer.bottomLeftRadius)
+            readonly property real tl: root._clampCorner(root.topLeftRadius)
+            readonly property real tr: root._clampCorner(root.topRightRadius)
+            readonly property real br: root._clampCorner(root.bottomRightRadius)
+            readonly property real bl: root._clampCorner(root.bottomLeftRadius)
 
             ShapePath {
                 strokeWidth: 0
                 strokeColor: "transparent"
-                fillColor: layer.tint
+                fillColor: root.tint
                 fillGradient: RadialGradient {
-                    centerX: layer.pressX
-                    centerY: layer.pressY
-                    centerRadius: Math.max(1.0, layer.circleRadius)
-                    focalX: layer.pressX
-                    focalY: layer.pressY
+                    centerX: root.pressX
+                    centerY: root.pressY
+                    centerRadius: Math.max(1.0, root.circleRadius)
+                    focalX: root.pressX
+                    focalY: root.pressY
 
                     GradientStop {
                         position: 0.0
-                        color: Theme.alpha(layer.tint, 1.0)
+                        color: Theme.alpha(root.tint, 1.0)
                     }
                     GradientStop {
-                        position: Math.max(0.01, Math.min(0.99, 1.0 - 0.22 * layer.endRadius / Math.max(1.0, layer.circleRadius)))
-                        color: Theme.alpha(layer.tint, 1.0)
+                        position: Math.max(0.01, Math.min(0.99, 1.0 - 0.22 * root.endRadius / Math.max(1.0, root.circleRadius)))
+                        color: Theme.alpha(root.tint, 1.0)
                     }
                     GradientStop {
                         position: 1.0
-                        color: Theme.alpha(layer.tint, Math.max(0.0, Math.min(1.0, (layer.circleRadius / Math.max(1.0, layer.endRadius) - 0.88) / 0.12)))
+                        color: Theme.alpha(root.tint, Math.max(0.0, Math.min(1.0, (root.circleRadius / Math.max(1.0, root.endRadius) - 0.88) / 0.12)))
                     }
                 }
 
@@ -185,7 +185,7 @@ Item {
                 startY: 0
 
                 PathLine {
-                    x: Math.max(circle.tl, layer.width - circle.tr)
+                    x: Math.max(circle.tl, root.width - circle.tr)
                     y: 0
                 }
                 PathArc {
@@ -195,8 +195,8 @@ Item {
                     radiusY: circle.tr
                 }
                 PathLine {
-                    x: layer.width
-                    y: Math.max(circle.tr, layer.height - circle.br)
+                    x: root.width
+                    y: Math.max(circle.tr, root.height - circle.br)
                 }
                 PathArc {
                     relativeX: -circle.br
@@ -206,7 +206,7 @@ Item {
                 }
                 PathLine {
                     x: circle.bl
-                    y: layer.height
+                    y: root.height
                 }
                 PathArc {
                     relativeX: -circle.bl
@@ -219,8 +219,8 @@ Item {
                     y: circle.tl
                 }
                 PathArc {
-                    x: circle.tl
-                    y: 0
+                    relativeX: circle.tl
+                    relativeY: -circle.tl
                     radiusX: circle.tl
                     radiusY: circle.tl
                 }

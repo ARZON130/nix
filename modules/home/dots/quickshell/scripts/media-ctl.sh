@@ -21,6 +21,8 @@ QUEUE_FILE="$STATE_DIR/music-queue.json"
 SHUFFLE_FLAG_FILE="$STATE_DIR/music-shuffle"
 PLAYLIST_FILE="$STATE_DIR/current-playlist.m3u"
 LIB_FILE="$STATE_DIR/music-library.json"
+PLAYLISTS_FILE="$STATE_DIR/music-playlists.json"
+PLAYLISTS_DIR="$STATE_DIR/music-playlists"
 FAV_FILE="$STATE_DIR/music-favorites.json"
 SEARCH_FILE="/tmp/arzon-wl-music-search.json"
 FILTER_FILE="/tmp/arzon-wl-music-filter"
@@ -32,12 +34,16 @@ PREFETCH_LOCK="/tmp/arzon-wl-thumb-prefetch.lock"
 PREFETCH_AGAIN="/tmp/arzon-wl-thumb-prefetch.again"
 MPV_PID_FILE="/tmp/arzon-wl-mpv.pid"
 MPV_SOCK="/tmp/arzon-mpv.sock"
+MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
+MPV_GUARD_SCRIPT="$SCRIPT_DIR/mpv-guard.lua"
+MPV_YTDL_FORMAT="bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[protocol=m3u8_native]/bestaudio/best"
+MPV_LAVF_RECONNECT="reconnect=1,reconnect_streamed=1,reconnect_delay_max=3"
 MEDIA_LISTEN_PID="/tmp/arzon-wl-media-listen.pid"
 MEDIA_VOL_DRAG_TS="/tmp/arzon-wl-media-vol-dragging.ts"
 MEDIA_SEEK_DRAG_TS="/tmp/arzon-wl-media-seek-dragging.ts"
 
 WINDOW_SIZE=60
-FULL_RENDER_MAX=200
+FULL_RENDER_MAX=2000
 
 active_max_vol() {
   if [ -r "$BOOST_FILE" ] && [ "$(tr -d '[:space:]' < "$BOOST_FILE" 2>/dev/null || true)" = "true" ]; then
@@ -49,7 +55,7 @@ active_max_vol() {
 
 PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
 
-mkdir -p "$STATE_DIR" "$THUMB_CACHE_DIR" "$HOME/Music"
+mkdir -p "$STATE_DIR" "$PLAYLISTS_DIR" "$THUMB_CACHE_DIR" "$HOME/Music"
 
 spawn_detached() {
   if command -v setsid >/dev/null 2>&1; then
@@ -65,10 +71,423 @@ notify_low() {
 }
 
 ensure_files() {
+  mkdir -p "$STATE_DIR" "$PLAYLISTS_DIR"
   [ -s "$LIB_FILE" ] || printf '{"synced_at":"","tracks":[]}\n' > "$LIB_FILE"
   [ -s "$FAV_FILE" ] || printf '[]\n' > "$FAV_FILE"
   [ -s "$SEARCH_FILE" ] || printf '[]\n' > "$SEARCH_FILE"
   [ -s "$QUEUE_FILE" ] || printf '[]\n' > "$QUEUE_FILE"
+  ensure_playlists_catalog
+}
+
+sanitize_playlist_id() {
+  local raw="${1:-}" pid=""
+  raw="$(printf '%s' "$raw" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  case "$raw" in
+    *"list="*)
+      pid="${raw#*list=}"
+      pid="${pid%%&*}"
+      pid="${pid%%#*}"
+      ;;
+    *"/browse/"*)
+      pid="${raw#*/browse/}"
+      pid="${pid%%\?*}"
+      pid="${pid%%/*}"
+      ;;
+    *)
+      pid="$raw"
+      ;;
+  esac
+  # YouTube Music browse URLs prefix playlist IDs with "VL" (e.g. VLLM, VLPL...)
+  case "$pid" in
+    VLLM) pid="LM" ;;
+    VLPL*|VLRD*|VLLR*|VLOL*) pid="${pid#VL}" ;;
+  esac
+  pid="$(printf '%s' "$pid" | tr -cd 'A-Za-z0-9_-')"
+  printf '%s' "$pid"
+}
+
+playlist_cache_file() {
+  local pid
+  pid="$(sanitize_playlist_id "${1:-LM}")"
+  [ -n "$pid" ] || pid="LM"
+  printf '%s/%s.json' "$PLAYLISTS_DIR" "$pid"
+}
+
+ensure_playlists_catalog() {
+  mkdir -p "$PLAYLISTS_DIR"
+  local lm_file="$PLAYLISTS_DIR/LM.json"
+  # One-time migration: seed LM cache from existing music-library.json if present
+  if [ ! -s "$lm_file" ] && [ -s "$LIB_FILE" ]; then
+    cp -f "$LIB_FILE" "$lm_file" 2>/dev/null || true
+  fi
+  if [ ! -s "$PLAYLISTS_FILE" ] || ! jq -e '.playlists | type == "array"' "$PLAYLISTS_FILE" >/dev/null 2>&1; then
+    local lm_cnt=0 lm_ts=""
+    if [ -s "$lm_file" ]; then
+      lm_cnt="$(jq '.tracks | length' "$lm_file" 2>/dev/null || echo 0)"
+      lm_ts="$(jq -r '.synced_at // ""' "$lm_file" 2>/dev/null || echo '')"
+    fi
+    jq -cn --argjson cnt "$lm_cnt" --arg ts "$lm_ts" '{
+      active_id: "LM",
+      playlists: [
+        { id: "LM", title: "Liked Music", count: $cnt, synced_at: $ts, manual: false, builtin: true }
+      ]
+    }' > "$PLAYLISTS_FILE"
+  fi
+}
+
+active_playlist_id() {
+  ensure_playlists_catalog
+  local pid
+  pid="$(jq -r '.active_id // "LM"' "$PLAYLISTS_FILE" 2>/dev/null || echo "LM")"
+  pid="$(sanitize_playlist_id "$pid")"
+  [ -n "$pid" ] || pid="LM"
+  printf '%s' "$pid"
+}
+
+playlist_title_for() {
+  local pid="${1:-LM}"
+  ensure_playlists_catalog
+  local t
+  t="$(jq -r --arg id "$pid" '(.playlists // [])[] | select(.id == $id) | .title // ""' "$PLAYLISTS_FILE" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$t" ]; then
+    printf '%s' "$t"
+  elif [ "$pid" = "LM" ]; then
+    printf 'Liked Music'
+  else
+    printf '%s' "$pid"
+  fi
+}
+
+activate_playlist_cache() {
+  local pid="${1:-LM}"
+  local cache_f tmp_lib
+  cache_f="$(playlist_cache_file "$pid")"
+  tmp_lib="$(mktemp "${LIB_FILE}.tmp.XXXXXX")"
+  if [ -s "$cache_f" ]; then
+    cp -f "$cache_f" "$tmp_lib" && mv -f "$tmp_lib" "$LIB_FILE"
+  else
+    printf '{"synced_at":"","tracks":[]}\n' > "$tmp_lib" && mv -f "$tmp_lib" "$LIB_FILE"
+  fi
+}
+
+# Stream full library + playlists + favorites + search payload to QML via jq --slurpfile.
+# Never passes large JSON payloads through --argjson argv, avoiding Linux MAX_ARG_STRLEN (128KB) E2BIG.
+emit_library_json() {
+  ensure_files
+  local cur_id="" shuf=false busy=false smsg=""
+  [ -r "$CURRENT_ID_FILE" ] && IFS= read -r cur_id < "$CURRENT_ID_FILE" || true
+  if [ -r "$SHUFFLE_FLAG_FILE" ] && [ "$(tr -d '[:space:]' < "$SHUFFLE_FLAG_FILE" 2>/dev/null || true)" = "true" ]; then
+    shuf=true
+  fi
+  [ -f "$BUSY_FILE" ] && busy=true
+  [ -r "$STATUS_FILE" ] && IFS= read -r smsg < "$STATUS_FILE" || true
+
+  local lib_f="$LIB_FILE" pl_f="$PLAYLISTS_FILE" fav_f="$FAV_FILE" sr_f="$SEARCH_FILE" cached_f=""
+  local tmp_dir=""
+  tmp_dir="$(mktemp -d /tmp/arzon-libjson-XXXXXX)"
+  trap 'rm -rf "${tmp_dir:-}"' RETURN
+
+  cached_f="$tmp_dir/cached.json"
+  find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' -printf '%f\n' 2>/dev/null \
+    | jq -R . | jq -cs 'map({key: ., value: true}) | from_entries' > "$cached_f" 2>/dev/null || printf '{}\n' > "$cached_f"
+
+  if [ ! -s "$lib_f" ] || ! jq -e 'type == "object"' "$lib_f" >/dev/null 2>&1; then
+    printf '{"synced_at":"","tracks":[]}\n' > "$tmp_dir/lib.json"
+    lib_f="$tmp_dir/lib.json"
+  fi
+  if [ ! -s "$pl_f" ] || ! jq -e 'type == "object" and (.playlists | type == "array")' "$pl_f" >/dev/null 2>&1; then
+    printf '{"active_id":"LM","playlists":[{"id":"LM","title":"Liked Music","count":0,"synced_at":"","manual":false,"builtin":true}]}\n' > "$tmp_dir/pl.json"
+    pl_f="$tmp_dir/pl.json"
+  fi
+  if [ ! -s "$fav_f" ] || ! jq -e 'type == "array"' "$fav_f" >/dev/null 2>&1; then
+    printf '[]\n' > "$tmp_dir/fav.json"
+    fav_f="$tmp_dir/fav.json"
+  fi
+  if [ ! -s "$sr_f" ] || ! jq -e 'type == "array"' "$sr_f" >/dev/null 2>&1; then
+    printf '[]\n' > "$tmp_dir/sr.json"
+    sr_f="$tmp_dir/sr.json"
+  fi
+
+  jq -cn \
+    --slurpfile lib_arr "$lib_f" \
+    --slurpfile pl_arr "$pl_f" \
+    --slurpfile fav_arr "$fav_f" \
+    --slurpfile sr_arr "$sr_f" \
+    --slurpfile cached_arr "$cached_f" \
+    --arg tdir "$THUMB_CACHE_DIR" \
+    --arg cid "$cur_id" \
+    --argjson shuf "$shuf" \
+    --argjson busy "$busy" \
+    --arg smsg "$smsg" '
+    ($lib_arr[0] // {synced_at:"", tracks:[]}) as $lib |
+    ($pl_arr[0] // {active_id:"LM", playlists:[]}) as $pl |
+    ($fav_arr[0] // []) as $fav |
+    ($sr_arr[0] // []) as $sr |
+    ($cached_arr[0] // {}) as $cached |
+    ($fav | map(if type == "string" then . elif type == "object" then (.id // empty) else empty end)) as $fids |
+    def yt_vid:
+      if ((.id // "") | test("^yt:[A-Za-z0-9_-]{11}$")) then (.id | sub("^yt:"; "")) else "" end;
+    def best_remote_thumb($vid):
+      if ((.thumbnail // "") | tostring | test("^https?://")) then (.thumbnail | tostring)
+      elif ((.thumb // "") | tostring | test("^https?://")) then (.thumb | tostring)
+      elif ((.thumbnails // []) | type == "array" and length > 0) then
+        (((.thumbnails | map(select(type == "object" and (.url // "") != "" and ((.url | tostring) | test("^https?://")))) | last | .url) // "") | tostring)
+      else "" end |
+      if . != "" then .
+      elif ($vid | length) == 11 then ("https://i.ytimg.com/vi/" + $vid + "/mqdefault.jpg")
+      else "" end;
+    def resolve_art:
+      (yt_vid) as $vid |
+      (if (.thumb_path // "") != "" then (.thumb_path | split("/") | last)
+       elif ($vid | length) == 11 then ($vid + ".jpg")
+       elif ((.id // "") | startswith("local:")) then ("local-" + (.id | sub("^local:"; "")) + ".jpg")
+       else "" end) as $fn |
+      if ($fn != "" and $cached[$fn] == true) then ($tdir + "/" + $fn)
+      else best_remote_thumb($vid)
+      end;
+    def fmt_track:
+      (.id // "") as $tid |
+      (yt_vid) as $vid |
+      {
+        id: $tid,
+        title: (.title // "Untitled"),
+        artist: (.artist // "YouTube Music"),
+        art: resolve_art,
+        fallback_art: (if ($vid | length) == 11 then ("https://i.ytimg.com/vi/" + $vid + "/mqdefault.jpg") else "" end),
+        fav: (($fids | index($tid)) != null)
+      };
+    (($lib.tracks // []) | map(select(type == "object") | fmt_track)) as $items |
+    (($sr // []) | map(select(type == "object") | fmt_track)) as $sitems |
+    ($items | map(.id) | index($cid)) as $apos |
+    ($pl.active_id // "LM") as $apid |
+    (($pl.playlists // [])
+      | if length > 0 then .
+        else [{id:"LM", title:"Liked Music", count:($items | length), synced_at:($lib.synced_at // ""), manual:false, builtin:true}]
+        end
+      | map(if .id == $apid and (.count // 0) == 0 and ($items | length) > 0 then . + {count: ($items | length)} else . end)
+    ) as $plist |
+    {
+      busy: $busy,
+      shuffle_on: $shuf,
+      status_msg: $smsg,
+      synced_at: ($lib.synced_at // ""),
+      library_count: ($items | length),
+      favorites_count: ($fids | length),
+      active_pos: ($apos // -1),
+      active_track: (if $apos != null then $items[$apos] else null end),
+      active_playlist_id: $apid,
+      playlists: $plist,
+      library_items: $items,
+      search_results: $sitems
+    }
+  '
+}
+
+run_sync_playlist() {
+  ensure_files
+  local pid ptitle cache_f ff_prof tmp_prof="" tmp_jsonl="" tmp_lib="" tmp_cat="" tmp_mirror=""
+  pid="$(sanitize_playlist_id "${1:-}")"
+  [ -n "$pid" ] || pid="$(active_playlist_id)"
+  ptitle="$(playlist_title_for "$pid")"
+  cache_f="$(playlist_cache_file "$pid")"
+
+  if ! command -v yt-dlp >/dev/null 2>&1; then
+    local msg="yt-dlp not installed"
+    printf '%s\n' "$msg" > "$STATUS_FILE"
+    rm -f "$BUSY_FILE"
+    printf '%s\n' "$msg" >&2
+    return 1
+  fi
+
+  touch "$BUSY_FILE"
+  printf 'Syncing %s...\n' "$ptitle" > "$STATUS_FILE"
+
+  cleanup_sync() {
+    rm -f "${tmp_jsonl:-}" "${tmp_lib:-}" "${tmp_cat:-}" "${tmp_mirror:-}" "$BUSY_FILE"
+    [ -n "${tmp_prof:-}" ] && rm -rf "$tmp_prof"
+  }
+  trap cleanup_sync RETURN
+
+  ff_prof="$(find_firefox_profile_dir || true)"
+  if [ -z "$ff_prof" ]; then
+    local msg="Firefox profile not found — sign in to YouTube Music in Firefox"
+    printf '%s\n' "$msg" > "$STATUS_FILE"
+    printf '%s\n' "$msg" >&2
+    return 1
+  fi
+
+  tmp_prof="$(mktemp -d /tmp/arzon-yt-cookies-XXXXXX)"
+  tmp_jsonl="$(mktemp /tmp/arzon-yt-sync-XXXXXX.jsonl)"
+  cp -f "$ff_prof/cookies.sqlite"* "$tmp_prof/" 2>/dev/null || true
+
+  local yt_rc=0
+  timeout 90 yt-dlp \
+    --cookies-from-browser "firefox:${tmp_prof}" \
+    --flat-playlist \
+    --dump-json \
+    --playlist-end 2000 \
+    --no-warnings \
+    "https://music.youtube.com/playlist?list=${pid}" > "$tmp_jsonl" 2>/dev/null || yt_rc=$?
+
+  if [ -s "$tmp_jsonl" ] && jq -se 'length > 0' "$tmp_jsonl" >/dev/null 2>&1; then
+    local now_str cnt resolved_title
+    now_str="$(date '+%d/%m %H:%M')"
+    tmp_lib="$(mktemp "${cache_f}.tmp.XXXXXX")"
+    if jq -sc --arg ts "$now_str" --arg tdir "$THUMB_CACHE_DIR" --arg pid "$pid" --arg fallback_title "$ptitle" '
+      def best_thumb:
+        (if ((.thumbnail // "") | tostring | test("^https?://")) then (.thumbnail | tostring) else null end) //
+        ((.thumbnails // []) | map(select(.url != null and (.url | test("googleusercontent\\.com")))) | max_by((.width // 0) * (.height // 0)) | .url) //
+        ((.thumbnails // []) | map(select(.url != null and (.width // 0) > 0 and (.width == .height))) | max_by(.width) | .url) //
+        ((.thumbnails // []) | map(select(.url != null and ((.url | tostring) | test("^https?://")))) | last | .url) //
+        (if ((.id // "") | tostring | test("^[A-Za-z0-9_-]{11}$")) then ("https://i.ytimg.com/vi/" + (.id | tostring) + "/mqdefault.jpg") else "" end);
+      ([.[] | select(type == "object" and .id != null)]) as $entries |
+      ((if $pid == "LM" then "Liked Music"
+        else (($entries[0].playlist_title // $entries[0].playlist // $fallback_title) | tostring)
+        end) | if length > 0 then . else $fallback_title end) as $resolved_title |
+      {
+        id: $pid,
+        title: $resolved_title,
+        synced_at: $ts,
+        tracks: [$entries[] | {
+          id: ("yt:" + .id),
+          title: ((.title // "Untitled") | .[0:64]),
+          artist: ((.uploader // .channel // "YouTube Music") | .[0:36]),
+          url: ("https://music.youtube.com/watch?v=" + .id),
+          thumb: best_thumb,
+          thumb_path: ($tdir + "/" + .id + ".jpg"),
+          source: (if $pid == "LM" then "liked" else "playlist" end)
+        }]
+      }
+    ' "$tmp_jsonl" > "$tmp_lib" && [ -s "$tmp_lib" ]; then
+      mv -f "$tmp_lib" "$cache_f"
+      tmp_lib=""
+    else
+      local msg="Failed to parse ${ptitle} playlist data"
+      printf '%s\n' "$msg" > "$STATUS_FILE"
+      printf '%s\n' "$msg" >&2
+      return 1
+    fi
+
+    cnt="$(jq '.tracks | length' "$cache_f" 2>/dev/null || echo 0)"
+    resolved_title="$(jq -r '.title // ""' "$cache_f" 2>/dev/null || echo "$ptitle")"
+    [ -n "$resolved_title" ] || resolved_title="$ptitle"
+
+    tmp_cat="$(mktemp "${PLAYLISTS_FILE}.tmp.XXXXXX")"
+    if jq -c --arg id "$pid" --arg title "$resolved_title" --argjson cnt "$cnt" --arg ts "$now_str" '
+      .playlists = (
+        if ((.playlists // []) | any(.id == $id)) then
+          (.playlists | map(if .id == $id then . + { title: $title, count: $cnt, synced_at: $ts } else . end))
+        else
+          ((.playlists // []) + [{ id: $id, title: $title, count: $cnt, synced_at: $ts, manual: true, builtin: ($id == "LM") }])
+        end
+      )
+    ' "$PLAYLISTS_FILE" > "$tmp_cat" && [ -s "$tmp_cat" ]; then
+      mv -f "$tmp_cat" "$PLAYLISTS_FILE"
+      tmp_cat=""
+    fi
+
+    if [ "$(active_playlist_id)" = "$pid" ]; then
+      tmp_mirror="$(mktemp "${LIB_FILE}.tmp.XXXXXX")"
+      cp -f "$cache_f" "$tmp_mirror" && mv -f "$tmp_mirror" "$LIB_FILE"
+      tmp_mirror=""
+    fi
+
+    local ok_msg="Synced ${resolved_title} (${cnt} tracks · ${now_str})"
+    printf '%s\n' "$ok_msg" > "$STATUS_FILE"
+    notify_low "YouTube Music Synced" "${resolved_title}: ${cnt} tracks cached locally"
+    spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
+    printf '%s\n' "$ok_msg"
+    return 0
+  else
+    local err_msg="Sync failed for ${ptitle} (check Firefox YouTube sign-in)"
+    [ "$yt_rc" -eq 124 ] && err_msg="Sync timed out for ${ptitle}"
+    printf '%s\n' "$err_msg" > "$STATUS_FILE"
+    notify_low "Music Sync" "Could not read ${ptitle} — ensure you are signed in to YouTube Music in Firefox."
+    printf '%s\n' "$err_msg" >&2
+    return 1
+  fi
+}
+
+run_discover_playlists() {
+  ensure_files
+  local ff_prof tmp_prof="" tmp_jsonl="" tmp_cat=""
+
+  if ! command -v yt-dlp >/dev/null 2>&1; then
+    local msg="yt-dlp not installed"
+    printf '%s\n' "$msg" > "$STATUS_FILE"
+    rm -f "$BUSY_FILE"
+    printf '%s\n' "$msg" >&2
+    return 1
+  fi
+
+  touch "$BUSY_FILE"
+  printf 'Discovering YouTube playlists...\n' > "$STATUS_FILE"
+
+  cleanup_disc() {
+    rm -f "${tmp_jsonl:-}" "${tmp_cat:-}" "$BUSY_FILE"
+    [ -n "${tmp_prof:-}" ] && rm -rf "$tmp_prof"
+  }
+  trap cleanup_disc RETURN
+
+  ff_prof="$(find_firefox_profile_dir || true)"
+  if [ -z "$ff_prof" ]; then
+    local msg="Firefox profile not found"
+    printf '%s\n' "$msg" > "$STATUS_FILE"
+    printf '%s\n' "$msg" >&2
+    return 1
+  fi
+
+  tmp_prof="$(mktemp -d /tmp/arzon-yt-cookies-XXXXXX)"
+  tmp_jsonl="$(mktemp /tmp/arzon-yt-pl-XXXXXX.jsonl)"
+  cp -f "$ff_prof/cookies.sqlite"* "$tmp_prof/" 2>/dev/null || true
+
+  timeout 35 yt-dlp \
+    --cookies-from-browser "firefox:${tmp_prof}" \
+    --flat-playlist \
+    --dump-json \
+    --no-warnings \
+    "https://www.youtube.com/feed/playlists" > "$tmp_jsonl" 2>/dev/null || true
+
+  if [ -s "$tmp_jsonl" ] && jq -se 'length > 0' "$tmp_jsonl" >/dev/null 2>&1; then
+    tmp_cat="$(mktemp "${PLAYLISTS_FILE}.tmp.XXXXXX")"
+    if jq -cn --slurpfile cat "$PLAYLISTS_FILE" --slurpfile found "$tmp_jsonl" '
+      ($cat[0] // { active_id: "LM", playlists: [] }) as $cur |
+      ($cur.playlists // []) as $existing |
+      ($existing | map({ key: .id, value: . }) | from_entries) as $emap |
+      ($found | map(
+        select(type == "object" and (.id // "") != "" and .id != "WL" and .id != "LL" and .id != "LM") |
+        {
+          id: (.id | tostring),
+          title: ((.title // .id) | tostring | .[0:48]),
+          count: (if ($emap[.id | tostring] != null) then ($emap[.id | tostring].count // 0) else 0 end),
+          synced_at: (if ($emap[.id | tostring] != null) then ($emap[.id | tostring].synced_at // "") else "" end),
+          manual: (if ($emap[.id | tostring] != null) then ($emap[.id | tostring].manual // false) else false end),
+          builtin: false
+        }
+      )) as $disc |
+      ($disc | map(.id)) as $dids |
+      ($emap["LM"] // { id: "LM", title: "Liked Music", count: 0, synced_at: "", manual: false, builtin: true }) as $lm |
+      ($existing | map(select(.id != "LM" and (.manual == true) and (($dids | index(.id)) == null)))) as $manuals |
+      {
+        active_id: ($cur.active_id // "LM"),
+        playlists: ([$lm] + $disc + $manuals)
+      }
+    ' > "$tmp_cat" && [ -s "$tmp_cat" ]; then
+      mv -f "$tmp_cat" "$PLAYLISTS_FILE"
+      tmp_cat=""
+      local pl_cnt ok_msg
+      pl_cnt="$(jq '.playlists | length' "$PLAYLISTS_FILE" 2>/dev/null || echo 1)"
+      ok_msg="Found ${pl_cnt} playlists in your YouTube library"
+      printf '%s\n' "$ok_msg" > "$STATUS_FILE"
+      printf '%s\n' "$ok_msg"
+      return 0
+    fi
+  fi
+
+  local err_msg="Could not discover playlists (check Firefox YouTube sign-in)"
+  printf '%s\n' "$err_msg" > "$STATUS_FILE"
+  printf '%s\n' "$err_msg" >&2
+  return 1
 }
 
 # Derive a safe, deterministic cache key (<id>.jpg) from a track id or URL.
@@ -520,7 +939,53 @@ stop_mpv() {
     [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
     rm -f "$MPV_PID_FILE"
   fi
-  rm -f "$MPV_SOCK"
+  rm -f "$MPV_SOCK" "$MPV_STATE_FILE"
+}
+
+normalize_play_url() {
+  local raw="${1:-}"
+  case "$raw" in
+    https://music.youtube.com/watch\?*)
+      printf 'https://www.youtube.com/watch?%s' "${raw#https://music.youtube.com/watch?}"
+      ;;
+    *)
+      printf '%s' "$raw"
+      ;;
+  esac
+}
+
+launch_mpv_single() {
+  local display_title="$1" raw_url="$2"
+  local url
+  url="$(normalize_play_url "$raw_url")"
+  printf '{"state":"loading","error":"","consecutive_errors":0,"vol":100,"muted":false,"paused":false,"idle":false,"pos":0,"dur":0,"url":"","ts":%s}\n' "$(date +%s)" > "$MPV_STATE_FILE"
+  spawn_detached bash -c '
+    mpv --no-video --no-terminal --force-window=no \
+      --force-media-title="$1" \
+      --input-ipc-server="'"$MPV_SOCK"'" \
+      --script="'"$MPV_GUARD_SCRIPT"'" \
+      --ytdl-format="'"$MPV_YTDL_FORMAT"'" \
+      --stream-lavf-o="'"$MPV_LAVF_RECONNECT"'" \
+      --cache=yes --demuxer-max-bytes=32MiB --demuxer-readahead-secs=20 \
+      "$2" </dev/null >/dev/null 2>&1 &
+    printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
+  ' _ "$display_title" "$url"
+}
+
+launch_mpv_playlist() {
+  local start_idx="${1:-0}"
+  printf '{"state":"loading","error":"","consecutive_errors":0,"vol":100,"muted":false,"paused":false,"idle":false,"pos":0,"dur":0,"url":"","ts":%s}\n' "$(date +%s)" > "$MPV_STATE_FILE"
+  spawn_detached bash -c '
+    mpv --no-video --no-terminal --force-window=no \
+      --input-ipc-server="'"$MPV_SOCK"'" \
+      --script="'"$MPV_GUARD_SCRIPT"'" \
+      --ytdl-format="'"$MPV_YTDL_FORMAT"'" \
+      --stream-lavf-o="'"$MPV_LAVF_RECONNECT"'" \
+      --cache=yes --demuxer-max-bytes=32MiB --demuxer-readahead-secs=20 \
+      --playlist-start="$1" \
+      --playlist="'"$PLAYLIST_FILE"'" </dev/null >/dev/null 2>&1 &
+    printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
+  ' _ "$start_idx"
 }
 
 ensure_current_art_async() {
@@ -553,14 +1018,7 @@ play_track() {
   local display_title="$title"
   [ -n "$artist" ] && [ "$artist" != "YouTube Music" ] && display_title="${title} — ${artist}"
 
-  spawn_detached bash -c '
-    mpv --no-video --no-terminal \
-      --force-media-title="$1" \
-      --input-ipc-server="'"$MPV_SOCK"'" \
-      --ytdl-format="bestaudio/best" \
-      "$2" </dev/null >/dev/null 2>&1 &
-    printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
-  ' _ "$display_title" "$url"
+  launch_mpv_single "$display_title" "$url"
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing: %s\n' "$title" > "$STATUS_FILE"
@@ -635,7 +1093,8 @@ write_m3u_from_tracks_json() {
     printf '%s' "$tracks_json" | jq -r '.[] | select((.url // "") != "") |
       ((.title // "Untitled") | gsub("[\r\n]"; " ")) as $ti |
       ((.artist // "") | gsub("[\r\n]"; " ")) as $ar |
-      "#EXTINF:-1," + (if ($ar != "" and $ar != "YouTube Music" and $ar != "Local Music") then ($ti + " — " + $ar) else $ti end) + "\n" + .url'
+      ((.url // "") | sub("^https://music\\.youtube\\.com/watch\\?"; "https://www.youtube.com/watch?")) as $u |
+      "#EXTINF:-1," + (if ($ar != "" and $ar != "YouTube Music" and $ar != "Local Music") then ($ti + " — " + $ar) else $ti end) + "\n" + $u'
   } > "$tmp_pl" && mv -f "$tmp_pl" "$target"
 }
 
@@ -676,14 +1135,7 @@ play_from_context() {
   printf '%s\n' "$tid" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$tid" "$url" "$thumb"
 
-  spawn_detached bash -c '
-    mpv --no-video --no-terminal \
-      --input-ipc-server="'"$MPV_SOCK"'" \
-      --ytdl-format="bestaudio/best" \
-      --playlist-start="$1" \
-      --playlist="'"$PLAYLIST_FILE"'" </dev/null >/dev/null 2>&1 &
-    printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
-  ' _ "$start_idx"
+  launch_mpv_playlist "$start_idx"
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing (%s/%s): %s\n' "$(( start_idx + 1 ))" "$count" "$title" > "$STATUS_FILE"
@@ -747,13 +1199,7 @@ play_library_list() {
   [ -n "$first_id" ] && printf '%s\n' "$first_id" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$first_id" "$first_url" "$first_thumb"
 
-  spawn_detached bash -c '
-    mpv --no-video --no-terminal \
-      --input-ipc-server="'"$MPV_SOCK"'" \
-      --ytdl-format="bestaudio/best" \
-      --playlist="'"$PLAYLIST_FILE"'" </dev/null >/dev/null 2>&1 &
-    printf "%s\n" "$!" > "'"$MPV_PID_FILE"'"
-  '
+  launch_mpv_playlist 0
 
   printf 'mpv\n' > "$PLAYER_FILE"
   if [ "$do_shuffle" = "true" ]; then
@@ -1074,6 +1520,10 @@ case "$cmd" in
     emit_music_json auto
     ;;
 
+  library-json)
+    emit_library_json
+    ;;
+
   set-tab)
     tab="${2:-now}"
     case "$tab" in now|music) ;; *) tab="now" ;; esac
@@ -1223,28 +1673,30 @@ case "$cmd" in
 
   search)
     query="${2:-}"
-    [ -z "$query" ] && { printf '[]\n' > "$SEARCH_FILE"; exit 0; }
-    if ! command -v yt-dlp >/dev/null 2>&1; then
-      printf 'yt-dlp not installed yet — run nh os switch\n' > "$STATUS_FILE"
-      push_music_status
+    if [ -z "$query" ]; then
+      printf '[]\n' > "$SEARCH_FILE"
+      rm -f "$BUSY_FILE"
+      printf 'Search cleared\n'
       exit 0
+    fi
+    if ! command -v yt-dlp >/dev/null 2>&1; then
+      printf 'yt-dlp not installed\n' > "$STATUS_FILE"
+      rm -f "$BUSY_FILE"
+      printf 'yt-dlp not installed\n' >&2
+      exit 1
     fi
     touch "$BUSY_FILE"
     printf 'Searching "%s"...\n' "$query" > "$STATUS_FILE"
-    push_music_ui false
-    spawn_detached "$0" _search-worker "$query"
-    ;;
-
-  _search-worker)
-    query="${2:-}"
     raw="$(timeout 25 yt-dlp --flat-playlist --dump-single-json --no-warnings "ytsearch8:${query}" 2>/dev/null || true)"
     if [ -n "$raw" ] && printf '%s' "$raw" | jq -e '.entries' >/dev/null 2>&1; then
+      tmp_sr="$(mktemp "${SEARCH_FILE}.tmp.XXXXXX")"
       printf '%s' "$raw" | jq -c --arg tdir "$THUMB_CACHE_DIR" '
         def best_thumb:
+          (if ((.thumbnail // "") | tostring | test("^https?://")) then (.thumbnail | tostring) else null end) //
           ((.thumbnails // []) | map(select(.url != null and (.url | test("googleusercontent\\.com")))) | max_by((.width // 0) * (.height // 0)) | .url) //
           ((.thumbnails // []) | map(select(.url != null and (.width // 0) > 0 and (.width == .height))) | max_by(.width) | .url) //
-          ((.thumbnails // []) | map(select(.url != null)) | last | .url) //
-          ("https://i.ytimg.com/vi/" + .id + "/hqdefault.jpg");
+          ((.thumbnails // []) | map(select(.url != null and ((.url | tostring) | test("^https?://")))) | last | .url) //
+          (if ((.id // "") | tostring | test("^[A-Za-z0-9_-]{11}$")) then ("https://i.ytimg.com/vi/" + (.id | tostring) + "/mqdefault.jpg") else "" end);
         [(.entries // [])[] | select(.id != null) | {
           id: ("yt:" + .id),
           title: ((.title // "Untitled") | .[0:44]),
@@ -1254,87 +1706,140 @@ case "$cmd" in
           thumb_path: ($tdir + "/" + .id + ".jpg"),
           source: "search"
         }]
-      ' > "$SEARCH_FILE"
+      ' > "$tmp_sr" && mv -f "$tmp_sr" "$SEARCH_FILE"
       cnt="$(jq 'length' "$SEARCH_FILE" 2>/dev/null || echo 0)"
       printf 'Found %s tracks for "%s"\n' "$cnt" "$query" > "$STATUS_FILE"
+      rm -f "$BUSY_FILE"
       spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
+      printf 'Found %s tracks for "%s"\n' "$cnt" "$query"
+      exit 0
     else
       printf '[]\n' > "$SEARCH_FILE"
       printf 'No results for "%s"\n' "$query" > "$STATUS_FILE"
+      rm -f "$BUSY_FILE"
+      printf 'No results for "%s"\n' "$query"
+      exit 0
     fi
-    rm -f "$BUSY_FILE"
-    push_music_ui false
+    ;;
+
+  _search-worker)
+    exec "$0" search "${2:-}"
     ;;
 
   sync)
-    if ! command -v yt-dlp >/dev/null 2>&1; then
-      printf 'yt-dlp not installed yet — run nh os switch\n' > "$STATUS_FILE"
-      notify_low "Music Sync" "yt-dlp not installed yet — run nh os switch first."
-      push_music_status
-      exit 0
-    fi
-    touch "$BUSY_FILE"
-    printf 'Syncing YouTube Liked Music...\n' > "$STATUS_FILE"
-    push_music_ui false
-    spawn_detached "$0" _sync-worker
+    run_sync_playlist "${2:-}"
+    exit $?
     ;;
 
   _sync-worker)
+    run_sync_playlist "${2:-}"
+    exit $?
+    ;;
+
+  discover-playlists)
+    run_discover_playlists
+    exit $?
+    ;;
+
+  _discover-playlists-worker)
+    run_discover_playlists
+    exit $?
+    ;;
+
+  select-playlist)
     ensure_files
-    ff_prof="$(find_firefox_profile_dir || true)"
-    if [ -z "$ff_prof" ]; then
-      printf 'Firefox profile not found — showing ~/Music & favorites\n' > "$STATUS_FILE"
-      rm -f "$BUSY_FILE"
-      push_music_ui false
+    pid="$(sanitize_playlist_id "${2:-}")"
+    [ -n "$pid" ] || exit 0
+    tmp_cat="$(mktemp "${PLAYLISTS_FILE}.tmp.XXXXXX")"
+    jq -c --arg id "$pid" '.active_id = $id' "$PLAYLISTS_FILE" > "$tmp_cat" && mv -f "$tmp_cat" "$PLAYLISTS_FILE"
+    activate_playlist_cache "$pid"
+    ptitle="$(playlist_title_for "$pid")"
+    cnt="$(jq '.tracks | length' "$LIB_FILE" 2>/dev/null || echo 0)"
+    if [ "$cnt" -eq 0 ]; then
+      printf 'Selected %s (not synced yet)\n' "$ptitle" > "$STATUS_FILE"
+      printf 'NEEDS_SYNC:%s\n' "$pid"
+    else
+      printf '%s (%s tracks)\n' "$ptitle" "$cnt" > "$STATUS_FILE"
+      printf 'OK:%s:%s\n' "$pid" "$cnt"
+    fi
+    ;;
+
+  add-playlist)
+    ensure_files
+    pid="$(sanitize_playlist_id "${2:-}")"
+    if [ -z "$pid" ]; then
+      printf 'Invalid playlist URL or ID\n' > "$STATUS_FILE"
+      printf 'Invalid playlist URL or ID\n' >&2
+      exit 1
+    fi
+    tmp_cat="$(mktemp "${PLAYLISTS_FILE}.tmp.XXXXXX")"
+    jq -c --arg id "$pid" '
+      .active_id = $id |
+      .playlists = (
+        if ((.playlists // []) | any(.id == $id)) then
+          .playlists
+        else
+          ((.playlists // []) + [{ id: $id, title: (if $id == "LM" then "Liked Music" else $id end), count: 0, synced_at: "", manual: ($id != "LM"), builtin: ($id == "LM") }])
+        end
+      )
+    ' "$PLAYLISTS_FILE" > "$tmp_cat" && mv -f "$tmp_cat" "$PLAYLISTS_FILE"
+    activate_playlist_cache "$pid"
+    run_sync_playlist "$pid"
+    exit $?
+    ;;
+
+  remove-playlist)
+    ensure_files
+    pid="$(sanitize_playlist_id "${2:-}")"
+    if [ -z "$pid" ] || [ "$pid" = "LM" ]; then
       exit 0
     fi
-    tmp_prof="$(mktemp -d /tmp/arzon-yt-cookies-XXXXXX)"
-    cp -f "$ff_prof/cookies.sqlite"* "$tmp_prof/" 2>/dev/null || true
-    raw="$(timeout 45 yt-dlp \
-      --cookies-from-browser "firefox:${tmp_prof}" \
-      --flat-playlist \
-      --dump-single-json \
-      --playlist-end 150 \
-      --no-warnings \
-      "https://music.youtube.com/playlist?list=LM" 2>/dev/null || true)"
-    rm -rf "$tmp_prof"
-
-    if [ -n "$raw" ] && printf '%s' "$raw" | jq -e '.entries | length > 0' >/dev/null 2>&1; then
-      now_str="$(date '+%d/%m %H:%M')"
-      tmp_lib="$(mktemp "${LIB_FILE}.tmp.XXXXXX")"
-      printf '%s' "$raw" | jq -c --arg ts "$now_str" --arg tdir "$THUMB_CACHE_DIR" '
-        def best_thumb:
-          ((.thumbnails // []) | map(select(.url != null and (.url | test("googleusercontent\\.com")))) | max_by((.width // 0) * (.height // 0)) | .url) //
-          ((.thumbnails // []) | map(select(.url != null and (.width // 0) > 0 and (.width == .height))) | max_by(.width) | .url) //
-          ((.thumbnails // []) | map(select(.url != null)) | last | .url) //
-          ("https://i.ytimg.com/vi/" + .id + "/hqdefault.jpg");
-        {
-          synced_at: $ts,
-          tracks: [(.entries // [])[] | select(.id != null) | {
-            id: ("yt:" + .id),
-            title: ((.title // "Untitled") | .[0:44]),
-            artist: ((.uploader // .channel // "YouTube Music") | .[0:28]),
-            url: ("https://music.youtube.com/watch?v=" + .id),
-            thumb: best_thumb,
-            thumb_path: ($tdir + "/" + .id + ".jpg"),
-            source: "liked"
-          }]
-        }
-      ' > "$tmp_lib" && mv -f "$tmp_lib" "$LIB_FILE"
-      cnt="$(jq '.tracks | length' "$LIB_FILE" 2>/dev/null || echo 0)"
-      printf 'Synced %s Liked Music tracks (%s)\n' "$cnt" "$now_str" > "$STATUS_FILE"
-      notify_low "YouTube Music Synced" "${cnt} Liked Music tracks cached locally"
-      spawn_detached "$SCRIPT_DIR/media-ctl.sh" prefetch
-    else
-      printf 'Sync failed (sign into music.youtube.com in Firefox)\n' > "$STATUS_FILE"
-      notify_low "Music Sync" "Could not read Liked Music — ensure you are signed in to YouTube Music in Firefox."
+    cur_active="$(active_playlist_id)"
+    tmp_cat="$(mktemp "${PLAYLISTS_FILE}.tmp.XXXXXX")"
+    jq -c --arg id "$pid" '
+      .playlists = ((.playlists // []) | map(select(.id != $id or .builtin == true))) |
+      .active_id = (if .active_id == $id then "LM" else .active_id end)
+    ' "$PLAYLISTS_FILE" > "$tmp_cat" && mv -f "$tmp_cat" "$PLAYLISTS_FILE"
+    rm -f "$(playlist_cache_file "$pid")"
+    if [ "$cur_active" = "$pid" ]; then
+      activate_playlist_cache "LM"
     fi
-    rm -f "$BUSY_FILE"
-    push_music_ui false
+    printf 'Removed playlist\n' > "$STATUS_FILE"
+    push_music_ui all
+    ;;
+
+  mark-watched)
+    vid="${2:-}"
+    vid="${vid#yt:}"
+    vid="$(printf '%s' "$vid" | tr -cd 'A-Za-z0-9_-')"
+    [ "${#vid}" -ge 6 ] || exit 1
+    command -v yt-dlp >/dev/null 2>&1 || exit 1
+    ff_prof="$(find_firefox_profile_dir || true)"
+    [ -n "$ff_prof" ] || exit 1
+    tmp_prof="$(mktemp -d /tmp/arzon-yt-watch-XXXXXX)"
+    cp -f "$ff_prof/cookies.sqlite"* "$tmp_prof/" 2>/dev/null || true
+    rc=0
+    timeout 25 yt-dlp \
+      --quiet \
+      --no-warnings \
+      --simulate \
+      --mark-watched \
+      --cookies-from-browser "firefox:${tmp_prof}" \
+      "https://music.youtube.com/watch?v=${vid}" >/dev/null 2>&1 || rc=$?
+    rm -rf "$tmp_prof"
+    if [ "$rc" -eq 0 ]; then
+      printf 'OK\n'
+      exit 0
+    fi
+    exit "$rc"
     ;;
 
   play)
     play_track "${2:-}" "${3:-Music}" "${4:-YouTube Music}" "${5:-}" "${6:-}"
+    ;;
+
+  stop-mpv)
+    stop_mpv
     ;;
 
   play-from)

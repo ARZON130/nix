@@ -32,6 +32,25 @@ PanelWindow {
         }
     }
 
+    function toggleWidgetKey(prefKey) {
+        const next = !Prefs[prefKey];
+        Prefs.set(prefKey, next);
+        if (next && !Prefs.widgetsEnabled)
+            Prefs.set("widgetsEnabled", true);
+    }
+
+    function applyPreset(presetId) {
+        Prefs.applyWidgetPreset(presetId, root.width, root.height, true);
+        if (!Prefs.widgetsEnabled)
+            Prefs.set("widgetsEnabled", true);
+    }
+
+    function cycleShapeKind() {
+        const order = ["ring", "dot", "diamond", "square"];
+        const idx = order.indexOf(Prefs.widgetShapeKind || "ring");
+        Prefs.set("widgetShapeKind", order[(idx + 1) % order.length]);
+    }
+
     function clearGuides() {
         root.draggingActive = false;
         root.snapVerticals = [];
@@ -50,7 +69,7 @@ PanelWindow {
     }
 
     function allVisibleHandles() {
-        const list = [hClock, hAnalog, hClockRings, hShape, hWeather, hMedia, hCava, hCal, hSys, hNotes];
+        const list = [hClock, hAnalog, hClockRings, hShape, hMedia, hCava, hCal, hSys, hNotes];
         const out = [];
         for (let i = 0; i < list.length; i++) {
             if (list[i] && list[i].visible)
@@ -134,7 +153,6 @@ PanelWindow {
         Region { x: hAnalog.x;     y: hAnalog.y;     width: hAnalog.visible     ? hAnalog.width     : 0; height: hAnalog.visible     ? hAnalog.height     : 0 }
         Region { x: hClockRings.x; y: hClockRings.y; width: hClockRings.visible ? hClockRings.width : 0; height: hClockRings.visible ? hClockRings.height : 0 }
         Region { x: hShape.x;      y: hShape.y;      width: hShape.visible      ? hShape.width      : 0; height: hShape.visible      ? hShape.height      : 0 }
-        Region { x: hWeather.x;    y: hWeather.y;    width: hWeather.visible    ? hWeather.width    : 0; height: hWeather.visible    ? hWeather.height    : 0 }
         Region { x: hMedia.x;      y: hMedia.y;      width: hMedia.visible      ? hMedia.width      : 0; height: hMedia.visible      ? hMedia.height      : 0 }
         Region { x: hCava.x;       y: hCava.y;       width: hCava.visible       ? hCava.width       : 0; height: hCava.visible       ? hCava.height       : 0 }
         Region { x: hCal.x;        y: hCal.y;        width: hCal.visible        ? hCal.width        : 0; height: hCal.visible        ? hCal.height        : 0 }
@@ -559,7 +577,7 @@ PanelWindow {
                     chipHeight: 24
                     padX: 8
                     fontSize: 11
-                    onClicked: Prefs.resetWidgetPositions()
+                    onClicked: Prefs.resetWidgetPositions(root.width, root.height)
                 }
 
                 Chip {
@@ -577,16 +595,45 @@ PanelWindow {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 6
 
-                Chip { label: "Clock";    active: Prefs.widgetClock;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetClock", !Prefs.widgetClock) }
-                Chip { label: "Analog";   active: Prefs.widgetAnalogClock; chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetAnalogClock", !Prefs.widgetAnalogClock) }
-                Chip { label: "Rings";    active: Prefs.widgetClockRings;  chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetClockRings", !Prefs.widgetClockRings) }
-                Chip { label: "Shape";    active: Prefs.widgetShape;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetShape", !Prefs.widgetShape) }
-                Chip { label: "Weather";  active: Prefs.widgetWeather;     chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetWeather", !Prefs.widgetWeather) }
-                Chip { label: "Media";    active: Prefs.widgetMedia;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetMedia", !Prefs.widgetMedia) }
-                Chip { label: "Cava";     active: Prefs.widgetCava;        chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetCava", !Prefs.widgetCava) }
-                Chip { label: "Calendar"; active: Prefs.widgetCalendar;    chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetCalendar", !Prefs.widgetCalendar) }
-                Chip { label: "System";   active: Prefs.widgetSystem;      chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetSystem", !Prefs.widgetSystem) }
-                Chip { label: "Notes";    active: Prefs.widgetNotes;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: Prefs.set("widgetNotes", !Prefs.widgetNotes) }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Presets:"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                    color: Theme.subtext
+                }
+
+                Chip { label: "Default"; chipHeight: 22; padX: 8; fontSize: 10; onClicked: root.applyPreset("default") }
+                Chip { label: "Compact"; chipHeight: 22; padX: 8; fontSize: 10; onClicked: root.applyPreset("compact") }
+                Chip { label: "Studio";  chipHeight: 22; padX: 8; fontSize: 10; onClicked: root.applyPreset("studio") }
+                Chip { label: "Focus";   chipHeight: 22; padX: 8; fontSize: 10; onClicked: root.applyPreset("focus") }
+
+                Chip {
+                    visible: Prefs.widgetShape
+                    icon: "󰟡"
+                    label: "Style: " + ((Prefs.widgetShapeKind || "ring").charAt(0).toUpperCase() + (Prefs.widgetShapeKind || "ring").slice(1))
+                    active: true
+                    chipHeight: 22
+                    padX: 8
+                    fontSize: 10
+                    onClicked: root.cycleShapeKind()
+                }
+            }
+
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 6
+
+                Chip { label: "Clock";    active: Prefs.widgetClock;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetClock") }
+                Chip { label: "Analog";   active: Prefs.widgetAnalogClock; chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetAnalogClock") }
+                Chip { label: "Rings";    active: Prefs.widgetClockRings;  chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetClockRings") }
+                Chip { label: "Shape";    active: Prefs.widgetShape;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetShape") }
+                Chip { label: "Media";    active: Prefs.widgetMedia;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetMedia") }
+                Chip { label: "Cava";     active: Prefs.widgetCava;        chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetCava") }
+                Chip { label: "Calendar"; active: Prefs.widgetCalendar;    chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetCalendar") }
+                Chip { label: "System";   active: Prefs.widgetSystem;      chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetSystem") }
+                Chip { label: "Notes";    active: Prefs.widgetNotes;       chipHeight: 24; padX: 8; fontSize: 11; onClicked: root.toggleWidgetKey("widgetNotes") }
             }
         }
     }
@@ -595,7 +642,6 @@ PanelWindow {
     DragResizeHandle { id: hAnalog;     visible: Prefs.widgetAnalogClock; widgetId: "analogClock"; title: "Analog Clock" }
     DragResizeHandle { id: hClockRings; visible: Prefs.widgetClockRings;  widgetId: "clockRings";  title: "Clock Rings" }
     DragResizeHandle { id: hShape;      visible: Prefs.widgetShape;       widgetId: "shape";       title: "Accent Shape" }
-    DragResizeHandle { id: hWeather;    visible: Prefs.widgetWeather;     widgetId: "weather";     title: "Weather" }
     DragResizeHandle { id: hMedia;      visible: Prefs.widgetMedia;       widgetId: "media";       title: "Media" }
     DragResizeHandle { id: hCava;       visible: Prefs.widgetCava && Prefs.cavaEnabled; widgetId: "cava"; title: "Cava" }
     DragResizeHandle { id: hCal;        visible: Prefs.widgetCalendar;    widgetId: "calendar";    title: "Calendar" }

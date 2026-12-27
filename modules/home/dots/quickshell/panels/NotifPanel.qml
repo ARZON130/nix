@@ -740,7 +740,7 @@ PopupSurface {
 
                                             Item {
                                                 visible: itemSlot.hasImage && (!itemSlot.compactPreview || itemSlot.index === 0)
-                                                width: itemSlot.compactPreview ? 38 : 46
+                                                width: itemSlot.compactPreview ? 48 : 60
                                                 height: itemSlot.compactPreview ? 38 : 46
                                                 anchors.top: parent.top
 
@@ -749,14 +749,24 @@ PopupSurface {
                                                     source: itemSlot.modelData.image || ""
                                                     cacheImage: false
                                                     radius: Theme.radiusSm
-                                                    maxSourceWidth: 96
-                                                    maxSourceHeight: 96
+                                                    maxSourceWidth: 160
+                                                    maxSourceHeight: 120
                                                     fallbackIcon: "󰋩"
                                                     iconSize: 16
                                                 }
 
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    enabled: !itemSlot.compactPreview && itemSlot.modelData.actions && itemSlot.modelData.actions.length > 0
+                                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                    onClicked: {
+                                                        if (itemSlot.modelData.actions && itemSlot.modelData.actions.length > 0)
+                                                            NotificationService.invokeAction(itemSlot.modelData.uid, itemSlot.modelData.actions[0].id);
+                                                    }
+                                                }
+
                                                 Rectangle {
-                                                    visible: !!itemSlot.modelData.appIcon && itemSlot.modelData.appIcon !== "" && itemCornerImg.status === Image.Ready
+                                                    visible: Prefs.notifCornerBadge && !!itemSlot.modelData.appIcon && itemSlot.modelData.appIcon !== "" && itemCornerImg.status === Image.Ready
                                                     anchors.right: parent.right
                                                     anchors.bottom: parent.bottom
                                                     anchors.rightMargin: -2
@@ -773,7 +783,7 @@ PopupSurface {
                                                         anchors.centerIn: parent
                                                         width: 12
                                                         height: 12
-                                                        source: itemSlot.modelData.appIcon || ""
+                                                        source: Prefs.notifCornerBadge ? (itemSlot.modelData.appIcon || "") : ""
                                                         sourceSize.width: 24
                                                         sourceSize.height: 24
                                                         asynchronous: true
@@ -785,7 +795,7 @@ PopupSurface {
 
                                             Column {
                                                 readonly property int thumbSpace: (itemSlot.hasImage && (!itemSlot.compactPreview || itemSlot.index === 0))
-                                                    ? (itemSlot.compactPreview ? 48 : 56) : 0
+                                                    ? (itemSlot.compactPreview ? 58 : 70) : 0
                                                 width: Math.max(80, parent.width - thumbSpace)
                                                 spacing: 2
 
@@ -884,7 +894,9 @@ PopupSurface {
 
                                                     Chip {
                                                         required property var modelData
+                                                        icon: modelData.icon || ""
                                                         label: modelData.text
+                                                        active: !!modelData.active
                                                         chipHeight: 24
                                                         fontSize: 10
                                                         padX: 8

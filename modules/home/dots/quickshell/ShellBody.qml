@@ -26,11 +26,15 @@ Scope {
     property string activePanel: ""
     property var lastAnchorScreen: null
 
-    // Hub & ShotOverlay state (owned here so LazyLoader can tear them down after 45s idle)
+    // Hub & ShotOverlay state (owned here so LazyLoader can tear them down after grace idle)
     property bool hubOpen: false
     property string hubPage: "appearance"
     property string shotPendingAction: ""   // "" | "begin" | "instant"
     property bool pendingClipboardOpen: false
+    property string _pendingShotFinal: ""
+    property bool _pendingShotCopy: false
+    property string _pendingInstantFinal: ""
+    property bool _pendingInstantCopy: false
     property var _panelAnchors: ({})
     property string _ccPage: "main"
     property string _clockTab: "today"
@@ -157,6 +161,76 @@ Scope {
         target.anchorWidth = norm.width;
         target.anchorHeight = norm.height;
         target.screenWidth = norm.screenWidth;
+    }
+
+    function handleShotExport(tmpPath, finalDir, finalPath, doCopy, doSave) {
+        if (doSave) {
+            if (shotExportProc.running)
+                shotExportProc.running = false;
+            root._pendingShotFinal = finalPath;
+            root._pendingShotCopy = !!doCopy;
+            shotExportProc.command = [
+                "sh", "-c",
+                "tmp=\"$1\"; dir=\"$2\"; dst=\"$3\"; " +
+                "mkdir -p \"$dir\" && cp -f \"$tmp\" \"$dst\" && rm -f \"$tmp\" && [ -s \"$dst\" ]",
+                "arzon-shot-save", tmpPath, finalDir, finalPath
+            ];
+            shotExportProc.running = true;
+        } else {
+            Quickshell.execDetached([
+                "sh", "-c",
+                "tmp=\"$1\"; cp_f=\"$2\"; " +
+                "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -t image/png < \"$tmp\" >/dev/null 2>&1 || true; fi; " +
+                "rm -f \"$tmp\"",
+                "arzon-shot-copy", tmpPath, doCopy ? "1" : "0"
+            ]);
+            if (doCopy) {
+                NotificationService.pushLocalNotification({
+                    appName: "Screenshot",
+                    summary: "Screenshot Copied",
+                    body: "Image copied to clipboard",
+                    durationMs: 4000,
+                    playSound: false
+                });
+            }
+        }
+    }
+
+    function handleInstantCapture(monitorName, finalDir, finalPath, doCopy, doSave) {
+        if (doSave) {
+            if (shotInstantProc.running)
+                shotInstantProc.running = false;
+            root._pendingInstantFinal = finalPath;
+            root._pendingInstantCopy = !!doCopy;
+            shotInstantProc.command = [
+                "sh", "-c",
+                "mon=\"$1\"; dir=\"$2\"; dst=\"$3\"; " +
+                "tmp=\"/tmp/arzon-shot-instant-$$.png\"; " +
+                "(if [ -n \"$mon\" ]; then grim -o \"$mon\" \"$tmp\"; else grim \"$tmp\"; fi) && " +
+                "mkdir -p \"$dir\" && cp -f \"$tmp\" \"$dst\" && rm -f \"$tmp\" && [ -s \"$dst\" ]",
+                "arzon-shot-instant-save", monitorName, finalDir, finalPath
+            ];
+            shotInstantProc.running = true;
+        } else {
+            Quickshell.execDetached([
+                "sh", "-c",
+                "mon=\"$1\"; cp_f=\"$2\"; " +
+                "tmp=\"/tmp/arzon-shot-instant-$$.png\"; " +
+                "(if [ -n \"$mon\" ]; then grim -o \"$mon\" \"$tmp\"; else grim \"$tmp\"; fi) && " +
+                "if [ \"$cp_f\" = '1' ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -t image/png < \"$tmp\" >/dev/null 2>&1 || true; fi; " +
+                "rm -f \"$tmp\"",
+                "arzon-shot-instant-copy", monitorName, doCopy ? "1" : "0"
+            ]);
+            if (doCopy) {
+                NotificationService.pushLocalNotification({
+                    appName: "Screenshot",
+                    summary: "Screenshot Copied",
+                    body: "Image copied to clipboard",
+                    durationMs: 4000,
+                    playSound: false
+                });
+            }
+        }
     }
 
     function togglePanel(name, anchor) {
@@ -463,6 +537,47 @@ Scope {
         }
     }
 
+    // Shell-owned screenshot save processes (survive ShotOverlay teardown and never block on wl-copy)
+    Process {
+        id: shotExportProc
+        onExited: (code) => {
+            const fp = root._pendingShotFinal;
+            const cp = root._pendingShotCopy;
+            root._pendingShotFinal = "";
+            root._pendingShotCopy = false;
+            if (code === 0 && fp !== "") {
+                if (cp) {
+                    Quickshell.execDetached([
+                        "sh", "-c",
+                        "command -v wl-copy >/dev/null 2>&1 && wl-copy -t image/png < \"$1\" >/dev/null 2>&1 || true",
+                        "arzon-shot-wlcopy", fp
+                    ]);
+                }
+                NotificationService.pushScreenshotNotification(fp, cp);
+            }
+        }
+    }
+
+    Process {
+        id: shotInstantProc
+        onExited: (code) => {
+            const fp = root._pendingInstantFinal;
+            const cp = root._pendingInstantCopy;
+            root._pendingInstantFinal = "";
+            root._pendingInstantCopy = false;
+            if (code === 0 && fp !== "") {
+                if (cp) {
+                    Quickshell.execDetached([
+                        "sh", "-c",
+                        "command -v wl-copy >/dev/null 2>&1 && wl-copy -t image/png < \"$1\" >/dev/null 2>&1 || true",
+                        "arzon-shot-wlcopy", fp
+                    ]);
+                }
+                NotificationService.pushScreenshotNotification(fp, cp);
+            }
+        }
+    }
+
     // Per-monitor top/bottom bars + desktop widget layers (DP-2 + HDMI-A-1)
     Variants {
         id: bars
@@ -524,7 +639,8 @@ Scope {
     // === On-Demand Popups (Lucid pill->panel morph; torn down right after exit morph to keep RAM/VRAM at baseline) ===
     LazyLoader {
         id: controlCenterLoader
-        active: root.activePanel === "control" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "control" || keepAlive
 
         ControlCenter {
             open: root.activePanel === "control"
@@ -534,6 +650,7 @@ Scope {
             anchorWidth: root._panelAnchors.control ? root._panelAnchors.control.width : 0
             anchorHeight: root._panelAnchors.control ? root._panelAnchors.control.height : Prefs.barHeight
             screenWidth: root._panelAnchors.control ? root._panelAnchors.control.screenWidth : 1920
+            onMorphVisibleChanged: controlCenterLoader.keepAlive = morphVisible
             onPageChanged: {
                 if (root._ccPage !== page)
                     root._ccPage = page;
@@ -549,13 +666,17 @@ Scope {
                 root.closeAllPanels();
                 root.hubOpen = true;
             }
-            Component.onDestruction: root._ccPage = "main"
+            Component.onDestruction: {
+                controlCenterLoader.keepAlive = false;
+                root._ccPage = "main";
+            }
         }
     }
 
     LazyLoader {
         id: audioMixerLoader
-        active: root.activePanel === "audio" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "audio" || keepAlive
 
         AudioMixerPanel {
             open: root.activePanel === "audio"
@@ -564,13 +685,16 @@ Scope {
             anchorWidth: root._panelAnchors.audio ? root._panelAnchors.audio.width : 0
             anchorHeight: root._panelAnchors.audio ? root._panelAnchors.audio.height : Prefs.barHeight
             screenWidth: root._panelAnchors.audio ? root._panelAnchors.audio.screenWidth : 1920
+            onMorphVisibleChanged: audioMixerLoader.keepAlive = morphVisible
+            Component.onDestruction: audioMixerLoader.keepAlive = false
             onCloseRequested: root.closePanel("audio")
         }
     }
 
     LazyLoader {
         id: mediaPlayerLoader
-        active: root.activePanel === "media" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "media" || keepAlive
 
         MediaPlayerPanel {
             open: root.activePanel === "media"
@@ -579,13 +703,16 @@ Scope {
             anchorWidth: root._panelAnchors.media ? root._panelAnchors.media.width : 0
             anchorHeight: root._panelAnchors.media ? root._panelAnchors.media.height : Prefs.barHeight
             screenWidth: root._panelAnchors.media ? root._panelAnchors.media.screenWidth : 1920
+            onMorphVisibleChanged: mediaPlayerLoader.keepAlive = morphVisible
+            Component.onDestruction: mediaPlayerLoader.keepAlive = false
             onCloseRequested: root.closePanel("media")
         }
     }
 
     LazyLoader {
         id: clockPanelLoader
-        active: root.activePanel === "clock" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "clock" || keepAlive
 
         ClockPanel {
             open: root.activePanel === "clock"
@@ -595,6 +722,8 @@ Scope {
             anchorWidth: root._panelAnchors.clock ? root._panelAnchors.clock.width : 0
             anchorHeight: root._panelAnchors.clock ? root._panelAnchors.clock.height : Prefs.barHeight
             screenWidth: root._panelAnchors.clock ? root._panelAnchors.clock.screenWidth : 1920
+            onMorphVisibleChanged: clockPanelLoader.keepAlive = morphVisible
+            Component.onDestruction: clockPanelLoader.keepAlive = false
             onActiveTabChanged: {
                 if (root._clockTab !== activeTab)
                     root._clockTab = activeTab;
@@ -605,7 +734,8 @@ Scope {
 
     LazyLoader {
         id: notifPanelLoader
-        active: root.activePanel === "notif" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "notif" || keepAlive
 
         NotifPanel {
             open: root.activePanel === "notif"
@@ -614,13 +744,16 @@ Scope {
             anchorWidth: root._panelAnchors.notif ? root._panelAnchors.notif.width : 0
             anchorHeight: root._panelAnchors.notif ? root._panelAnchors.notif.height : Prefs.barHeight
             screenWidth: root._panelAnchors.notif ? root._panelAnchors.notif.screenWidth : 1920
+            onMorphVisibleChanged: notifPanelLoader.keepAlive = morphVisible
+            Component.onDestruction: notifPanelLoader.keepAlive = false
             onCloseRequested: root.closePanel("notif")
         }
     }
 
     LazyLoader {
         id: trayMenuLoader
-        active: root.activePanel === "tray" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "tray" || keepAlive
 
         TrayMenuPopup {
             open: root.activePanel === "tray"
@@ -632,8 +765,10 @@ Scope {
             anchorWidth: root._panelAnchors.tray ? root._panelAnchors.tray.width : 0
             anchorHeight: root._panelAnchors.tray ? root._panelAnchors.tray.height : Prefs.barHeight
             screenWidth: root._panelAnchors.tray ? root._panelAnchors.tray.screenWidth : 1920
+            onMorphVisibleChanged: trayMenuLoader.keepAlive = morphVisible
             onCloseRequested: root.closePanel("tray")
             Component.onDestruction: {
+                trayMenuLoader.keepAlive = false;
                 if (root.activePanel !== "tray")
                     root._trayItem = null;
             }
@@ -648,7 +783,8 @@ Scope {
 
     LazyLoader {
         id: powerPanelLoader
-        active: root.activePanel === "power" || (item !== null && item.morphVisible)
+        property bool keepAlive: false
+        active: root.activePanel === "power" || keepAlive
 
         PowerPanel {
             open: root.activePanel === "power"
@@ -657,6 +793,8 @@ Scope {
             anchorWidth: root._panelAnchors.power ? root._panelAnchors.power.width : 0
             anchorHeight: root._panelAnchors.power ? root._panelAnchors.power.height : Prefs.barHeight
             screenWidth: root._panelAnchors.power ? root._panelAnchors.power.screenWidth : 1920
+            onMorphVisibleChanged: powerPanelLoader.keepAlive = morphVisible
+            Component.onDestruction: powerPanelLoader.keepAlive = false
             onCloseRequested: root.closePanel("power")
             onLockRequested: root.triggerLock()
             onReloadShellRequested: root.executePaletteAction("reload-shell")
@@ -768,7 +906,8 @@ Scope {
 
     LazyLoader {
         id: shotLoader
-        activeAsync: root.shotPendingAction !== "" || shotHold.running || (item !== null && item.open)
+        property bool keepAlive: false
+        activeAsync: root.shotPendingAction !== "" || shotHold.running || keepAlive
 
         onItemChanged: {
             if (item && root.shotPendingAction !== "") {
@@ -782,29 +921,43 @@ Scope {
         }
 
         ShotOverlay {
+            onOpenChanged: shotLoader.keepAlive = open
+            Component.onDestruction: shotLoader.keepAlive = false
             onCloseRequested: shotHold.restart()
             onPinRequested: (filePath, screenName, px, py, pw, ph) => {
                 pinManager.addPin(filePath, screenName, px, py, pw, ph);
+            }
+            onExportCaptureRequested: (tmpPath, finalDir, finalPath, doCopy, doSave) => {
+                root.handleShotExport(tmpPath, finalDir, finalPath, doCopy, doSave);
+            }
+            onInstantCaptureRequested: (monitorName, finalDir, finalPath, doCopy, doSave) => {
+                root.handleInstantCapture(monitorName, finalDir, finalPath, doCopy, doSave);
             }
         }
     }
 
     LazyLoader {
         id: keybindsLoader
-        active: root.keybindsOpen || (item !== null && item.overlayVisible)
+        property bool keepAlive: false
+        active: root.keybindsOpen || keepAlive
 
         KeybindsOverlay {
             open: root.keybindsOpen
+            onOverlayVisibleChanged: keybindsLoader.keepAlive = overlayVisible
+            Component.onDestruction: keybindsLoader.keepAlive = false
             onCloseRequested: root.closePanel("keybinds")
         }
     }
 
     LazyLoader {
         id: windowSwitcherLoader
-        active: root.windowSwitcherOpen || (item !== null && item.overlayVisible)
+        property bool keepAlive: false
+        active: root.windowSwitcherOpen || keepAlive
 
         WindowSwitcherOverlay {
             open: root.windowSwitcherOpen
+            onOverlayVisibleChanged: windowSwitcherLoader.keepAlive = overlayVisible
+            Component.onDestruction: windowSwitcherLoader.keepAlive = false
             onCloseRequested: root.closePanel("windows")
         }
     }

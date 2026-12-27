@@ -300,11 +300,19 @@ Singleton {
     }
 
     function alpha(col, a) {
-        return Qt.rgba(col.r, col.g, col.b, Math.max(0, Math.min(1, a)));
+        if (!col || col.r === undefined)
+            return Qt.rgba(0, 0, 0, 0);
+        const av = Number(a);
+        return Qt.rgba(col.r, col.g, col.b, Math.max(0, Math.min(1, isNaN(av) ? 1.0 : av)));
     }
 
     function mix(c1, c2, t) {
-        const k = Math.max(0, Math.min(1, t));
+        if (!c1 || c1.r === undefined)
+            return (!c2 || c2.r === undefined) ? Qt.rgba(0, 0, 0, 1) : c2;
+        if (!c2 || c2.r === undefined)
+            return c1;
+        const tv = Number(t);
+        const k = Math.max(0, Math.min(1, isNaN(tv) ? 0.5 : tv));
         return Qt.rgba(
             c1.r + (c2.r - c1.r) * k,
             c1.g + (c2.g - c1.g) * k,

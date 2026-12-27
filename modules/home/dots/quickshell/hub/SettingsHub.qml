@@ -121,7 +121,7 @@ PanelWindow {
             group: "SYSTEM",
             icon: "󰹑",
             label: "Capture & Notifications",
-            keywords: "screenshot capture freeze annotate instant print copy save delay recent captures rec recording fps 30 60 system audio microphone notifications popups panel dnd sounds test notify tone chime glint pulse tap bluetooth capslock preview"
+            keywords: "screenshot capture freeze annotate instant print copy save delay recent captures rec recording fps 30 60 system audio microphone notifications popups panel dnd badge thumbnail icon sounds test notify tone chime glint pulse tap bluetooth capslock preview"
         },
         {
             id: "devices",
@@ -1956,7 +1956,7 @@ PanelWindow {
 
                                     ToggleRow {
                                         title: "Live-Apply on Wallpaper Browse"
-                                        desc: "Previews wallpapers automatically while navigating the picker (200ms debounce)"
+                                        desc: "Previews wallpapers automatically while navigating the picker (480ms debounce)"
                                         prefKey: "wallpaperLiveReload"
                                         checked: Prefs.wallpaperLiveReload
                                         onToggled: Prefs.set("wallpaperLiveReload", !Prefs.wallpaperLiveReload)
@@ -4511,7 +4511,7 @@ PanelWindow {
 
                                     ToggleRow {
                                         title: "System Audio"
-                                        desc: "Captures desktop PipeWire audio (default_output) in MP4 recordings"
+                                        desc: "Captures desktop audio (" + AudioService.activeOutputName + ") in MP4 recordings"
                                         prefKey: "recAudioSystem"
                                         checked: Prefs.recAudioSystem
                                         onToggled: Prefs.set("recAudioSystem", !Prefs.recAudioSystem)
@@ -4519,7 +4519,7 @@ PanelWindow {
 
                                     ToggleRow {
                                         title: "Microphone"
-                                        desc: "Mixes default microphone input (default_input) into recordings"
+                                        desc: "Mixes microphone input (" + AudioService.activeInputName + ") into recordings"
                                         prefKey: "recAudioMic"
                                         checked: Prefs.recAudioMic
                                         onToggled: Prefs.set("recAudioMic", !Prefs.recAudioMic)
@@ -4562,6 +4562,14 @@ PanelWindow {
                                             ]
                                             onSelected: (m) => HardwareService.setNotifMode(m)
                                         }
+                                    }
+
+                                    ToggleRow {
+                                        title: "Notification App Badge"
+                                        desc: "Show small app icon badge on notification thumbnails"
+                                        prefKey: "notifCornerBadge"
+                                        checked: Prefs.notifCornerBadge
+                                        onToggled: Prefs.set("notifCornerBadge", !Prefs.notifCornerBadge)
                                     }
 
                                     ToggleRow {
