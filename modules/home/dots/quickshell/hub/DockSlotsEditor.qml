@@ -2,13 +2,14 @@ import QtQuick
 import ".."
 import "../ui"
 
-// Drag-and-drop editor for Workspace & Dock App Slots (Super + Alt + 1..9).
-// Uses smooth pointer dragging on the grip handle (zero up/down arrow clutter)
-// and exposes `dragging` so the parent Flickable disables scrolling while dragging.
+// Compact Drag-and-Drop editor for Workspace & Dock App Slots (Super + Alt + 1..9).
+// Shows only configured (non-empty) slots cleanly + an "+ Add Slot" button for the next free slot,
+// avoiding empty-row clutter while preserving drag-to-swap, inline editing, and custom commands.
 Item {
     id: root
 
     property int editingSlot: -1
+    property int pendingAddSlot: -1
     property int dragSourceIdx: -1
     property int dragTargetIdx: -1
     property real dragX: 0
@@ -18,16 +19,50 @@ Item {
 
     readonly property bool dragging: root.dragSourceIdx >= 0
 
+    readonly property var visibleSlotIndices: {
+        const list = Prefs.dockPinnedIds || [];
+        const out = [];
+        for (let i = 0; i < 9; i++) {
+            const val = (i < list.length) ? String(list[i] || "").trim() : "";
+            if (val !== "" || i === root.pendingAddSlot || i === root.editingSlot)
+                out.push(i);
+        }
+        return out;
+    }
+
+    readonly property int activeSlotCount: {
+        const list = Prefs.dockPinnedIds || [];
+        let c = 0;
+        for (let i = 0; i < 9; i++) {
+            if (i < list.length && String(list[i] || "").trim() !== "")
+                c += 1;
+        }
+        return c;
+    }
+
+    readonly property int firstEmptySlot: {
+        const list = Prefs.dockPinnedIds || [];
+        for (let i = 0; i < 9; i++) {
+            const val = (i < list.length) ? String(list[i] || "").trim() : "";
+            if (val === "")
+                return i;
+        }
+        return -1;
+    }
+
     onVisibleChanged: {
-        if (!visible && root.dragging)
-            root.cancelDrag();
+        if (!visible) {
+            if (root.dragging)
+                root.cancelDrag();
+            root.pendingAddSlot = -1;
+            root.editingSlot = -1;
+        }
     }
 
     implicitHeight: editorCol.implicitHeight
     height: implicitHeight
 
     readonly property var appOptions: [
-        { id: "",                       label: "Empty (Reserved)", icon: "󰇘" },
         { id: "steam",                  label: "Steam",            icon: "󰓓" },
         { id: "vesktop",                label: "Vesktop",          icon: "󰙯" },
         { id: "firefox",                label: "Firefox",          icon: "󰈹" },
@@ -39,7 +74,7 @@ Item {
     function slotMeta(rawVal) {
         const s = String(rawVal || "").trim();
         if (!s)
-            return { icon: "󰇘", label: "Empty (Reserved)", isEmpty: true, isCustom: false, customText: "" };
+            return { icon: "󰐕", label: "Choose an app...", isEmpty: true, isCustom: false, customText: "" };
         for (let i = 0; i < root.appOptions.length; i++) {
             if (root.appOptions[i].id === s)
                 return { icon: root.appOptions[i].icon, label: root.appOptions[i].label, isEmpty: false, isCustom: false, customText: "" };
@@ -55,28 +90,32 @@ Item {
     }
 
     function hitTestSlot(localY) {
+        const vis = root.visibleSlotIndices;
+        if (!vis || vis.length === 0)
+            return -1;
         for (let i = 0; i < slotRepeater.count; i++) {
             const item = slotRepeater.itemAt(i);
             if (!item)
                 continue;
             const topP = item.mapToItem(root, 0, 0);
             if (localY >= topP.y && localY <= topP.y + item.height)
-                return i;
+                return item.slotIdx;
         }
-        // Clamp cleanly above first / below last row
         const first = slotRepeater.itemAt(0);
         if (first && localY < first.mapToItem(root, 0, 0).y)
-            return 0;
-        return 8;
+            return first.slotIdx;
+        const last = slotRepeater.itemAt(slotRepeater.count - 1);
+        return last ? last.slotIdx : -1;
     }
 
-    function beginDrag(idx, ptX, ptY) {
+    function beginDrag(slotIdx, ptX, ptY) {
         root.editingSlot = -1;
-        const val = (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > idx)
-            ? String(Prefs.dockPinnedIds[idx] || "") : "";
+        root.pendingAddSlot = -1;
+        const val = (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > slotIdx)
+            ? String(Prefs.dockPinnedIds[slotIdx] || "") : "";
         const m = root.slotMeta(val);
-        root.dragSourceIdx = idx;
-        root.dragTargetIdx = idx;
+        root.dragSourceIdx = slotIdx;
+        root.dragTargetIdx = slotIdx;
         root.dragX = ptX;
         root.dragY = ptY;
         root.dragLabel = m.label;
@@ -88,7 +127,6 @@ Item {
             return;
         root.dragX = ptX;
         root.dragY = ptY;
-        // Cancel swap target if pointer leaves horizontally or far outside the slot list
         const first = slotRepeater.itemAt(0);
         const last = slotRepeater.itemAt(slotRepeater.count - 1);
         const minY = first ? (first.mapToItem(root, 0, 0).y - 24) : 0;
@@ -123,47 +161,58 @@ Item {
             width: parent.width
             height: 26
 
-            Row {
+            Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Workspace & Dock App Slots (1–9)"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fs(12)
-                    font.weight: Font.Bold
-                    color: Theme.text
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "· Drag handle to swap"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fs(10)
-                    color: Theme.subtext
-                }
+                text: root.activeSlotCount > 0
+                    ? "Drag handle to reorder · Click a slot to edit"
+                    : "No app slots configured yet"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fs(11)
+                color: Theme.subtext
             }
 
-            Chip {
+            Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                icon: "󰑐"
-                label: "Reset Default Slots"
-                fontSize: 10
-                iconSize: 11
-                chipHeight: 24
-                padX: 8
-                onClicked: {
-                    Prefs.resetDockSlots();
-                    root.editingSlot = -1;
+                spacing: 6
+
+                Chip {
+                    visible: root.firstEmptySlot >= 0
+                    icon: "󰐕"
+                    label: "Add Slot #" + (root.firstEmptySlot + 1)
+                    active: true
+                    fontSize: 10
+                    iconSize: 11
+                    chipHeight: 24
+                    padX: 9
+                    onClicked: {
+                        const freeIdx = root.firstEmptySlot;
+                        if (freeIdx >= 0) {
+                            root.pendingAddSlot = freeIdx;
+                            root.editingSlot = freeIdx;
+                        }
+                    }
+                }
+
+                Chip {
+                    icon: "󰑐"
+                    label: "Reset"
+                    fontSize: 10
+                    iconSize: 11
+                    chipHeight: 24
+                    padX: 8
+                    onClicked: {
+                        Prefs.resetDockSlots();
+                        root.pendingAddSlot = -1;
+                        root.editingSlot = -1;
+                    }
                 }
             }
         }
 
-        // Single clean container with subtle 1px row dividers (no nested boxes)
         Rectangle {
+            visible: root.visibleSlotIndices.length > 0
             width: parent.width
             height: slotsListCol.implicitHeight + 6
             radius: Theme.radiusSm
@@ -181,17 +230,19 @@ Item {
 
                 Repeater {
                     id: slotRepeater
-                    model: 9
+                    model: root.visibleSlotIndices
 
                     Item {
                         id: slotRow
+                        required property int modelData
                         required property int index
-                        readonly property string slotVal: (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > index)
-                            ? String(Prefs.dockPinnedIds[index] || "") : ""
+                        readonly property int slotIdx: modelData
+                        readonly property string slotVal: (Prefs.dockPinnedIds && Prefs.dockPinnedIds.length > slotIdx)
+                            ? String(Prefs.dockPinnedIds[slotIdx] || "") : ""
                         readonly property var meta: root.slotMeta(slotRow.slotVal)
-                        readonly property bool expanded: root.editingSlot === index && !root.dragging
-                        readonly property bool isDragSource: root.dragSourceIdx === index
-                        readonly property bool isDropTarget: root.dragging && root.dragTargetIdx === index && root.dragSourceIdx !== index
+                        readonly property bool expanded: root.editingSlot === slotIdx && !root.dragging
+                        readonly property bool isDragSource: root.dragSourceIdx === slotIdx
+                        readonly property bool isDropTarget: root.dragging && root.dragTargetIdx === slotIdx && root.dragSourceIdx !== slotIdx
                         readonly property bool rowHovered: rowHover.hovered || gripMa.containsMouse || selMa.containsMouse || clearMa.containsMouse
 
                         width: parent.width
@@ -201,7 +252,6 @@ Item {
                             id: rowHover
                         }
 
-                        // Subtle row highlight / drop target indicator
                         Rectangle {
                             anchors.fill: parent
                             anchors.leftMargin: 4
@@ -222,7 +272,6 @@ Item {
                             Behavior on opacity { Anim { type: Anim.FastEffects } }
                         }
 
-                        // Subtle 1px divider between rows
                         Rectangle {
                             visible: slotRow.index > 0 && !slotRow.isDropTarget && !slotRow.expanded
                             anchors.top: parent.top
@@ -249,7 +298,6 @@ Item {
                                 width: parent.width
                                 height: 28
 
-                                // Drag grip handle
                                 Item {
                                     id: gripHandle
                                     anchors.left: parent.left
@@ -290,7 +338,7 @@ Item {
                                             const p = gripMa.mapToItem(root, mouse.x, mouse.y);
                                             if (!moved && Math.hypot(p.x - startX, p.y - startY) >= 4) {
                                                 moved = true;
-                                                root.beginDrag(slotRow.index, p.x, p.y);
+                                                root.beginDrag(slotRow.slotIdx, p.x, p.y);
                                             }
                                             if (moved)
                                                 root.updateDrag(p.x, p.y);
@@ -314,7 +362,6 @@ Item {
                                     }
                                 }
 
-                                // Keybind badge: Super + Alt + N
                                 Rectangle {
                                     id: keyBadge
                                     anchors.left: gripHandle.right
@@ -329,7 +376,7 @@ Item {
 
                                     Text {
                                         anchors.centerIn: parent
-                                        text: "Super + Alt + " + (slotRow.index + 1)
+                                        text: "Super + Alt + " + (slotRow.slotIdx + 1)
                                         font.family: Theme.fontMono
                                         font.pixelSize: 10
                                         font.weight: Font.Bold
@@ -337,7 +384,6 @@ Item {
                                     }
                                 }
 
-                                // App selector trigger (click to pick app or drag from row body as well)
                                 Rectangle {
                                     anchors.left: keyBadge.right
                                     anchors.leftMargin: 8
@@ -367,7 +413,7 @@ Item {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: parent.width - 38
                                             text: slotRow.isDropTarget
-                                                ? ("Drop to swap with #" + (slotRow.index + 1))
+                                                ? ("Drop to swap with #" + (slotRow.slotIdx + 1))
                                                 : slotRow.meta.label
                                             font.family: Theme.fontFamily
                                             font.pixelSize: Theme.fs(11)
@@ -410,7 +456,7 @@ Item {
                                             const p = selMa.mapToItem(root, mouse.x, mouse.y);
                                             if (!startedDrag && Math.hypot(p.x - startX, p.y - startY) >= 8) {
                                                 startedDrag = true;
-                                                root.beginDrag(slotRow.index, p.x, p.y);
+                                                root.beginDrag(slotRow.slotIdx, p.x, p.y);
                                             }
                                             if (startedDrag)
                                                 root.updateDrag(p.x, p.y);
@@ -424,7 +470,13 @@ Item {
                                                 startedDrag = false;
                                                 root.finishDrag();
                                             } else {
-                                                root.editingSlot = slotRow.expanded ? -1 : slotRow.index;
+                                                if (slotRow.expanded) {
+                                                    root.editingSlot = -1;
+                                                    if (root.pendingAddSlot === slotRow.slotIdx)
+                                                        root.pendingAddSlot = -1;
+                                                } else {
+                                                    root.editingSlot = slotRow.slotIdx;
+                                                }
                                             }
                                         }
 
@@ -438,7 +490,6 @@ Item {
                                     }
                                 }
 
-                                // Discreet clear button (shown only on occupied slots)
                                 Rectangle {
                                     id: clearBtn
                                     anchors.right: parent.right
@@ -446,8 +497,7 @@ Item {
                                     width: 24
                                     height: 24
                                     radius: Theme.radiusPill
-                                    visible: !slotRow.meta.isEmpty
-                                    opacity: clearMa.containsMouse ? 1.0 : (slotRow.rowHovered ? 0.85 : 0.40)
+                                    opacity: clearMa.containsMouse ? 1.0 : (slotRow.rowHovered ? 0.85 : 0.45)
                                     color: clearMa.containsMouse ? Theme.alpha(Theme.error, 0.22) : "transparent"
 
                                     Behavior on opacity { Anim { type: Anim.FastEffects } }
@@ -464,12 +514,17 @@ Item {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: Prefs.clearDockSlot(slotRow.index)
+                                        onClicked: {
+                                            if (root.pendingAddSlot === slotRow.slotIdx)
+                                                root.pendingAddSlot = -1;
+                                            if (root.editingSlot === slotRow.slotIdx)
+                                                root.editingSlot = -1;
+                                            Prefs.clearDockSlot(slotRow.slotIdx);
+                                        }
                                     }
                                 }
                             }
 
-                            // Expandable inline selector: Known apps + Custom (class | command)
                             Column {
                                 visible: slotRow.expanded
                                 width: parent.width
@@ -495,7 +550,8 @@ Item {
                                             chipHeight: 24
                                             padX: 8
                                             onClicked: {
-                                                Prefs.setDockSlot(slotRow.index, modelData.id);
+                                                Prefs.setDockSlot(slotRow.slotIdx, modelData.id);
+                                                root.pendingAddSlot = -1;
                                                 root.editingSlot = -1;
                                             }
                                         }
@@ -553,7 +609,8 @@ Item {
                                             if (!raw)
                                                 return;
                                             const val = raw.indexOf("custom:") === 0 ? raw : ("custom:" + raw);
-                                            Prefs.setDockSlot(slotRow.index, val);
+                                            Prefs.setDockSlot(slotRow.slotIdx, val);
+                                            root.pendingAddSlot = -1;
                                             root.editingSlot = -1;
                                         }
                                     }

@@ -126,7 +126,8 @@ Singleton {
     function durationFor(urgency, expireTimeout) {
         if (urgency === NotificationUrgency.Critical)
             return 0; // Stays until dismissed
-        const base = (urgency === NotificationUrgency.Low) ? 4500 : 6500;
+        const prefMs = Math.max(2000, Math.min(15000, Math.round((Prefs.notifToastDurationSec || 6) * 1000)));
+        const base = (urgency === NotificationUrgency.Low) ? Math.max(2000, Math.round(prefMs * 0.75)) : prefMs;
         if (typeof expireTimeout === "number" && expireTimeout > 0) {
             const ms = expireTimeout < 100 ? (expireTimeout * 1000) : expireTimeout;
             return Math.max(2500, Math.min(20000, Math.round(ms)));

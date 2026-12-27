@@ -308,13 +308,28 @@ Singleton {
         warmProc.running = true;
     }
 
+    readonly property var awwwTransitions: ["wipe", "grow", "fade", "center", "outer", "wave"]
+    property string _lastTransition: ""
+
+    function pickRandomTransition() {
+        const pool = root.awwwTransitions;
+        if (!pool || pool.length === 0)
+            return "grow";
+        let idx = Math.floor(Math.random() * pool.length);
+        let choice = pool[idx];
+        if (pool.length > 1 && choice === root._lastTransition) {
+            idx = (idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+            choice = pool[idx];
+        }
+        root._lastTransition = choice;
+        return choice;
+    }
+
     function applyImageOnly(imgPath) {
         const clean = (imgPath || "").trim();
         if (!clean)
             return;
-        const tr = (Prefs.wallpaperTransition === "wipe" || Prefs.wallpaperTransition === "grow"
-                 || Prefs.wallpaperTransition === "fade" || Prefs.wallpaperTransition === "center")
-                 ? Prefs.wallpaperTransition : "grow";
+        const tr = root.pickRandomTransition();
         root.activePath = clean;
         Quickshell.execDetached([
             "sh", "-c",

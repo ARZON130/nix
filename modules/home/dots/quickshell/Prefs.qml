@@ -30,6 +30,7 @@ Singleton {
         barLogoMode: "icon",
         barLogoIcon: "",
         barLogoImagePath: "",
+        showBarLogo: true,
         workspaceCount: 6,
         overviewBackend: "quickshell",
         showBarActiveWindow: true,
@@ -86,6 +87,7 @@ Singleton {
         notifMode: "popups",
         notifSound: "default",
         notifCornerBadge: false,
+        notifToastDurationSec: 6,
         soundNotif: true,
         soundRec: true,
         soundScreenshot: true,
@@ -169,6 +171,7 @@ Singleton {
     property string barLogoMode: "icon"       // "icon" | "image"
     property string barLogoIcon: ""
     property string barLogoImagePath: ""
+    property bool showBarLogo: true
     property int workspaceCount: 6            // 1..10 fixed workspaces shown on bar
     property string overviewBackend: "quickshell" // "quickshell" | "hyprspace"
     property bool showBarActiveWindow: true
@@ -250,6 +253,7 @@ Singleton {
     property string notifMode: "popups"             // "popups" | "panel" | "dnd"
     property string notifSound: "default"           // "default" | "chime" | "glint" | "pulse" | "tap" | "none"
     property bool notifCornerBadge: false           // Show small app icon badge on notification thumbnails
+    property int notifToastDurationSec: 6           // 2..15 seconds toast auto-dismiss duration
     property bool soundNotif: true
     property bool soundRec: true
     property bool soundScreenshot: true
@@ -927,6 +931,7 @@ Singleton {
             barLogoMode: root.barLogoMode,
             barLogoIcon: root.barLogoIcon,
             barLogoImagePath: root.barLogoImagePath,
+            showBarLogo: root.showBarLogo,
             workspaceCount: root.workspaceCount,
             overviewBackend: root.overviewBackend,
             showBarActiveWindow: root.showBarActiveWindow,
@@ -987,6 +992,7 @@ Singleton {
             notifMode: root.notifMode,
             notifSound: root.notifSound,
             notifCornerBadge: root.notifCornerBadge,
+            notifToastDurationSec: root.notifToastDurationSec,
             soundNotif: root.soundNotif,
             soundRec: root.soundRec,
             soundScreenshot: root.soundScreenshot,
@@ -1051,6 +1057,8 @@ Singleton {
             root.barLogoIcon = obj.barLogoIcon;
         if (typeof obj.barLogoImagePath === "string")
             root.barLogoImagePath = obj.barLogoImagePath.trim();
+        if (typeof obj.showBarLogo === "boolean")
+            root.showBarLogo = obj.showBarLogo;
         if (typeof obj.workspaceCount === "number")
             root.workspaceCount = Math.max(1, Math.min(10, Math.round(obj.workspaceCount)));
         if (obj.overviewBackend === "quickshell" || obj.overviewBackend === "hyprspace")
@@ -1180,6 +1188,8 @@ Singleton {
             root.notifSound = obj.notifSound;
         if (typeof obj.notifCornerBadge === "boolean")
             root.notifCornerBadge = obj.notifCornerBadge;
+        if (typeof obj.notifToastDurationSec === "number")
+            root.notifToastDurationSec = Math.max(2, Math.min(15, Math.round(obj.notifToastDurationSec)));
         if (typeof obj.soundNotif === "boolean")
             root.soundNotif = obj.soundNotif;
         if (typeof obj.soundRec === "boolean")

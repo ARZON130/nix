@@ -215,6 +215,7 @@ PanelWindow {
 
         Pill {
             id: launcherPill
+            visible: Prefs.showBarLogo
             horizontalPadding: 0
             interactive: true
             onClicked: bar.launcherRequested()
@@ -228,7 +229,9 @@ PanelWindow {
                 id: launcherInner
                 readonly property int boxSize: Prefs.barHeight
                 readonly property int imgSize: Math.max(16, Math.round(Prefs.barHeight * 0.56))
-                readonly property int glyphPx: Math.max(13, Math.round(Prefs.barHeight * 0.44))
+                readonly property int glyphPx: Math.max(14, Math.round(Prefs.barHeight * 0.48))
+                implicitWidth: boxSize
+                implicitHeight: boxSize
                 width: boxSize
                 height: boxSize
 
@@ -242,25 +245,18 @@ PanelWindow {
                     radius: Math.max(4, Math.round(launcherInner.imgSize * 0.30))
                     borderWidth: 0
                     color: "transparent"
+                    cacheImage: false
                     maxSourceWidth: 64
                     maxSourceHeight: 64
                     source: launcherPill.useCustomImg ? ("file://" + Prefs.barLogoImagePath) : ""
                 }
 
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    width: parent.width
-                    height: parent.height
                     visible: !launcherPill.useCustomImg || !customLogoArt.ready
                     text: Prefs.barLogoIcon || ""
-                    font.family: Theme.iconFont
-                    font.pixelSize: launcherInner.glyphPx
+                    size: launcherInner.glyphPx
                     color: Theme.accent
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: launcherInner.glyphPx
-                    renderType: Text.QtRendering
                 }
             }
         }
