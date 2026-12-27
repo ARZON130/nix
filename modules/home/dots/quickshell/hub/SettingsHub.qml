@@ -21,6 +21,7 @@ PanelWindow {
     property string keybindCategory: "all"
     property var recentCaptures: []      // [{ path, name }]
     property string captureFeedback: ""
+    property string copiedTokenId: ""
     property var healthChecks: []        // [{ name, kind, ok, detail }]
     property bool healthChecking: false
     property bool polkitRegistered: false
@@ -110,7 +111,7 @@ PanelWindow {
             group: "LOOK & FEEL",
             icon: "󰕮",
             label: "Top Bar",
-            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces launcher logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth tailscale vpn taildrop night light dnd huion awake game mode"
+            keywords: "bar islands capsule full top bottom auto hide smart visibility height margin workspaces workspace style numbers dots kanji roman icons launcher logo icon image modules active window media pill notif tray systray compact pile privacy mic camera screen clock seconds concave flare popup join control center tiles reorder hide network bluetooth tailscale vpn taildrop night light dnd huion awake game mode"
         },
         {
             id: "widgets",
@@ -213,6 +214,37 @@ PanelWindow {
 
     function _syncClockPreviewPrecision() {
         ClockService.setSecondPrecision("hub-widgets", win.open && win.page === "widgets" && Prefs.clockSeconds);
+    }
+
+    function colorToHex(col) {
+        const c = Qt.color(col);
+        const h = (v) => {
+            const n = Math.max(0, Math.min(255, Math.round(v * 255)));
+            return (n < 16 ? "0" : "") + n.toString(16).toUpperCase();
+        };
+        return "#" + h(c.r) + h(c.g) + h(c.b);
+    }
+
+    function copyPaletteToken(tokenId, col) {
+        const hex = win.colorToHex(col);
+        Quickshell.execDetached([
+            "sh", "-c",
+            "printf '%s' \"$1\" | wl-copy >/dev/null 2>&1",
+            "arzon-copy-hex", hex
+        ]);
+        win.copiedTokenId = String(tokenId || "");
+        copiedTokenTimer.restart();
+    }
+
+    function previewWsGlyph(idx) {
+        const st = Prefs.barWorkspaceStyle || "numbers";
+        if (st === "kanji")
+            return ["一", "二", "三", "四"][idx] || String(idx + 1);
+        if (st === "roman")
+            return ["I", "II", "III", "IV"][idx] || String(idx + 1);
+        if (st === "icons")
+            return ["", "󰈹", "󰨞", "󰎈"][idx] || "󰣆";
+        return String(idx + 1);
     }
 
     // Unified Launcher Experience mapping (100% backwards-compatible with Prefs.launcherMode & launcherStyle)
@@ -483,6 +515,7 @@ PanelWindow {
         closeTimer.stop();
         captureFeedbackTimer.stop();
         snapshotFeedbackTimer.stop();
+        copiedTokenTimer.stop();
         if (healthProc.running)
             healthProc.running = false;
         if (recentCapturesProc.running)
@@ -545,6 +578,13 @@ PanelWindow {
         interval: 3000
         repeat: false
         onTriggered: win.snapshotFeedback = ""
+    }
+
+    Timer {
+        id: copiedTokenTimer
+        interval: 1200
+        repeat: false
+        onTriggered: win.copiedTokenId = ""
     }
 
     Process {
@@ -927,7 +967,7 @@ PanelWindow {
         signal toggled()
 
         width: parent.width
-        height: topDivider ? 42 : 34
+        height: topDivider ? 48 : 40
 
         Rectangle {
             visible: chead.topDivider
@@ -945,13 +985,20 @@ PanelWindow {
             anchors.topMargin: chead.topDivider ? 6 : 0
             anchors.bottom: parent.bottom
             radius: Theme.radiusSm
-            color: cheadMa.containsMouse ? Theme.alpha(Theme.surfaceHigh, 0.55) : "transparent"
+            color: cheadMa.containsMouse
+                ? Theme.alpha(Theme.accentTint, 0.44)
+                : (chead.expanded ? Theme.alpha(Theme.surfaceHigh, 0.40) : "transparent")
+            border.width: 1
+            border.color: cheadMa.containsMouse
+                ? Theme.alpha(Theme.accentBorder, 0.72)
+                : (chead.expanded ? Theme.alpha(Theme.borderSoft, 0.55) : "transparent")
 
-            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+            Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+            Behavior on border.color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
 
             Row {
                 anchors.left: parent.left
-                anchors.leftMargin: 6
+                anchors.leftMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
 
@@ -959,8 +1006,9 @@ PanelWindow {
                     visible: chead.icon !== ""
                     anchors.verticalCenter: parent.verticalCenter
                     text: chead.icon
-                    size: 13
-                    color: chead.expanded ? Theme.accent : Theme.subtext
+                    size: 14
+                    color: (chead.expanded || cheadMa.containsMouse) ? Theme.accent : Theme.subtext
+                    Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
                 }
 
                 Text {
@@ -977,7 +1025,7 @@ PanelWindow {
                 anchors.right: parent.right
                 anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: 10
 
                 Text {
                     visible: chead.summary !== ""
@@ -985,15 +1033,39 @@ PanelWindow {
                     text: chead.summary
                     font.family: Theme.fontMono
                     font.pixelSize: Theme.fs(10)
-                    color: chead.expanded ? Theme.accent : Theme.subtext
+                    color: (chead.expanded || cheadMa.containsMouse) ? Theme.accent : Theme.subtext
                     elide: Text.ElideRight
+                    Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
                 }
 
-                Icon {
+                // Prominent 28x28 circular tonal accent chevron button (rotates 90° smoothly when expanded)
+                Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: chead.expanded ? "󰅃" : "󰅀"
-                    size: 14
-                    color: chead.expanded ? Theme.accent : Theme.subtext
+                    width: 28
+                    height: 28
+                    radius: 14
+                    color: chead.expanded
+                        ? Theme.accent
+                        : (cheadMa.containsMouse ? Theme.alpha(Theme.accent, 0.28) : Theme.accentTint)
+                    border.width: 1
+                    border.color: chead.expanded ? Theme.accent : Theme.accentBorder
+
+                    Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+                    Behavior on border.color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+
+                    Icon {
+                        anchors.centerIn: parent
+                        text: "󰅂"
+                        size: 15
+                        color: chead.expanded ? Theme.fgAccent : Theme.accent
+                        rotation: chead.expanded ? 90 : 0
+
+                        Behavior on rotation {
+                            enabled: !win.reducedMotion
+                            NumberAnimation { duration: Theme.durFastEffects; easing.type: Easing.OutCubic }
+                        }
+                        Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+                    }
                 }
             }
 
@@ -1668,161 +1740,182 @@ PanelWindow {
                                     width: parent.width
                                     spacing: 12
 
-                                    // Hero Wallpaper & Palette Banner
+                                    // Hero Wallpaper Banner + Attached 5-Block Live Color Strip (Option A)
                                     Rectangle {
+                                        id: heroWallpaperCard
                                         width: parent.width
-                                        height: 156
+                                        height: 192
                                         radius: Theme.radiusSm
                                         color: Theme.surfaceLow
                                         border.width: 1
                                         border.color: Theme.accentBorder
                                         clip: true
 
-                                        RoundedArt {
+                                        Column {
                                             anchors.fill: parent
-                                            radius: Math.max(0, Theme.radiusSm - 1)
-                                            borderWidth: 0
-                                            color: Theme.surfaceLow
-                                            cacheImage: false
-                                            fallbackIcon: "󰸉"
-                                            iconSize: 28
-                                            maxSourceWidth: 760
-                                            maxSourceHeight: 320
-                                            source: (win.open && win.page === "appearance" && WallpaperService.activePath !== "")
-                                                ? ("file://" + WallpaperService.activePath) : ""
-                                        }
+                                            spacing: 0
 
-                                        // Soft dark gradient scrim for crisp token & button contrast over any wallpaper
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            gradient: Gradient {
-                                                GradientStop { position: 0.0;  color: Theme.alpha(Theme.scrim, 0.22) }
-                                                GradientStop { position: 0.45; color: Theme.alpha(Theme.scrim, 0.44) }
-                                                GradientStop { position: 1.0;  color: Theme.alpha(Theme.scrim, 0.86) }
-                                            }
-                                        }
+                                            // Clean Wallpaper Banner with Top-Right Action Pill
+                                            Item {
+                                                width: parent.width
+                                                height: 136
+                                                clip: true
 
-                                        // Top bar inside Hero Banner: active palette mode badge
-                                        Rectangle {
-                                            anchors.top: parent.top
-                                            anchors.left: parent.left
-                                            anchors.margins: 10
-                                            height: 24
-                                            width: Math.min(parent.width - 20, heroModeRow.implicitWidth + 16)
-                                            radius: Theme.radiusPill
-                                            color: Theme.alpha(Theme.surface, 0.78)
-                                            border.width: 1
-                                            border.color: Theme.alpha(Theme.accentBorder, 0.65)
-
-                                            Row {
-                                                id: heroModeRow
-                                                anchors.centerIn: parent
-                                                spacing: 6
-
-                                                Icon {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: Prefs.colorMode === "preset" ? "󰏘" : "󰸉"
-                                                    size: 12
-                                                    color: Theme.accent
+                                                RoundedArt {
+                                                    anchors.fill: parent
+                                                    radius: 0
+                                                    borderWidth: 0
+                                                    color: Theme.surfaceLow
+                                                    cacheImage: false
+                                                    fallbackIcon: "󰸉"
+                                                    iconSize: 28
+                                                    maxSourceWidth: 760
+                                                    maxSourceHeight: 320
+                                                    source: (win.open && win.page === "appearance" && WallpaperService.activePath !== "")
+                                                        ? ("file://" + WallpaperService.activePath) : ""
                                                 }
 
-                                                Text {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: Prefs.colorMode === "preset"
-                                                        ? ("Fixed Scheme · " + Theme.findPreset(Prefs.colorPreset).label)
-                                                        : "Material 3 Dynamic · Random awww transitions"
-                                                    font.family: Theme.fontFamily
-                                                    font.pixelSize: Theme.fs(10)
-                                                    font.weight: Font.DemiBold
-                                                    color: Theme.text
+                                                // Subtle top scrim for guaranteed legibility of top-right actions over bright wallpapers
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    gradient: Gradient {
+                                                        GradientStop { position: 0.0;  color: Theme.alpha(Theme.scrim, 0.50) }
+                                                        GradientStop { position: 0.45; color: Theme.alpha(Theme.scrim, 0.14) }
+                                                        GradientStop { position: 1.0;  color: Theme.alpha(Theme.scrim, 0.22) }
+                                                    }
                                                 }
-                                            }
-                                        }
 
-                                        // Bottom overlay: 5 live Material 3 token pills + integrated action buttons
-                                        Item {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                            anchors.margins: 12
-                                            height: 36
+                                                // Top-right action bar (natural implicitWidth — never truncates labels)
+                                                Rectangle {
+                                                    anchors.top: parent.top
+                                                    anchors.right: parent.right
+                                                    anchors.margins: 10
+                                                    width: Math.ceil(heroActionsRow.implicitWidth) + 10
+                                                    height: 36
+                                                    radius: Theme.radiusPill
+                                                    color: Theme.alpha(Theme.surface, 0.74)
+                                                    border.width: 1
+                                                    border.color: Theme.alpha(Theme.text, 0.16)
 
-                                            Row {
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 6
+                                                    Row {
+                                                        id: heroActionsRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 6
 
-                                                Repeater {
-                                                    model: [
-                                                        { c: Theme.surface,   lbl: "Bg" },
-                                                        { c: Theme.primary,   lbl: "Pri" },
-                                                        { c: Theme.secondary, lbl: "Sec" },
-                                                        { c: Theme.tertiary,  lbl: "Ter" },
-                                                        { c: Theme.error,     lbl: "Err" }
-                                                    ]
-
-                                                    Rectangle {
-                                                        required property var modelData
-                                                        height: 28
-                                                        width: tokRow.implicitWidth + 12
-                                                        radius: Theme.radiusPill
-                                                        color: Theme.alpha(Theme.surface, 0.82)
-                                                        border.width: 1
-                                                        border.color: Theme.alpha(Theme.text, 0.16)
-
-                                                        Row {
-                                                            id: tokRow
-                                                            anchors.centerIn: parent
-                                                            spacing: 5
-
-                                                            Rectangle {
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                                width: 14
-                                                                height: 14
-                                                                radius: 7
-                                                                color: modelData.c
-                                                                border.width: 1
-                                                                border.color: Theme.alpha(Theme.text, 0.28)
+                                                        Chip {
+                                                            icon: "󰸉"
+                                                            label: "Wallpaper Picker"
+                                                            active: true
+                                                            chipHeight: 28
+                                                            padX: 11
+                                                            fontSize: 11
+                                                            onClicked: {
+                                                                win.open = false;
+                                                                win.openDrawer("wallpapers");
                                                             }
+                                                        }
 
-                                                            Text {
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                                text: modelData.lbl
-                                                                font.family: Theme.fontMono
-                                                                font.pixelSize: 10
-                                                                font.weight: Font.Bold
-                                                                color: Theme.text
-                                                            }
+                                                        Chip {
+                                                            icon: "󰑐"
+                                                            label: ThemeBridge.busy ? "Syncing..." : "Re-sync"
+                                                            chipHeight: 28
+                                                            padX: 11
+                                                            fontSize: 11
+                                                            onClicked: ThemeBridge.syncCurrent()
                                                         }
                                                     }
                                                 }
                                             }
 
+                                            // Hairline seam between wallpaper and color strip
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 1
+                                                color: Theme.alpha(Theme.text, 0.14)
+                                            }
+
+                                            // Attached 5-Block Live Material 3 Color Strip (click any swatch to copy #HEX)
                                             Row {
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 8
+                                                id: heroColorStrip
+                                                width: parent.width
+                                                height: 55
+                                                spacing: 0
 
-                                                Chip {
-                                                    icon: "󰸉"
-                                                    label: "Wallpaper Picker"
-                                                    active: true
-                                                    chipHeight: 30
-                                                    padX: 11
-                                                    fontSize: 11
-                                                    onClicked: {
-                                                        win.open = false;
-                                                        win.openDrawer("wallpapers");
+                                                Repeater {
+                                                    model: [
+                                                        { id: "bg",  lbl: "Bg",  c: Theme.surface },
+                                                        { id: "pri", lbl: "Pri", c: Theme.primary },
+                                                        { id: "sec", lbl: "Sec", c: Theme.secondary },
+                                                        { id: "ter", lbl: "Ter", c: Theme.tertiary },
+                                                        { id: "err", lbl: "Err", c: Theme.error }
+                                                    ]
+
+                                                    Rectangle {
+                                                        id: swatchBlock
+                                                        required property var modelData
+                                                        required property int index
+
+                                                        readonly property int baseW: Math.floor(heroColorStrip.width / 5)
+                                                        readonly property real lum: 0.299 * modelData.c.r + 0.587 * modelData.c.g + 0.114 * modelData.c.b
+                                                        readonly property color fgCol: lum > 0.54 ? "#12131a" : "#f5f6fa"
+                                                        readonly property bool isCopied: win.copiedTokenId === modelData.id
+
+                                                        width: index === 4 ? Math.max(40, heroColorStrip.width - baseW * 4) : baseW
+                                                        height: heroColorStrip.height
+                                                        color: modelData.c
+
+                                                        Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animNormal } }
+
+                                                        // Subtle hover brightening overlay
+                                                        Rectangle {
+                                                            anchors.fill: parent
+                                                            color: swatchMa.pressed
+                                                                ? Theme.alpha(swatchBlock.fgCol, 0.18)
+                                                                : (swatchMa.containsMouse ? Theme.alpha(swatchBlock.fgCol, 0.10) : "transparent")
+                                                            Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+                                                        }
+
+                                                        // Subtle vertical separator between color blocks
+                                                        Rectangle {
+                                                            visible: swatchBlock.index > 0
+                                                            anchors.left: parent.left
+                                                            anchors.top: parent.top
+                                                            anchors.bottom: parent.bottom
+                                                            width: 1
+                                                            color: Theme.alpha(swatchBlock.fgCol, 0.14)
+                                                        }
+
+                                                        Column {
+                                                            anchors.centerIn: parent
+                                                            spacing: 2
+
+                                                            Text {
+                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                text: swatchBlock.isCopied ? "Copied" : swatchBlock.modelData.lbl
+                                                                font.family: Theme.fontFamily
+                                                                font.pixelSize: Theme.fs(11)
+                                                                font.weight: Font.Bold
+                                                                color: swatchBlock.fgCol
+                                                            }
+
+                                                            Text {
+                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                text: win.colorToHex(swatchBlock.modelData.c)
+                                                                font.family: Theme.fontMono
+                                                                font.pixelSize: 9
+                                                                font.weight: Font.Medium
+                                                                color: Theme.alpha(swatchBlock.fgCol, 0.82)
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: swatchMa
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: win.copyPaletteToken(swatchBlock.modelData.id, swatchBlock.modelData.c)
+                                                        }
                                                     }
-                                                }
-
-                                                Chip {
-                                                    icon: "󰑐"
-                                                    label: ThemeBridge.busy ? "Syncing..." : "Re-sync Palette"
-                                                    chipHeight: 30
-                                                    padX: 10
-                                                    fontSize: 11
-                                                    onClicked: ThemeBridge.syncCurrent()
                                                 }
                                             }
                                         }
@@ -3371,8 +3464,9 @@ PanelWindow {
                                                     }
                                                 }
 
+                                                // Live styled Workspaces pill preview (reflects barWorkspaceStyle, zero 2x2 overview button)
                                                 Rectangle {
-                                                    width: Prefs.showBarActiveWindow ? 112 : 68
+                                                    width: Math.ceil(previewWsRow.implicitWidth) + 12
                                                     height: 22
                                                     radius: Prefs.barFull ? 0 : (Prefs.barCapsule ? 8 : 11)
                                                     color: Prefs.barFull ? "transparent" : Theme.pillBg
@@ -3380,12 +3474,67 @@ PanelWindow {
                                                     border.color: Theme.pillBorder
 
                                                     Row {
+                                                        id: previewWsRow
                                                         anchors.centerIn: parent
-                                                        spacing: 5
-                                                        Rectangle { width: 18; height: 8; radius: 4; color: Theme.accent }
-                                                        Rectangle { width: 8; height: 8; radius: 4; color: Theme.secondary }
-                                                        Rectangle { width: 8; height: 8; radius: 4; color: Theme.alpha(Theme.text, 0.30) }
-                                                        Rectangle { visible: Prefs.showBarActiveWindow; width: 34; height: 7; radius: 4; color: Theme.alpha(Theme.text, 0.48) }
+                                                        spacing: 4
+
+                                                        Repeater {
+                                                            model: 4
+
+                                                            Item {
+                                                                required property int index
+                                                                readonly property bool isAct: index === 0
+                                                                readonly property bool isDots: Prefs.barWorkspaceStyle === "dots"
+                                                                readonly property bool isIcons: Prefs.barWorkspaceStyle === "icons"
+                                                                width: isDots ? (isAct ? 18 : 8) : (isAct ? 20 : 15)
+                                                                height: 16
+
+                                                                Rectangle {
+                                                                    visible: parent.isDots
+                                                                    anchors.centerIn: parent
+                                                                    width: parent.isAct ? 16 : (parent.index === 1 ? 6 : 5)
+                                                                    height: parent.isAct ? 6 : width
+                                                                    radius: Math.round(height / 2)
+                                                                    color: parent.isAct ? Theme.accent : (parent.index === 1 ? Theme.secondary : Theme.alpha(Theme.text, 0.34))
+                                                                }
+
+                                                                Rectangle {
+                                                                    visible: !parent.isDots && parent.isAct
+                                                                    anchors.fill: parent
+                                                                    radius: 8
+                                                                    color: Theme.accent
+                                                                }
+
+                                                                Text {
+                                                                    visible: !parent.isDots
+                                                                    anchors.centerIn: parent
+                                                                    text: win.previewWsGlyph(parent.index)
+                                                                    font.family: parent.isIcons ? Theme.iconFont : ((Prefs.barWorkspaceStyle === "kanji" || Prefs.barWorkspaceStyle === "roman") ? Theme.fontSans : Theme.fontMono)
+                                                                    font.pixelSize: 9
+                                                                    font.weight: parent.isAct ? Font.Bold : Font.Medium
+                                                                    color: parent.isAct ? Theme.fgAccent : (parent.index === 1 ? Theme.text : Theme.alpha(Theme.text, 0.62))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Active Window pill preview (shown when enabled)
+                                                Rectangle {
+                                                    visible: Prefs.showBarActiveWindow
+                                                    width: 48
+                                                    height: 22
+                                                    radius: Prefs.barFull ? 0 : (Prefs.barCapsule ? 8 : 11)
+                                                    color: Prefs.barFull ? "transparent" : Theme.pillBg
+                                                    border.width: Prefs.barFull ? 0 : 1
+                                                    border.color: Theme.pillBorder
+
+                                                    Rectangle {
+                                                        anchors.centerIn: parent
+                                                        width: 30
+                                                        height: 7
+                                                        radius: 4
+                                                        color: Theme.alpha(Theme.text, 0.48)
                                                     }
                                                 }
                                             }
@@ -3872,6 +4021,53 @@ PanelWindow {
                                                 valueText: Prefs.barTopMargin + "px"
                                                 onMoved: (v) => Prefs.set("barTopMargin", Math.round(v))
                                             }
+                                        }
+                                    }
+
+                                    RowDivider {}
+
+                                    // Workspace Style Selector (Numbers | Dots | Kanji | Roman | Icons)
+                                    Column {
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Item {
+                                            width: parent.width
+                                            height: 22
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Workspace Style"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fs(12)
+                                                font.weight: Font.DemiBold
+                                                color: Theme.text
+                                            }
+
+                                            Chip {
+                                                visible: !Prefs.isDefault("barWorkspaceStyle")
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                icon: "󰑐"
+                                                chipHeight: 22
+                                                padX: 6
+                                                onClicked: Prefs.resetKey("barWorkspaceStyle")
+                                            }
+                                        }
+
+                                        Tabs {
+                                            width: parent.width
+                                            height: 30
+                                            currentId: Prefs.barWorkspaceStyle
+                                            tabs: [
+                                                { id: "numbers", label: "Numbers" },
+                                                { id: "dots",    label: "Dots" },
+                                                { id: "kanji",   label: "Kanji" },
+                                                { id: "roman",   label: "Roman" },
+                                                { id: "icons",   label: "Icons" }
+                                            ]
+                                            onSelected: (ws) => Prefs.set("barWorkspaceStyle", ws)
                                         }
                                     }
 

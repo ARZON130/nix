@@ -32,6 +32,7 @@ Singleton {
         barLogoImagePath: "",
         showBarLogo: true,
         workspaceCount: 6,
+        barWorkspaceStyle: "numbers",
         overviewBackend: "quickshell",
         showBarActiveWindow: true,
         showBarMedia: true,
@@ -173,6 +174,7 @@ Singleton {
     property string barLogoImagePath: ""
     property bool showBarLogo: true
     property int workspaceCount: 6            // 1..10 fixed workspaces shown on bar
+    property string barWorkspaceStyle: "numbers" // "numbers" | "dots" | "kanji" | "roman" | "icons"
     property string overviewBackend: "quickshell" // "quickshell" | "hyprspace"
     property bool showBarActiveWindow: true
     property bool showBarMedia: true
@@ -933,6 +935,7 @@ Singleton {
             barLogoImagePath: root.barLogoImagePath,
             showBarLogo: root.showBarLogo,
             workspaceCount: root.workspaceCount,
+            barWorkspaceStyle: root.barWorkspaceStyle,
             overviewBackend: root.overviewBackend,
             showBarActiveWindow: root.showBarActiveWindow,
             showBarMedia: root.showBarMedia,
@@ -1061,6 +1064,10 @@ Singleton {
             root.showBarLogo = obj.showBarLogo;
         if (typeof obj.workspaceCount === "number")
             root.workspaceCount = Math.max(1, Math.min(10, Math.round(obj.workspaceCount)));
+        if (obj.barWorkspaceStyle === "numbers" || obj.barWorkspaceStyle === "dots"
+            || obj.barWorkspaceStyle === "kanji" || obj.barWorkspaceStyle === "roman"
+            || obj.barWorkspaceStyle === "icons")
+            root.barWorkspaceStyle = obj.barWorkspaceStyle;
         if (obj.overviewBackend === "quickshell" || obj.overviewBackend === "hyprspace")
             root.overviewBackend = obj.overviewBackend;
         if (typeof obj.showBarActiveWindow === "boolean")
