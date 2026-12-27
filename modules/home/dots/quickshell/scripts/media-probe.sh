@@ -46,20 +46,16 @@ vol_pct=100
 mpv_state=""
 mpv_error=""
 mpv_errors=0
+mpv_url=""
 MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
 
 if [ "$pl" = 'mpv' ] && [ -s "$MPV_STATE_FILE" ]; then
-  IFS=$'\t' read -r mpv_state mpv_error mpv_errors mv mm < <(
-    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end)] | @tsv' "$MPV_STATE_FILE" 2>/dev/null || true
+  IFS=$'\t' read -r mpv_state mpv_error mpv_errors mv mm mpv_url < <(
+    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end), (.url // "")] | @tsv' "$MPV_STATE_FILE" 2>/dev/null || true
   )
   case "${mv:-}" in ''|*[!0-9]*) ;; *) vol_pct="$mv" ;; esac
   case "${mpv_errors:-}" in ''|*[!0-9]*) mpv_errors=0 ;; esac
   [ "${mm:-}" = 'true' ] && muted=true
-elif [ "$pl" = 'mpv' ] && [ -S /tmp/arzon-mpv.sock ] && command -v socat >/dev/null 2>&1; then
-  mv="$(printf '{"command":["get_property","volume"]}\n' | timeout 0.4 socat - /tmp/arzon-mpv.sock 2>/dev/null | jq -r '.data // empty' 2>/dev/null || true)"
-  mm="$(printf '{"command":["get_property","mute"]}\n' | timeout 0.4 socat - /tmp/arzon-mpv.sock 2>/dev/null | jq -r '.data // false' 2>/dev/null || echo false)"
-  [ -n "$mv" ] && vol_pct="$(awk -v v="$mv" 'BEGIN{printf "%d", (v+0.5)}')"
-  [ "$mm" = 'true' ] && muted=true
 elif [ -n "$vol_raw" ]; then
   vol_pct="$(awk -v v="$vol_raw" 'BEGIN{printf "%d", (v*100+0.5)}')"
 fi
@@ -160,9 +156,11 @@ vid=""
 art_uri=""
 art_fetching=false
 
-# 1) Direct YouTube ID from live xesam:url (stays accurate even when mpv auto-advances in playlist)
-if [ -n "$url" ]; then
-  vid="$(extract_yt_id "$url")"
+# 1) Direct YouTube ID from live xesam:url or mpv-guard state URL (stays accurate on auto-advance & loading)
+live_url="$url"
+[ -z "$live_url" ] && [ "$pl" = 'mpv' ] && live_url="$mpv_url"
+if [ -n "$live_url" ]; then
+  vid="$(extract_yt_id "$live_url")"
   [ -n "$vid" ] && tid="yt:${vid}"
 fi
 
@@ -172,9 +170,15 @@ state_art=""
 [ -r "$STATE_DIR/media-current-id" ] && IFS= read -r state_id < "$STATE_DIR/media-current-id" || true
 [ -r "$STATE_DIR/media-current-art" ] && IFS= read -r state_art < "$STATE_DIR/media-current-art" || true
 
+# Sync media-current-id whenever mpv auto-advances to a new track so library-json stays accurate
+if [ "$pl" = 'mpv' ] && [ -n "$tid" ] && [ "$tid" != "$state_id" ]; then
+  tmp_cid="${STATE_DIR}/media-current-id.tmp.$$"
+  printf '%s\n' "$tid" > "$tmp_cid" 2>/dev/null && mv -f "$tmp_cid" "$STATE_DIR/media-current-id" 2>/dev/null || rm -f "$tmp_cid"
+  state_id="$tid"
+fi
+
 if [ "$pl" = 'mpv' ] && [ -z "$tid" ] && [ -n "$state_id" ]; then
-  # Only trust state_id when xesam:url is empty or matches local/same track
-  if [ -z "$url" ]; then
+  if [ -z "$live_url" ]; then
     tid="$state_id"
   fi
 fi

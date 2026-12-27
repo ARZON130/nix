@@ -1,19 +1,27 @@
 -- Event-driven mpv playback guard for Arzon Quickshell My Music.
 -- Zero polling timers in idle: reacts strictly to mpv lifecycle events.
 -- 1) Distinguishes natural EOF vs stream/network errors vs manual stop.
--- 2) Retries a failed YouTube track once using HLS (m3u8_native) fallback to bypass DASH 403s.
--- 3) Halts playback after 3 consecutive confirmed errors so mpv never skips silently through a playlist.
--- 4) Writes atomic runtime state to /tmp/arzon-wl-mpv-state.json for instant media-probe.sh reads.
+-- 2) Retries a failed YouTube track once using HLS (m3u8_native) fallback WITHOUT clearing the playlist
+--    (uses playlist-play-index in-place + retry_in_flight guard against queued next-track start/stop events;
+--    never calls loadfile ... replace on a multi-track playlist).
+-- 3) Resets consecutive error count whenever a track actually plays (file-loaded with audio / playback-restart)
+--    and restores the primary Opus/WebM ytdl-format on every track advance.
+-- 4) Halts playback cleanly with stopped_error only after 3 consecutive confirmed errors.
+-- 5) Writes atomic PID-stamped runtime state to /tmp/arzon-wl-mpv-state.json (or --script-opts=arzon-state-file=...).
 
 local utils = require("mp.utils")
 
-local STATE_PATH = "/tmp/arzon-wl-mpv-state.json"
+local STATE_PATH = mp.get_opt("arzon-state-file") or "/tmp/arzon-wl-mpv-state.json"
 local PRIMARY_FMT = "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[protocol=m3u8_native]/bestaudio/best"
 local FALLBACK_FMT = "bestaudio[protocol=m3u8_native]/234/233/bestaudio/best"
 
+local my_pid = utils.getpid()
 local consecutive_errors = 0
 local retried_url = ""
+local retried_pos = -1
+local retry_in_flight = false
 local active_url = ""
+local active_pos = -1
 local last_error = ""
 local cur_state = "loading"
 local halted = false
@@ -28,7 +36,27 @@ local function json_escape(s)
     return s
 end
 
-local function write_state()
+local function state_owned_by_other_pid()
+    local f = io.open(STATE_PATH, "r")
+    if not f then
+        return false
+    end
+    local content = f:read("*a") or ""
+    f:close()
+    local pid_str = content:match('"pid"%s*:%s*(%d+)')
+    if pid_str then
+        local other = tonumber(pid_str)
+        if other and other ~= my_pid then
+            return true
+        end
+    end
+    return false
+end
+
+local function write_state(force_if_owner_only)
+    if force_if_owner_only and state_owned_by_other_pid() then
+        return
+    end
     local vol = mp.get_property_number("volume")
     if vol == nil then vol = 100 end
     vol = math.floor(vol + 0.5)
@@ -39,9 +67,14 @@ local function write_state()
     if dur == nil or dur < 0 then dur = 0 end
     local pos = mp.get_property_number("time-pos")
     if pos == nil or pos < 0 then pos = 0 end
+    local pl_pos = mp.get_property_number("playlist-pos")
+    if pl_pos == nil then pl_pos = active_pos end
+    local pl_cnt = mp.get_property_number("playlist-count")
+    if pl_cnt == nil then pl_cnt = 0 end
 
     local payload = string.format(
-        '{"state":"%s","error":"%s","consecutive_errors":%d,"vol":%d,"muted":%s,"paused":%s,"idle":%s,"pos":%d,"dur":%d,"url":"%s","ts":%d}\n',
+        '{"pid":%d,"state":"%s","error":"%s","consecutive_errors":%d,"vol":%d,"muted":%s,"paused":%s,"idle":%s,"pos":%d,"dur":%d,"playlist_pos":%d,"playlist_count":%d,"url":"%s","ts":%d}\n',
+        my_pid,
         json_escape(cur_state),
         json_escape(last_error),
         consecutive_errors,
@@ -51,11 +84,13 @@ local function write_state()
         idle,
         math.floor(pos),
         math.floor(dur),
+        math.floor(pl_pos),
+        math.floor(pl_cnt),
         json_escape(active_url),
         os.time()
     )
 
-    local tmp = STATE_PATH .. ".tmp." .. tostring(utils.getpid())
+    local tmp = STATE_PATH .. ".tmp." .. tostring(my_pid)
     local f = io.open(tmp, "w")
     if f then
         f:write(payload)
@@ -64,43 +99,91 @@ local function write_state()
     end
 end
 
+local function is_youtube_url(u)
+    if not u or u == "" then
+        return false
+    end
+    return u:find("youtube%.com/watch") ~= nil or u:find("youtu%.be/") ~= nil
+end
+
 mp.register_event("start-file", function()
     if halted then
         mp.command("stop")
         return
     end
     local p = mp.get_property("path") or ""
+    local pos = mp.get_property_number("playlist-pos")
+    if pos == nil then pos = -1 end
+
+    -- While an in-place HLS retry is jumping back to retried_pos, ignore the transient queued
+    -- start-file event for the next playlist entry that playlist-play-index is cancelling.
+    if retry_in_flight then
+        if pos == retried_pos and p == retried_url then
+            retry_in_flight = false
+            active_url = p
+            active_pos = pos
+            mp.set_property("ytdl-format", FALLBACK_FMT)
+            cur_state = "loading"
+            write_state(false)
+        end
+        return
+    end
+
     if p ~= "" then
         active_url = p
     end
-    if p ~= retried_url then
+    if pos >= 0 then
+        active_pos = pos
+    end
+    -- Restore primary Opus/WebM format whenever moving to any item other than the active HLS retry target
+    if (retried_pos >= 0 and active_pos ~= retried_pos) or (retried_url ~= "" and p ~= retried_url) then
+        retried_url = ""
+        retried_pos = -1
         mp.set_property("ytdl-format", PRIMARY_FMT)
     end
     cur_state = "loading"
-    write_state()
+    write_state(false)
 end)
 
 mp.register_event("file-loaded", function()
-    if halted then
-        mp.command("stop")
+    if halted or retry_in_flight then
+        if halted then mp.command("stop") end
         return
     end
     local p = mp.get_property("path") or ""
+    local pos = mp.get_property_number("playlist-pos")
     if p ~= "" then
         active_url = p
     end
+    if pos ~= nil and pos >= 0 then
+        active_pos = pos
+    end
+    -- Confirm valid media loaded (duration > 0 or active audio stream) -> reset failure streak immediately
+    local dur = mp.get_property_number("duration") or 0
+    local aid = mp.get_property("aid") or "no"
+    if dur > 0 or (aid ~= "no" and aid ~= "") then
+        consecutive_errors = 0
+        retried_url = ""
+        retried_pos = -1
+        last_error = ""
+        mp.set_property("ytdl-format", PRIMARY_FMT)
+    end
     cur_state = mp.get_property_bool("pause") and "paused" or "playing"
-    write_state()
+    write_state(false)
 end)
 
 mp.register_event("playback-restart", function()
+    if retry_in_flight then
+        return
+    end
     halted = false
     consecutive_errors = 0
     retried_url = ""
+    retried_pos = -1
     last_error = ""
     mp.set_property("ytdl-format", PRIMARY_FMT)
     cur_state = mp.get_property_bool("pause") and "paused" or "playing"
-    write_state()
+    write_state(false)
 end)
 
 mp.register_event("end-file", function(ev)
@@ -108,45 +191,72 @@ mp.register_event("end-file", function(ev)
         return
     end
     local reason = (ev and ev.reason) or ""
+    local pl_cnt = mp.get_property_number("playlist-count") or 0
+
+    -- Ignore the stop event generated when playlist-play-index cancels the transient next-entry load
+    if retry_in_flight then
+        if reason == "stop" or reason == "redirect" then
+            return
+        end
+    end
+
     if reason == "eof" then
         consecutive_errors = 0
         retried_url = ""
+        retried_pos = -1
+        retry_in_flight = false
         last_error = ""
-        cur_state = "loading"
-        write_state()
+        mp.set_property("ytdl-format", PRIMARY_FMT)
+        local loop_pl = mp.get_property("loop-playlist") or "no"
+        local has_next = (pl_cnt > 0 and active_pos >= 0 and (active_pos + 1 < pl_cnt or loop_pl ~= "no"))
+        cur_state = has_next and "loading" or "idle"
+        write_state(false)
         return
     end
 
     if reason == "stop" or reason == "quit" or reason == "redirect" then
         consecutive_errors = 0
         retried_url = ""
+        retried_pos = -1
+        retry_in_flight = false
         last_error = ""
+        mp.set_property("ytdl-format", PRIMARY_FMT)
         cur_state = "idle"
-        write_state()
+        write_state(true)
         return
     end
 
     if reason == "error" then
         local failed_url = active_url
-        -- One automatic HLS fallback retry for YouTube HTTP 403 / DASH errors on the same track
-        if failed_url ~= "" and failed_url ~= retried_url and failed_url:find("youtube%.com/watch") then
+        local failed_pos = active_pos
+
+        -- One automatic HLS fallback retry for YouTube errors WITHOUT wiping the playlist
+        if is_youtube_url(failed_url) and not (failed_url == retried_url and failed_pos == retried_pos) then
             retried_url = failed_url
+            retried_pos = failed_pos
             mp.set_property("ytdl-format", FALLBACK_FMT)
             cur_state = "loading"
-            write_state()
-            mp.commandv("loadfile", failed_url, "replace")
+            write_state(false)
+            if pl_cnt > 1 and failed_pos >= 0 and failed_pos < pl_cnt then
+                retry_in_flight = true
+                mp.commandv("playlist-play-index", tostring(failed_pos))
+            else
+                mp.commandv("loadfile", failed_url, "replace")
+            end
             return
         end
 
         consecutive_errors = consecutive_errors + 1
         retried_url = ""
+        retried_pos = -1
+        retry_in_flight = false
         mp.set_property("ytdl-format", PRIMARY_FMT)
 
         if consecutive_errors >= 3 then
             halted = true
             cur_state = "stopped_error"
             last_error = "Playback failed — check cookies/network"
-            write_state()
+            write_state(false)
             mp.command("playlist-clear")
             mp.set_property_bool("pause", true)
             mp.command("stop")
@@ -155,32 +265,33 @@ mp.register_event("end-file", function(ev)
 
         cur_state = "error"
         last_error = "Track unavailable — skipped"
-        write_state()
+        write_state(false)
+        -- mpv naturally advances to failed_pos + 1 on error when keep-open=no & playlist intact
     end
 end)
 
 mp.observe_property("pause", "bool", function(_, val)
     if not halted and (cur_state == "playing" or cur_state == "paused") then
         cur_state = val and "paused" or "playing"
-        write_state()
+        write_state(false)
     end
 end)
 
 mp.observe_property("volume", "number", function()
     if not halted then
-        write_state()
+        write_state(false)
     end
 end)
 
 mp.observe_property("mute", "bool", function()
     if not halted then
-        write_state()
+        write_state(false)
     end
 end)
 
 mp.register_event("shutdown", function()
     if not halted and cur_state ~= "stopped_error" then
         cur_state = "idle"
-        write_state()
+        write_state(true)
     end
 end)

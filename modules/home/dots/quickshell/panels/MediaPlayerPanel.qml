@@ -36,9 +36,13 @@ PopupSurface {
     }
 
     onPopupKeyPressed: (ev) => {
-        if (ytInput.activeFocus || filterInput.activeFocus) {
+        if (ytInput.activeFocus || filterInput.activeFocus || addPlInput.activeFocus) {
             if (ev.key === Qt.Key_Escape) {
-                if (filterInput.activeFocus && filterInput.text !== "")
+                if (addPlInput.activeFocus) {
+                    addPlInput.text = "";
+                    musicTabCol.addPlaylistOpen = false;
+                    root.focusKeyScope();
+                } else if (filterInput.activeFocus && filterInput.text !== "")
                     filterInput.text = "";
                 else if (ytInput.activeFocus && ytInput.text !== "")
                     ytInput.text = "";
@@ -130,8 +134,9 @@ PopupSurface {
     readonly property bool isMini: root.layoutMode === "mini"
     readonly property bool vinylSpinning: root.open
         && MediaService.playing
+        && !MediaService.buffering
         && root.isVinyl
-        && !HardwareService.gameMode
+        && !root.reducedMotion
         && !HyprService.screenLocked
 
     align: "right"
@@ -1637,7 +1642,8 @@ PopupSurface {
 
                                 Chip {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    icon: "󰋑"
+                                    icon: modelData.fav ? "󰋑" : "󰋕"
+                                    active: !!modelData.fav
                                     chipHeight: 22
                                     padX: 6
                                     onClicked: MediaService.toggleFav(modelData.id)
@@ -1688,7 +1694,7 @@ PopupSurface {
                         Layout.alignment: Qt.AlignVCenter
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: (MediaService.activeIndexInFiltered() + 1) + "/" + MediaService.filteredLibrary.length + " · " + (MediaService.activeTrack ? MediaService.activeTrack.title : MediaService.title)
+                        text: (MediaService.activeIndexInFiltered() + 1) + "/" + MediaService.filteredLibrary.length + " · " + (MediaService.resolvedActiveTrack ? MediaService.resolvedActiveTrack.title : MediaService.title)
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                         font.weight: Font.DemiBold

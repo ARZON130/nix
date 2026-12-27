@@ -33,6 +33,7 @@ Singleton {
     property int duration: 0
     property bool canSeek: false
     property bool seeking: false
+    property double _seekHoldUntilMs: 0
 
     // Per-player independent 150% audio boost (does NOT affect Master or other apps)
     property int volumePct: 100
@@ -61,7 +62,9 @@ Singleton {
     property string errorMsg: ""
     property bool buffering: false
     property int playbackErrors: 0
+    property int _timeoutSkips: 0
     property var _pendingTrack: null
+    readonly property var resolvedActiveTrack: root.lookupKnownTrack(root.trackId) || root.activeTrack
     property string syncedAt: ""
     property int libraryCount: 0
     property int favoritesCount: 0
@@ -330,17 +333,33 @@ Singleton {
         }
     }
 
-    // Watchdog for streams stuck buffering at 0:00 / 0:00 for > 15s (zero idle CPU when not buffering)
+    // Watchdog for streams genuinely stuck buffering at 0:00 / 0:00 for > 20s (zero idle CPU when not buffering).
+    // Skips to next track on transient hangs instead of killing the playlist; stops after 3 consecutive timeouts.
     Timer {
         id: bufferingTimeoutTimer
-        interval: 15000
+        interval: 20000
         repeat: false
         onTriggered: {
-            if (root.buffering && root.duration <= 0 && root.position <= 0) {
+            if (!root.hasPlayer || !root.buffering || root.duration > 0 || root.position > 0)
+                return;
+            if (!root.playing && root.status === "Paused") {
                 root.buffering = false;
-                root.errorMsg = "Stream timed out — check network or try another track";
+                return;
+            }
+            root._timeoutSkips += 1;
+            if (root._timeoutSkips >= 3) {
+                root.buffering = false;
+                root._pendingTrack = null;
+                root.errorMsg = "Playback timed out — check network";
                 root.statusMsg = root.errorMsg;
                 Quickshell.execDetached([root.mediaCtl, "stop-mpv"]);
+                postActionTimer.restart();
+            } else {
+                root._pendingTrack = null;
+                root.errorMsg = "Track timed out — skipped";
+                root.statusMsg = root.errorMsg;
+                Quickshell.execDetached([root.mediaCtl, "next"]);
+                bufferingTimeoutTimer.restart();
                 postActionTimer.restart();
             }
         }
@@ -482,6 +501,7 @@ Singleton {
                     if (!root.hasPlayer) {
                         root.playing = false;
                         root.buffering = false;
+                        root._timeoutSkips = 0;
                         root._pendingTrack = null;
                         bufferingTimeoutTimer.stop();
                         root.status = "Stopped";
@@ -562,7 +582,8 @@ Singleton {
                         root.trackId = "";
 
                     if (!root.seeking) {
-                        root.position = incomingPos;
+                        if (Date.now() >= root._seekHoldUntilMs)
+                            root.position = incomingPos;
                         root.duration = incomingDur;
                     }
                     root.canSeek = root.duration > 0;
@@ -572,20 +593,32 @@ Singleton {
                     if (isMpv) {
                         if (mState === "stopped_error") {
                             root.buffering = false;
+                            root._timeoutSkips = 0;
                             root._pendingTrack = null;
                             bufferingTimeoutTimer.stop();
                             root.errorMsg = mErr || "Playback failed — check cookies/network";
                         } else if (mState === "error" && mErr !== "") {
                             root.errorMsg = mErr;
+                            if (!root.buffering) {
+                                root.buffering = true;
+                                bufferingTimeoutTimer.restart();
+                            }
                         } else if (root.duration > 0 || root.position > 0 || mState === "playing") {
                             root.buffering = false;
+                            root._timeoutSkips = 0;
                             root._pendingTrack = null;
                             bufferingTimeoutTimer.stop();
                             if (mErrCnt === 0 && (root.errorMsg === "Track unavailable — skipped"
+                                || root.errorMsg === "Track timed out — skipped"
                                 || root.errorMsg === "Playback failed — check cookies/network"
+                                || root.errorMsg === "Playback timed out — check network"
                                 || root.errorMsg.indexOf("Stream timed out") === 0)) {
                                 root.errorMsg = "";
                             }
+                        } else if (mState === "idle" || mState === "paused") {
+                            root.buffering = false;
+                            root._pendingTrack = null;
+                            bufferingTimeoutTimer.stop();
                         } else if (mState === "loading" || (root.playing && root.duration <= 0 && root.position <= 0)) {
                             if (!root.buffering) {
                                 root.buffering = true;
@@ -594,6 +627,7 @@ Singleton {
                         }
                     } else {
                         root.buffering = false;
+                        root._timeoutSkips = 0;
                         root._pendingTrack = null;
                         bufferingTimeoutTimer.stop();
                     }
@@ -776,16 +810,21 @@ Singleton {
     }
 
     function next() {
+        root._pendingTrack = null;
+        root._timeoutSkips = 0;
         Quickshell.execDetached([root.mediaCtl, "next"]);
         postActionTimer.restart();
     }
 
     function prev() {
+        root._pendingTrack = null;
+        root._timeoutSkips = 0;
         Quickshell.execDetached([root.mediaCtl, "prev"]);
         postActionTimer.restart();
     }
 
     function nextPlayer() {
+        root._pendingTrack = null;
         Quickshell.execDetached([root.mediaCtl, "next-player"]);
         postActionTimer.restart();
     }
@@ -793,7 +832,9 @@ Singleton {
     function seek(sec) {
         const clamped = Math.max(0, Math.min(root.duration, Math.round(sec)));
         root.position = clamped;
+        root._seekHoldUntilMs = Date.now() + 900;
         Quickshell.execDetached([root.mediaCtl, "seek", String(clamped)]);
+        postActionTimer.restart();
     }
 
     function togglePlayerBoost() {
@@ -843,6 +884,7 @@ Singleton {
             root._pendingTrack = null;
         }
         root.errorMsg = "";
+        root._timeoutSkips = 0;
         root.buffering = true;
         bufferingTimeoutTimer.restart();
         Quickshell.execDetached([root.mediaCtl, "play-from", String(ctx), tid]);
@@ -850,6 +892,8 @@ Singleton {
     }
 
     function playAll() {
+        root._pendingTrack = null;
+        root._timeoutSkips = 0;
         root.errorMsg = "";
         root.buffering = true;
         bufferingTimeoutTimer.restart();
@@ -858,6 +902,8 @@ Singleton {
     }
 
     function shuffle() {
+        root._pendingTrack = null;
+        root._timeoutSkips = 0;
         root.errorMsg = "";
         root.buffering = true;
         bufferingTimeoutTimer.restart();
@@ -963,7 +1009,12 @@ Singleton {
     }
 
     function queueTrack(trackId) {
-        Quickshell.execDetached([root.mediaCtl, "queue-id", String(trackId)]);
+        const tid = String(trackId);
+        const known = root.lookupKnownTrack(tid);
+        if (known && known.title)
+            root.statusMsg = "Up next: " + known.title;
+        Quickshell.execDetached([root.mediaCtl, "queue-id", tid]);
+        postActionTimer.restart();
     }
 
     function toggleFav(trackId) {

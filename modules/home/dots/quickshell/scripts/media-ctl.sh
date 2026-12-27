@@ -932,13 +932,62 @@ lookup_track_by_id() {
   '
 }
 
+mpv_ipc_cmd() {
+  local payload="$1"
+  [ -S "$MPV_SOCK" ] || return 1
+  if [ -n "$PY_BIN" ]; then
+    "$PY_BIN" - "$MPV_SOCK" "$payload" <<'PY' 2>/dev/null && return 0
+import socket, sys
+sock_p, payload = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1.2)
+s.connect(sock_p)
+s.sendall((payload + "\n").encode("utf-8"))
+s.close()
+PY
+  fi
+  if command -v nc >/dev/null 2>&1; then
+    printf '%s\n' "$payload" | timeout 1 nc -U -w 1 "$MPV_SOCK" >/dev/null 2>&1 && return 0
+  fi
+  return 1
+}
+
+write_mpv_state_atomic() {
+  local state_val="${1:-loading}" url_val="${2:-}" tmp_st
+  tmp_st="$(mktemp "${MPV_STATE_FILE}.tmp.XXXXXX")"
+  if jq -cn \
+    --arg st "$state_val" \
+    --arg url "$url_val" \
+    --argjson ts "$(date +%s)" \
+    '{pid:0, state:$st, error:"", consecutive_errors:0, vol:100, muted:false, paused:false, idle:false, pos:0, dur:0, playlist_pos:0, playlist_count:0, url:$url, ts:$ts}' \
+    > "$tmp_st" 2>/dev/null && [ -s "$tmp_st" ]; then
+    mv -f "$tmp_st" "$MPV_STATE_FILE"
+  else
+    rm -f "$tmp_st"
+  fi
+}
+
 stop_mpv() {
+  local pid=""
   if [ -r "$MPV_PID_FILE" ]; then
-    local pid=""
     IFS= read -r pid < "$MPV_PID_FILE" || pid=""
-    [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
     rm -f "$MPV_PID_FILE"
   fi
+  [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
+  pkill -TERM -f "input-ipc-server=${MPV_SOCK}" 2>/dev/null || true
+
+  # Wait cleanly up to ~400ms so old mpv releases IPC socket and cannot clobber new state
+  local i=0
+  while [ "$i" -lt 10 ]; do
+    local alive=false
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=true
+    pgrep -f "input-ipc-server=${MPV_SOCK}" >/dev/null 2>&1 && alive=true
+    [ "$alive" = false ] && break
+    sleep 0.04
+    i=$(( i + 1 ))
+  done
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+  pkill -KILL -f "input-ipc-server=${MPV_SOCK}" 2>/dev/null || true
   rm -f "$MPV_SOCK" "$MPV_STATE_FILE"
 }
 
@@ -958,9 +1007,10 @@ launch_mpv_single() {
   local display_title="$1" raw_url="$2"
   local url
   url="$(normalize_play_url "$raw_url")"
-  printf '{"state":"loading","error":"","consecutive_errors":0,"vol":100,"muted":false,"paused":false,"idle":false,"pos":0,"dur":0,"url":"","ts":%s}\n' "$(date +%s)" > "$MPV_STATE_FILE"
+  write_mpv_state_atomic "loading" "$url"
   spawn_detached bash -c '
     mpv --no-video --no-terminal --force-window=no \
+      --keep-open=no --idle=no --loop-playlist=no \
       --force-media-title="$1" \
       --input-ipc-server="'"$MPV_SOCK"'" \
       --script="'"$MPV_GUARD_SCRIPT"'" \
@@ -973,10 +1023,11 @@ launch_mpv_single() {
 }
 
 launch_mpv_playlist() {
-  local start_idx="${1:-0}"
-  printf '{"state":"loading","error":"","consecutive_errors":0,"vol":100,"muted":false,"paused":false,"idle":false,"pos":0,"dur":0,"url":"","ts":%s}\n' "$(date +%s)" > "$MPV_STATE_FILE"
+  local start_idx="${1:-0}" first_url="${2:-}"
+  write_mpv_state_atomic "loading" "$(normalize_play_url "$first_url")"
   spawn_detached bash -c '
     mpv --no-video --no-terminal --force-window=no \
+      --keep-open=no --idle=no --loop-playlist=no \
       --input-ipc-server="'"$MPV_SOCK"'" \
       --script="'"$MPV_GUARD_SCRIPT"'" \
       --ytdl-format="'"$MPV_YTDL_FORMAT"'" \
@@ -1027,20 +1078,15 @@ play_track() {
 }
 
 queue_track() {
-  local url="$1" title="${2:-Track}" artist="${3:-YouTube Music}" thumb="${4:-}" tid="${5:-}"
-  if [ -S "$MPV_SOCK" ] && [ -n "$PY_BIN" ]; then
-    if "$PY_BIN" - "$MPV_SOCK" "$url" <<'PY' 2>/dev/null
-import json, socket, sys
-sock_p, url = sys.argv[1], sys.argv[2]
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(1.5)
-s.connect(sock_p)
-s.sendall((json.dumps({"command": ["loadfile", url, "append-play"]}) + "\n").encode())
-s.close()
-PY
-    then
-      printf 'Queued: %s\n' "$title" > "$STATUS_FILE"
-      notify_low "Music Queue" "Added to queue: ${title}"
+  local raw_url="$1" title="${2:-Track}" artist="${3:-YouTube Music}" thumb="${4:-}" tid="${5:-}"
+  local url payload
+  url="$(normalize_play_url "$raw_url")"
+  [ -n "$url" ] || return 1
+  if [ -S "$MPV_SOCK" ]; then
+    payload="$(jq -cn --arg u "$url" '{command:["loadfile",$u,"insert-next-play"]}')"
+    if mpv_ipc_cmd "$payload"; then
+      printf 'Queued next: %s\n' "$title" > "$STATUS_FILE"
+      notify_low "Music Queue" "Up next: ${title}"
       push_music_status
       return 0
     fi
@@ -1051,14 +1097,12 @@ PY
 emit_filtered_library_array() {
   local respect_queue="${1:-false}"
   ensure_files
-  local filter_q="" local_json shuffle_on=false
-  [ -r "$FILTER_FILE" ] && IFS= read -r filter_q < "$FILTER_FILE" || filter_q=""
-  if [ "$respect_queue" = "true" ] && [ -r "$SHUFFLE_FLAG_FILE" ] && [ "$(cat "$SHUFFLE_FLAG_FILE" 2>/dev/null || true)" = "true" ]; then
+  local local_json shuffle_on=false
+  if [ "$respect_queue" = "true" ] && [ -r "$SHUFFLE_FLAG_FILE" ] && [ "$(tr -d '[:space:]' < "$SHUFFLE_FLAG_FILE" 2>/dev/null || true)" = "true" ]; then
     shuffle_on=true
   fi
   local_json="$(scan_local_music_json)"
   jq -cn \
-    --arg filter_q "$filter_q" \
     --argjson shuffle_on "$shuffle_on" \
     --slurpfile lib "$LIB_FILE" \
     --slurpfile fav "$FAV_FILE" \
@@ -1072,30 +1116,31 @@ emit_filtered_library_array() {
       else . end
     )).out as $merged |
     ($qids[0] // []) as $queue_order |
-    (if ($shuffle_on and ($queue_order | length) > 0 and (($filter_q | length) == 0)) then
+    if ($shuffle_on and ($queue_order | length) > 0) then
       ($merged | map({key: .id, value: .}) | from_entries) as $by_id |
       ([ $queue_order[] | $by_id[.] | select(. != null) ]) as $in_q |
       ($in_q | map(.id)) as $in_q_ids |
       ($in_q + [ $merged[] | select(($in_q_ids | index(.id)) == null) ])
-     else $merged end) as $ordered |
-    ($filter_q | ascii_downcase) as $fq |
-    if ($fq | length) > 0 then
-      [$ordered[] | select(((.title // "") + " " + (.artist // "")) | ascii_downcase | contains($fq))]
-    else $ordered end
+    else $merged end
   '
 }
 
 write_m3u_from_tracks_json() {
   local tracks_json="$1" target="$2" tmp_pl
   tmp_pl="$(mktemp "${target}.tmp.XXXXXX")"
-  {
+  if {
     printf '#EXTM3U\n'
     printf '%s' "$tracks_json" | jq -r '.[] | select((.url // "") != "") |
       ((.title // "Untitled") | gsub("[\r\n]"; " ")) as $ti |
       ((.artist // "") | gsub("[\r\n]"; " ")) as $ar |
       ((.url // "") | sub("^https://music\\.youtube\\.com/watch\\?"; "https://www.youtube.com/watch?")) as $u |
       "#EXTINF:-1," + (if ($ar != "" and $ar != "YouTube Music" and $ar != "Local Music") then ($ti + " — " + $ar) else $ti end) + "\n" + $u'
-  } > "$tmp_pl" && mv -f "$tmp_pl" "$target"
+  } > "$tmp_pl" && [ -s "$tmp_pl" ]; then
+    mv -f "$tmp_pl" "$target"
+  else
+    rm -f "$tmp_pl"
+    return 1
+  fi
 }
 
 play_from_context() {
@@ -1135,7 +1180,7 @@ play_from_context() {
   printf '%s\n' "$tid" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$tid" "$url" "$thumb"
 
-  launch_mpv_playlist "$start_idx"
+  launch_mpv_playlist "$start_idx" "$url"
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing (%s/%s): %s\n' "$(( start_idx + 1 ))" "$count" "$title" > "$STATUS_FILE"
@@ -1199,7 +1244,7 @@ play_library_list() {
   [ -n "$first_id" ] && printf '%s\n' "$first_id" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$first_id" "$first_url" "$first_thumb"
 
-  launch_mpv_playlist 0
+  launch_mpv_playlist 0 "$first_url"
 
   printf 'mpv\n' > "$PLAYER_FILE"
   if [ "$do_shuffle" = "true" ]; then
@@ -1380,17 +1425,10 @@ run_player_vol_worker() {
 }
 
 apply_seek_exact() {
-  local secs="$1" pl="$2"
-  if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && [ -n "$PY_BIN" ]; then
-    "$PY_BIN" - "$MPV_SOCK" "$secs" <<'PY' 2>/dev/null && return 0
-import json, socket, sys
-sock_p, secs = sys.argv[1], float(sys.argv[2])
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(1.0)
-s.connect(sock_p)
-s.sendall((json.dumps({"command": ["seek", secs, "absolute"]}) + "\n").encode())
-s.close()
-PY
+  local secs="$1" pl="$2" payload
+  if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ]; then
+    payload="$(jq -cn --argjson s "$secs" '{command:["seek",$s,"absolute"]}')"
+    mpv_ipc_cmd "$payload" && return 0
   fi
   if [ -n "$pl" ]; then
     timeout 1.5 playerctl -p "$pl" position "$secs" >/dev/null 2>&1 || true
@@ -1604,7 +1642,9 @@ case "$cmd" in
 
   next)
     pl="$(active_player)"
-    if [ -n "$pl" ]; then
+    if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["playlist-next"]}'; then
+      :
+    elif [ -n "$pl" ]; then
       timeout 1.5 playerctl -p "$pl" next >/dev/null 2>&1 || true
     else
       timeout 1.5 playerctl next >/dev/null 2>&1 || true
@@ -1615,7 +1655,9 @@ case "$cmd" in
 
   prev)
     pl="$(active_player)"
-    if [ -n "$pl" ]; then
+    if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["playlist-prev"]}'; then
+      :
+    elif [ -n "$pl" ]; then
       timeout 1.5 playerctl -p "$pl" previous >/dev/null 2>&1 || true
     else
       timeout 1.5 playerctl previous >/dev/null 2>&1 || true
@@ -1625,7 +1667,11 @@ case "$cmd" in
     ;;
 
   seek)
-    enqueue_seek "${2:-0}" false
+    val="$(printf '%.0f' "${2:-0}" 2>/dev/null || echo 0)"
+    case "$val" in ''|*[!0-9]*) val=0 ;; esac
+    pl="$(active_player)"
+    apply_seek_exact "$val" "$pl"
+    notify_media_listener
     ;;
 
   seek-norm)
@@ -1690,7 +1736,7 @@ case "$cmd" in
     raw="$(timeout 25 yt-dlp --flat-playlist --dump-single-json --no-warnings "ytsearch8:${query}" 2>/dev/null || true)"
     if [ -n "$raw" ] && printf '%s' "$raw" | jq -e '.entries' >/dev/null 2>&1; then
       tmp_sr="$(mktemp "${SEARCH_FILE}.tmp.XXXXXX")"
-      printf '%s' "$raw" | jq -c --arg tdir "$THUMB_CACHE_DIR" '
+      if printf '%s' "$raw" | jq -c --arg tdir "$THUMB_CACHE_DIR" '
         def best_thumb:
           (if ((.thumbnail // "") | tostring | test("^https?://")) then (.thumbnail | tostring) else null end) //
           ((.thumbnails // []) | map(select(.url != null and (.url | test("googleusercontent\\.com")))) | max_by((.width // 0) * (.height // 0)) | .url) //
@@ -1706,7 +1752,11 @@ case "$cmd" in
           thumb_path: ($tdir + "/" + .id + ".jpg"),
           source: "search"
         }]
-      ' > "$tmp_sr" && mv -f "$tmp_sr" "$SEARCH_FILE"
+      ' > "$tmp_sr" && [ -s "$tmp_sr" ]; then
+        mv -f "$tmp_sr" "$SEARCH_FILE"
+      else
+        rm -f "$tmp_sr"
+      fi
       cnt="$(jq 'length' "$SEARCH_FILE" 2>/dev/null || echo 0)"
       printf 'Found %s tracks for "%s"\n' "$cnt" "$query" > "$STATUS_FILE"
       rm -f "$BUSY_FILE"
@@ -1817,6 +1867,7 @@ case "$cmd" in
     ff_prof="$(find_firefox_profile_dir || true)"
     [ -n "$ff_prof" ] || exit 1
     tmp_prof="$(mktemp -d /tmp/arzon-yt-watch-XXXXXX)"
+    trap 'rm -rf "${tmp_prof:-}"' EXIT
     cp -f "$ff_prof/cookies.sqlite"* "$tmp_prof/" 2>/dev/null || true
     rc=0
     timeout 25 yt-dlp \
@@ -1827,6 +1878,7 @@ case "$cmd" in
       --cookies-from-browser "firefox:${tmp_prof}" \
       "https://music.youtube.com/watch?v=${vid}" >/dev/null 2>&1 || rc=$?
     rm -rf "$tmp_prof"
+    tmp_prof=""
     if [ "$rc" -eq 0 ]; then
       printf 'OK\n'
       exit 0
