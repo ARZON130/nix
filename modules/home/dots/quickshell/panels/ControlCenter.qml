@@ -654,6 +654,7 @@ PopupSurface {
                                 anchors.verticalCenter: parent.verticalCenter
                                 from: 0
                                 to: AudioService.masterMaxPct
+                                wheelStep: 1
                                 value: Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct)
                                 warningAbove: 100
                                 onDraggingChanged: AudioService.dragging = dragging

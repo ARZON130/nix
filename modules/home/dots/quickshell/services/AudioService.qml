@@ -631,7 +631,7 @@ Singleton {
         if (!node || !node.audio)
             return;
         const cap = allowBoost ? 1.5 : 1.0;
-        const clamped = Math.max(0.0, Math.min(cap, Number(v) || 0.0));
+        const clamped = Math.max(0.0, Math.min(cap, Math.round((Number(v) || 0.0) * 100) / 100));
         node.audio.volume = clamped;
     }
 

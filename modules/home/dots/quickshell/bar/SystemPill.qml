@@ -90,7 +90,7 @@ Pill {
                         root.openAudio();
                 }
                 onWheel: (wheel) => {
-                    AudioService.stepMaster(wheel.angleDelta.y > 0 ? 5 : -5);
+                    AudioService.stepMaster(wheel.angleDelta.y > 0 ? 1 : -1);
                 }
             }
         }

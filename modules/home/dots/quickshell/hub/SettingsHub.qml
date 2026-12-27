@@ -1740,181 +1740,182 @@ PanelWindow {
                                     width: parent.width
                                     spacing: 12
 
-                                    // Hero Wallpaper Banner + Attached 5-Block Live Color Strip (Option A)
-                                    Rectangle {
-                                        id: heroWallpaperCard
+                                    // Hero Wallpaper Banner (4 rounded corners) + 5 Dark Tonal Palette Chips
+                                    Column {
                                         width: parent.width
-                                        height: 192
-                                        radius: Theme.radiusSm
-                                        color: Theme.surfaceLow
-                                        border.width: 1
-                                        border.color: Theme.accentBorder
-                                        clip: true
+                                        spacing: 10
 
-                                        Column {
-                                            anchors.fill: parent
-                                            spacing: 0
+                                        Rectangle {
+                                            id: heroWallpaperBanner
+                                            width: parent.width
+                                            height: 142
+                                            radius: 14
+                                            color: Theme.surfaceLow
+                                            border.width: 1
+                                            border.color: Theme.alpha(Theme.accentBorder, 0.72)
+                                            clip: true
 
-                                            // Clean Wallpaper Banner with Top-Right Action Pill
-                                            Item {
-                                                width: parent.width
-                                                height: 136
-                                                clip: true
+                                            RoundedArt {
+                                                anchors.fill: parent
+                                                anchors.margins: 1
+                                                radius: 13
+                                                borderWidth: 0
+                                                color: Theme.surfaceLow
+                                                cacheImage: false
+                                                fallbackIcon: "󰸉"
+                                                iconSize: 28
+                                                maxSourceWidth: 760
+                                                maxSourceHeight: 320
+                                                source: (win.open && win.page === "appearance" && WallpaperService.activePath !== "")
+                                                    ? ("file://" + WallpaperService.activePath) : ""
+                                            }
 
-                                                RoundedArt {
-                                                    anchors.fill: parent
-                                                    radius: 0
-                                                    borderWidth: 0
-                                                    color: Theme.surfaceLow
-                                                    cacheImage: false
-                                                    fallbackIcon: "󰸉"
-                                                    iconSize: 28
-                                                    maxSourceWidth: 760
-                                                    maxSourceHeight: 320
-                                                    source: (win.open && win.page === "appearance" && WallpaperService.activePath !== "")
-                                                        ? ("file://" + WallpaperService.activePath) : ""
+                                            // Subtle top-right scrim only for button legibility over bright wallpapers
+                                            Rectangle {
+                                                anchors.top: parent.top
+                                                anchors.right: parent.right
+                                                anchors.margins: 1
+                                                width: Math.min(parent.width - 2, Math.ceil(heroActionsWrap.width) + 64)
+                                                height: 64
+                                                topRightRadius: 13
+                                                gradient: Gradient {
+                                                    GradientStop { position: 0.0; color: Theme.alpha(Theme.scrim, 0.44) }
+                                                    GradientStop { position: 1.0; color: Theme.alpha(Theme.scrim, 0.0) }
                                                 }
+                                            }
 
-                                                // Subtle top scrim for guaranteed legibility of top-right actions over bright wallpapers
-                                                Rectangle {
-                                                    anchors.fill: parent
-                                                    gradient: Gradient {
-                                                        GradientStop { position: 0.0;  color: Theme.alpha(Theme.scrim, 0.50) }
-                                                        GradientStop { position: 0.45; color: Theme.alpha(Theme.scrim, 0.14) }
-                                                        GradientStop { position: 1.0;  color: Theme.alpha(Theme.scrim, 0.22) }
+                                            // Top-right action pill (natural implicitWidth — never truncates labels)
+                                            Rectangle {
+                                                id: heroActionsWrap
+                                                anchors.top: parent.top
+                                                anchors.right: parent.right
+                                                anchors.margins: 10
+                                                width: Math.ceil(heroActionsRow.implicitWidth) + 10
+                                                height: 36
+                                                radius: Theme.radiusPill
+                                                color: Theme.alpha(Theme.surface, 0.76)
+                                                border.width: 1
+                                                border.color: Theme.alpha(Theme.text, 0.16)
+
+                                                Row {
+                                                    id: heroActionsRow
+                                                    anchors.centerIn: parent
+                                                    spacing: 6
+
+                                                    Chip {
+                                                        icon: "󰸉"
+                                                        label: "Wallpaper Picker"
+                                                        active: true
+                                                        chipHeight: 28
+                                                        padX: 11
+                                                        fontSize: 11
+                                                        onClicked: {
+                                                            win.open = false;
+                                                            win.openDrawer("wallpapers");
+                                                        }
+                                                    }
+
+                                                    Chip {
+                                                        icon: "󰑐"
+                                                        label: ThemeBridge.busy ? "Syncing..." : "Re-sync"
+                                                        chipHeight: 28
+                                                        padX: 11
+                                                        fontSize: 11
+                                                        onClicked: ThemeBridge.syncCurrent()
                                                     }
                                                 }
+                                            }
+                                        }
 
-                                                // Top-right action bar (natural implicitWidth — never truncates labels)
+                                        // 5 Compact Dark Tonal Palette Chips (click any chip to copy #HEX)
+                                        RowLayout {
+                                            id: heroColorStrip
+                                            width: parent.width
+                                            spacing: 8
+
+                                            Repeater {
+                                                model: [
+                                                    { id: "bg",  lbl: "Bg",  c: Theme.surface },
+                                                    { id: "pri", lbl: "Pri", c: Theme.primary },
+                                                    { id: "sec", lbl: "Sec", c: Theme.secondary },
+                                                    { id: "ter", lbl: "Ter", c: Theme.tertiary },
+                                                    { id: "err", lbl: "Err", c: Theme.error }
+                                                ]
+
                                                 Rectangle {
-                                                    anchors.top: parent.top
-                                                    anchors.right: parent.right
-                                                    anchors.margins: 10
-                                                    width: Math.ceil(heroActionsRow.implicitWidth) + 10
-                                                    height: 36
-                                                    radius: Theme.radiusPill
-                                                    color: Theme.alpha(Theme.surface, 0.74)
+                                                    id: swatchBlock
+                                                    required property var modelData
+                                                    readonly property bool isCopied: win.copiedTokenId === modelData.id
+
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 0
+                                                    implicitHeight: 38
+                                                    radius: 10
+                                                    color: swatchMa.pressed
+                                                        ? Theme.alpha(Theme.surfaceHighest, 0.85)
+                                                        : (swatchMa.containsMouse
+                                                            ? Theme.mix(Theme.surfaceHigh, modelData.c, 0.14)
+                                                            : Theme.alpha(Theme.surfaceLow, 0.90))
                                                     border.width: 1
-                                                    border.color: Theme.alpha(Theme.text, 0.16)
+                                                    border.color: swatchBlock.isCopied
+                                                        ? modelData.c
+                                                        : (swatchMa.containsMouse
+                                                            ? Theme.alpha(modelData.c, 0.72)
+                                                            : Theme.alpha(Theme.borderSoft, 0.85))
+                                                    scale: swatchMa.pressed ? 0.98 : 1.0
+
+                                                    Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+                                                    Behavior on border.color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
+                                                    Behavior on scale { enabled: !win.reducedMotion; Anim { type: Anim.Jiggle } }
 
                                                     Row {
-                                                        id: heroActionsRow
-                                                        anchors.centerIn: parent
-                                                        spacing: 6
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 9
+                                                        anchors.rightMargin: 8
+                                                        spacing: 8
 
-                                                        Chip {
-                                                            icon: "󰸉"
-                                                            label: "Wallpaper Picker"
-                                                            active: true
-                                                            chipHeight: 28
-                                                            padX: 11
-                                                            fontSize: 11
-                                                            onClicked: {
-                                                                win.open = false;
-                                                                win.openDrawer("wallpapers");
-                                                            }
-                                                        }
-
-                                                        Chip {
-                                                            icon: "󰑐"
-                                                            label: ThemeBridge.busy ? "Syncing..." : "Re-sync"
-                                                            chipHeight: 28
-                                                            padX: 11
-                                                            fontSize: 11
-                                                            onClicked: ThemeBridge.syncCurrent()
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // Hairline seam between wallpaper and color strip
-                                            Rectangle {
-                                                width: parent.width
-                                                height: 1
-                                                color: Theme.alpha(Theme.text, 0.14)
-                                            }
-
-                                            // Attached 5-Block Live Material 3 Color Strip (click any swatch to copy #HEX)
-                                            Row {
-                                                id: heroColorStrip
-                                                width: parent.width
-                                                height: 55
-                                                spacing: 0
-
-                                                Repeater {
-                                                    model: [
-                                                        { id: "bg",  lbl: "Bg",  c: Theme.surface },
-                                                        { id: "pri", lbl: "Pri", c: Theme.primary },
-                                                        { id: "sec", lbl: "Sec", c: Theme.secondary },
-                                                        { id: "ter", lbl: "Ter", c: Theme.tertiary },
-                                                        { id: "err", lbl: "Err", c: Theme.error }
-                                                    ]
-
-                                                    Rectangle {
-                                                        id: swatchBlock
-                                                        required property var modelData
-                                                        required property int index
-
-                                                        readonly property int baseW: Math.floor(heroColorStrip.width / 5)
-                                                        readonly property real lum: 0.299 * modelData.c.r + 0.587 * modelData.c.g + 0.114 * modelData.c.b
-                                                        readonly property color fgCol: lum > 0.54 ? "#12131a" : "#f5f6fa"
-                                                        readonly property bool isCopied: win.copiedTokenId === modelData.id
-
-                                                        width: index === 4 ? Math.max(40, heroColorStrip.width - baseW * 4) : baseW
-                                                        height: heroColorStrip.height
-                                                        color: modelData.c
-
-                                                        Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animNormal } }
-
-                                                        // Subtle hover brightening overlay
                                                         Rectangle {
-                                                            anchors.fill: parent
-                                                            color: swatchMa.pressed
-                                                                ? Theme.alpha(swatchBlock.fgCol, 0.18)
-                                                                : (swatchMa.containsMouse ? Theme.alpha(swatchBlock.fgCol, 0.10) : "transparent")
-                                                            Behavior on color { ColorAnimation { duration: win.reducedMotion ? 0 : Theme.animFast } }
-                                                        }
-
-                                                        // Subtle vertical separator between color blocks
-                                                        Rectangle {
-                                                            visible: swatchBlock.index > 0
-                                                            anchors.left: parent.left
-                                                            anchors.top: parent.top
-                                                            anchors.bottom: parent.bottom
-                                                            width: 1
-                                                            color: Theme.alpha(swatchBlock.fgCol, 0.14)
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 14
+                                                            height: 14
+                                                            radius: 5
+                                                            color: swatchBlock.modelData.c
+                                                            border.width: 1
+                                                            border.color: Theme.alpha(Theme.text, 0.24)
                                                         }
 
                                                         Column {
-                                                            anchors.centerIn: parent
-                                                            spacing: 2
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: Math.max(24, parent.width - 22)
+                                                            spacing: 0
 
                                                             Text {
-                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                width: parent.width
                                                                 text: swatchBlock.isCopied ? "Copied" : swatchBlock.modelData.lbl
                                                                 font.family: Theme.fontFamily
                                                                 font.pixelSize: Theme.fs(11)
                                                                 font.weight: Font.Bold
-                                                                color: swatchBlock.fgCol
+                                                                color: swatchBlock.isCopied ? Theme.accent : Theme.text
+                                                                elide: Text.ElideRight
                                                             }
 
                                                             Text {
-                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                width: parent.width
                                                                 text: win.colorToHex(swatchBlock.modelData.c)
                                                                 font.family: Theme.fontMono
                                                                 font.pixelSize: 9
-                                                                font.weight: Font.Medium
-                                                                color: Theme.alpha(swatchBlock.fgCol, 0.82)
+                                                                color: Theme.subtext
+                                                                elide: Text.ElideRight
                                                             }
                                                         }
+                                                    }
 
-                                                        MouseArea {
-                                                            id: swatchMa
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: win.copyPaletteToken(swatchBlock.modelData.id, swatchBlock.modelData.c)
-                                                        }
+                                                    MouseArea {
+                                                        id: swatchMa
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: win.copyPaletteToken(swatchBlock.modelData.id, swatchBlock.modelData.c)
                                                     }
                                                 }
                                             }

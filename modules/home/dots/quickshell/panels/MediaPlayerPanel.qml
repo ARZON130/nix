@@ -794,6 +794,7 @@ PopupSurface {
                         from: 0
                         to: MediaService.playerMaxPct
                         stepSize: 1
+                        wheelStep: 1
                         value: Math.min(MediaService.playerMaxPct, MediaService.volumePct)
                         warningAbove: 100
                         onDraggingChanged: MediaService.draggingVolume = dragging

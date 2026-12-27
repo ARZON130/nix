@@ -278,7 +278,7 @@ PopupSurface {
                         z: 0
                         acceptedButtons: Qt.MiddleButton
                         onClicked: AudioService.toggleMasterMute(false)
-                        onWheel: (wheel) => AudioService.stepMaster(wheel.angleDelta.y > 0 ? 5 : -5, false)
+                        onWheel: (wheel) => AudioService.stepMaster(wheel.angleDelta.y > 0 ? 1 : -1, false)
                     }
 
                     Column {
@@ -417,6 +417,7 @@ PopupSurface {
                             width: parent.width
                             from: 0
                             to: AudioService.masterMaxPct
+                            wheelStep: 1
                             value: Math.min(AudioService.masterMaxPct, AudioService.masterVolumePct)
                             warningAbove: 100
                             onDraggingChanged: AudioService.dragging = dragging
@@ -540,7 +541,7 @@ PopupSurface {
                         z: 0
                         acceptedButtons: Qt.MiddleButton
                         onClicked: AudioService.toggleMicMute(false)
-                        onWheel: (wheel) => AudioService.stepMic(wheel.angleDelta.y > 0 ? 5 : -5)
+                        onWheel: (wheel) => AudioService.stepMic(wheel.angleDelta.y > 0 ? 1 : -1)
                     }
 
                     Column {
@@ -665,6 +666,7 @@ PopupSurface {
                             width: parent.width
                             from: 0
                             to: 100
+                            wheelStep: 1
                             value: AudioService.micVolumePct
                             accentColor: AudioService.micMuted ? Theme.error : Theme.secondary
                             onMoved: (val) => AudioService.setMicPct(val)
@@ -862,16 +864,16 @@ PopupSurface {
                         border.width: kbFocused ? 2 : 1
                         border.color: kbFocused ? Theme.accent : Theme.borderSoft
 
-                        // Middle-click mute & wheel ±5% anywhere on stream card
+                        // Middle-click mute & wheel ±1% anywhere on stream card
                         MouseArea {
                             anchors.fill: parent
                             z: 0
                             acceptedButtons: Qt.MiddleButton
                             onClicked: AudioService.toggleNodeMute(streamCard.modelData.node)
                             onWheel: (wheel) => {
-                                const delta = wheel.angleDelta.y > 0 ? 5 : -5;
-                                const nextPct = Math.max(0, Math.min(streamCard.modelData.maxPct, streamCard.modelData.volumePct + delta));
-                                AudioService.setNodeVolume(streamCard.modelData.node, nextPct / 100.0, streamCard.modelData.boosted);
+                                const delta = wheel.angleDelta.y > 0 ? 1 : -1;
+                                const nextPct = Math.max(0, Math.min(streamCard.modelData.maxPct, Math.round(streamCard.modelData.volumePct + delta)));
+                                AudioService.setNodeVolume(streamCard.modelData.node, Math.round(nextPct) / 100.0, streamCard.modelData.boosted);
                             }
                         }
 
@@ -995,11 +997,12 @@ PopupSurface {
                                 width: parent.width
                                 from: 0
                                 to: streamCard.modelData.maxPct
+                                wheelStep: 1
                                 value: Math.min(streamCard.modelData.maxPct, streamCard.modelData.volumePct)
                                 warningAbove: 100
                                 onDraggingChanged: AudioService.dragging = dragging
-                                onMoved: (val) => AudioService.setNodeVolume(streamCard.modelData.node, val / 100.0, streamCard.modelData.boosted)
-                                onCommitted: (val) => AudioService.setNodeVolume(streamCard.modelData.node, val / 100.0, streamCard.modelData.boosted)
+                                onMoved: (val) => AudioService.setNodeVolume(streamCard.modelData.node, Math.round(val) / 100.0, streamCard.modelData.boosted)
+                                onCommitted: (val) => AudioService.setNodeVolume(streamCard.modelData.node, Math.round(val) / 100.0, streamCard.modelData.boosted)
                             }
                         }
                     }

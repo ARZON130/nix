@@ -15,6 +15,7 @@ Item {
     property real to: 100
     property real value: 0
     property real stepSize: 1
+    property real wheelStep: 0
     property color accentColor: Theme.accent
     property color warningColor: Theme.error
     property real warningAbove: -1
@@ -260,9 +261,16 @@ Item {
             root.committed(root._dragVal);
         }
         onWheel: (wheel) => {
-            const step = root.stepSize > 0 ? Math.max(root.stepSize, Math.round(root.span * 0.04)) : (root.span * 0.04);
+            const step = root.wheelStep > 0
+                ? root.wheelStep
+                : (root.stepSize > 0 ? Math.max(root.stepSize, Math.round(root.span * 0.04)) : (root.span * 0.04));
             const delta = wheel.angleDelta.y > 0 ? step : -step;
-            const next = Math.max(root.from, Math.min(root.to, root.value + delta));
+            let next = Math.max(root.from, Math.min(root.to, root.value + delta));
+            if (root.stepSize > 0)
+                next = Math.round(next / root.stepSize) * root.stepSize;
+            else
+                next = Math.round(next * 100) / 100;
+            next = Math.max(root.from, Math.min(root.to, next));
             root.moved(next);
             root.committed(next);
         }
