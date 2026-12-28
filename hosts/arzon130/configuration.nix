@@ -1,3 +1,6 @@
+# Configuração NixOS de nível de sistema para o host `arzon130` (`hostname = nixos`).
+# Define kernel CachyOS Zen 3 LTO, bootloader, PipeWire, Hyprland, gaming (Steam/Gamescope),
+# permissões de hardware (I2C/Bluetooth/USB) e importa os módulos em `modules/nixos/`.
 { config, pkgs, inputs, ... }:
 
 {

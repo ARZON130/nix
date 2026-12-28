@@ -1,3 +1,5 @@
+# Plugins declarativos do Hyprland compilados contra a mesma revisão do nixpkgs.
+# Gera `~/.config/arzon/hypr-plugins.conf` (importado pelo `hyprland.conf`) com Hyprspace.
 { pkgs, ... }:
 
 let

@@ -1,3 +1,5 @@
+# Módulo NixOS de live-reload para CSS de usuário em GTK3 e GTK4.
+# Aplica patches via `system.replaceDependencies` para evitar recompilar apps dependentes.
 { pkgs, ... }:
 
 let

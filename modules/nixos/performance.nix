@@ -1,3 +1,5 @@
+# Módulo NixOS de desempenho para desktop 180Hz e gaming (Ryzen 7 5700X + Radeon RX 7600).
+# Configura zram zstd, Mesa/RADV/VA-API, GameMode, PipeWire sem xruns, sysctl BBR/VM e oomd.
 { ... }:
 
 {

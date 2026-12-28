@@ -12,7 +12,7 @@ description: Regras centrais do setup NixOS + Hyprland + Quickshell + Neovim 0.1
 - `modules/home/home.nix`: configuração Home Manager + symlinks mutáveis via `config.lib.file.mkOutOfStoreSymlink`.
 - `modules/home/packages.nix`: pacotes de usuário (CLI, apps, LSPs, formatadores e `tree-sitter`/`gcc`).
 - `modules/home/quickshell.nix` e `modules/home/hypr-plugins.nix`: runtime do Quickshell e plugins Hyprland.
-- `modules/home/dots/`: configs mutáveis (`alacritty`, `fastfetch`, `hypr`, `nautilus`, `nvim`, `quickshell`, `rofi`, `wal`).
+- `modules/home/dots/`: configs mutáveis (`alacritty`, `fastfetch`, `hypr`, `nautilus`, `nvim`, `quickshell`, `rofi`).
 - `modules/home/dots/quickshell/scripts/apply-palette.sh`: motor unificado de paleta Material 3 (Wallpaper Dynamic via `matugen` + Fixed Schemes).
 
 ## Protocolo de Exploração (Economia de Contexto)

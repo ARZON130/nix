@@ -1,3 +1,6 @@
+# Runtime do Quickshell (Qt6 QML/SVG/Wayland) sem overlays globais no nixpkgs.
+# Cria wrapper com plugins Qt6, liga `~/.config/quickshell` via symlink mutável
+# e instala `matugen` e `cava` para paleta Material 3 e visualizador de áudio.
 { config, lib, pkgs, ... }:
 
 let

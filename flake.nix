@@ -1,3 +1,6 @@
+# Ponto de entrada Flake do setup NixOS 26.05 + Home Manager (`arzon130`).
+# Declara inputs (nixpkgs, unstable, home-manager, nix-cachyos-kernel) e expõe
+# `nixosConfigurations.arzon130` (alias `nixos`) e `homeConfigurations.arzon130`.
 {
   description = "NixOS and Home Manager configuration for arzon130";
 

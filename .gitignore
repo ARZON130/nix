@@ -1,4 +1,23 @@
+# Python bytecode
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Nix build symlinks
 result
 result-*
+
+# Backups, temporários e arquivos de editor
+*.backup
+*.bak
+*.orig
+*.tmp
+*.log
+*~
+*.swp
+*.swo
+.DS_Store
+
+# Ambiente local / segredos
+.direnv/
+.env
+.env.local

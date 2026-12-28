@@ -1,3 +1,5 @@
+# Módulo NixOS do cliente Tailscale e Taildrop sem impacto na latência de jogos.
+# Opera apenas como peer-to-peer (`useRoutingFeatures = "none"`) com porta UDP liberada.
 { config, ... }:
 
 {
