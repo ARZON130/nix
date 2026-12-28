@@ -71,8 +71,9 @@ local function file_segment(compact)
   if vim.bo[buf].readonly or not vim.bo[buf].modifiable then
     table.insert(flags, "󰌾")
   end
+  local safe_display = display:gsub("%%", "%%%%")
   local suffix = #flags > 0 and (" " .. table.concat(flags, " ")) or ""
-  return " " .. pill("ArzonStPillCap", "ArzonStFile", file_icon(display, ft) .. display .. suffix)
+  return " " .. pill("ArzonStPillCap", "ArzonStFile", file_icon(display, ft) .. safe_display .. suffix)
 end
 
 local function git_segment(compact)
@@ -83,7 +84,8 @@ local function git_segment(compact)
   if not status or not status.head or status.head == "" then
     return ""
   end
-  local parts = { hl("ArzonStGit", " 󰊢 " .. status.head) }
+  local safe_head = tostring(status.head):gsub("%%", "%%%%")
+  local parts = { hl("ArzonStGit", " 󰊢 " .. safe_head) }
   if (status.added or 0) > 0 then
     table.insert(parts, hl("ArzonStGitAdd", " +" .. status.added))
   end

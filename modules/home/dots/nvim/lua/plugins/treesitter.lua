@@ -73,10 +73,12 @@ return {
         install_missing(true)
       end, { desc = "Install configured Treesitter parsers" })
 
-      -- Auto-install missing parsers asynchronously when CLI tools are available on PATH
-      vim.schedule(function()
-        install_missing(false)
-      end)
+      -- Auto-install missing parsers asynchronously in interactive UI sessions only (never in --headless)
+      if #vim.api.nvim_list_uis() > 0 then
+        vim.schedule(function()
+          install_missing(false)
+        end)
+      end
     end,
   },
 }

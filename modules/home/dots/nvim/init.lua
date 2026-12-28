@@ -1,5 +1,6 @@
--- Arzon Neovim 0.12+ Configuration
--- Modular pure-Lua setup integrated with NixOS LSPs and live Material 3 wallpaper theming.
+-- Ponto de entrada do Neovim 0.12+ (`arzon130`), 100% em Lua com `vim.loader` nativo.
+-- Inicializa opções, tema Material 3 ao vivo, keymaps, autocmds, statusline própria,
+-- plugins lazy-loaded (`lazy.nvim`) e LSPs nativos providos declarativamente pelo NixOS.
 
 -- Enable Neovim native Lua bytecode cache before any require()
 if vim.loader then

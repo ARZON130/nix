@@ -90,7 +90,22 @@ fi
 slurp_border="${accent_hex}ff"
 
 focused_output() {
-  timeout 1.5 hyprctl -j monitors 2>/dev/null | jq -r '(map(select(.focused == true))[0] // .[0]).name // "DP-2"' 2>/dev/null || echo "DP-2"
+  if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    local o
+    o="$(timeout 1.5 hyprctl -j monitors 2>/dev/null | jq -r '(map(select(.focused == true))[0] // .[0]).name // "DP-2"' 2>/dev/null || true)"
+    [ -n "$o" ] && { printf '%s\n' "$o"; return 0; }
+  fi
+  printf 'DP-2\n'
+}
+
+write_last_shot() {
+  local p="$1" tmp
+  tmp="${LAST_SHOT_FILE}.tmp.$$"
+  if printf '%s\n' "$p" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$LAST_SHOT_FILE" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
 }
 
 validate_geom_size() {
@@ -127,6 +142,10 @@ case "$MODE" in
     ;;
 
   active-window|window)
+    if ! command -v hyprctl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+      notify critical "Screenshot" "hyprctl or jq is not installed."
+      exit 1
+    fi
     win_info="$(timeout 1.5 hyprctl activewindow -j 2>/dev/null || true)"
     win_geom="$(printf '%s' "$win_info" | jq -r '
       select(type == "object" and (.address // "") != "" and (.at | type) == "array" and (.size | type) == "array" and (.size[0] > 0) and (.size[1] > 0)) |
@@ -146,8 +165,8 @@ case "$MODE" in
     ;;
 
   pick-window)
-    if ! command -v slurp >/dev/null 2>&1; then
-      notify critical "Screenshot" "slurp is not installed."
+    if ! command -v slurp >/dev/null 2>&1 || ! command -v hyprctl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+      notify critical "Screenshot" "slurp, hyprctl, or jq is not installed."
       exit 1
     fi
     rects="$(timeout 1.5 hyprctl --batch "j/monitors;j/clients" 2>/dev/null | jq -rs '
@@ -196,6 +215,7 @@ case "$MODE" in
     else
       exec 9>&- 2>/dev/null || true
       tmp_raw="$(mktemp /tmp/arzon-satty-XXXXXX.png)"
+      trap 'rm -f "${tmp_raw:-}"' EXIT
       if ! grim -g "$geom" "$tmp_raw" 2>/dev/null; then
         rm -f "$tmp_raw"
         notify critical "Screenshot failed" "grim could not capture the selected region."
@@ -209,9 +229,9 @@ case "$MODE" in
         --save-after-copy >/dev/null 2>&1 || true
       rm -f "$tmp_raw"
       if [ -s "$FILE" ]; then
-        [ -z "$CUSTOM_OUT" ] && printf '%s\n' "$FILE" > "$LAST_SHOT_FILE"
+        [ -z "$CUSTOM_OUT" ] && write_last_shot "$FILE"
         if command -v wl-copy >/dev/null 2>&1; then
-          wl-copy -t image/png < "$FILE" 8>&- 2>/dev/null || true
+          wl-copy -t image/png < "$FILE" 8>&- >/dev/null 2>&1 || true
         fi
         short_path="${FILE/#$HOME/\~}"
         notify normal "Annotated screenshot saved" "Copied to clipboard · ${short_path}" "$FILE"
@@ -244,7 +264,9 @@ case "$MODE" in
   delay)
     out="$(focused_output)"
     for sec in 3 2 1; do
-      notify-send -r "$COUNTDOWN_NOTIFY_ID" -u low -t 900 -a "Screenshot" "Screenshot (${out})" "Capturing in ${sec}s..." 8>&- 9>&- 2>/dev/null || true
+      if command -v notify-send >/dev/null 2>&1; then
+        notify-send -r "$COUNTDOWN_NOTIFY_ID" -u low -t 900 -a "Screenshot" "Screenshot (${out})" "Capturing in ${sec}s..." 8>&- 9>&- 2>/dev/null || true
+      fi
       sleep 1
     done
     sleep 0.12
@@ -266,9 +288,9 @@ esac
 
 # === Clipboard Copy & Thumbnail Notification ===
 if [ "$captured" = true ] && [ -s "$FILE" ]; then
-  [ -z "$CUSTOM_OUT" ] && printf '%s\n' "$FILE" > "$LAST_SHOT_FILE"
+  [ -z "$CUSTOM_OUT" ] && write_last_shot "$FILE"
   if command -v wl-copy >/dev/null 2>&1; then
-    wl-copy -t image/png < "$FILE" 8>&- 9>&- 2>/dev/null || true
+    wl-copy -t image/png < "$FILE" 8>&- 9>&- >/dev/null 2>&1 || true
   fi
   short_path="${FILE/#$HOME/\~}"
   notify normal "Screenshot saved" "Copied to clipboard · ${short_path}" "$FILE"

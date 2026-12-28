@@ -1,3 +1,6 @@
+# Pacotes declarativos de usuário (Home Manager): utilitários CLI, apps desktop,
+# LSPs/formatadores/Tree-sitter para o Neovim 0.12, runtime Wayland/Hyprland,
+# wrapper `arzon-python-gtk3`, áudio, captura de tela, fontes e temas.
 { config, pkgs, ... }:
 
 {
@@ -79,7 +82,6 @@
     hyprpicker
     hyprlock
     hyprsunset
-    hypridle
 
     # === Media & Thumbnails ===
     yt-dlp

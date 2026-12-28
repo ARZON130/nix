@@ -10,11 +10,20 @@ export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-sys
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 BRIGHTNESS_VAL_FILE="/tmp/arzon-brightness.val"
 DDC_BUS_CACHE="/tmp/arzon-wl-ddc-buses.cache"
-CONTROL_CACHE_FILE="/tmp/arzon-wl-cache-control.json"
 NIGHTLIGHT_FILE="$STATE_DIR/nightlight"
 NIGHTLIGHT_LAST_FILE="$STATE_DIR/nightlight-last"
 
 mkdir -p "$STATE_DIR"
+
+write_atomic() {
+  local target="$1" val="$2" tmp
+  tmp="${target}.tmp.$$"
+  if printf '%s\n' "$val" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$target" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
 
 spawn_detached() {
   if command -v setsid >/dev/null 2>&1; then
@@ -31,7 +40,12 @@ notify_low() {
 }
 
 active_monitors_sig() {
-  timeout 1 hyprctl -j monitors 2>/dev/null | jq -r '[.[] | select(.disabled != true) | .name] | sort | join(",")' 2>/dev/null || echo "default"
+  if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    local s
+    s="$(timeout 1 hyprctl -j monitors 2>/dev/null | jq -r '[.[] | select(.disabled != true) | .name] | sort | join(",")' 2>/dev/null || true)"
+    [ -n "$s" ] && { printf '%s\n' "$s"; return 0; }
+  fi
+  printf 'default\n'
 }
 
 get_ddc_buses() {
@@ -119,7 +133,6 @@ case "${1:-}" in
         timeout 2 nmcli radio wifi on </dev/null >/dev/null 2>&1 || true
       fi
     fi
-    rm -f "$CONTROL_CACHE_FILE"
     ;;
 
   brightness-set)
@@ -128,8 +141,8 @@ case "${1:-}" in
     [ "$val" -gt 100 ] && val=100
     [ "$val" -lt 10 ] && val=10
     pending="/tmp/arzon-wl-brightness.pending"
-    printf '%s\n' "$val" > "$pending"
-    printf '%s\n' "$val" > "$BRIGHTNESS_VAL_FILE"
+    write_atomic "$pending" "$val"
+    write_atomic "$BRIGHTNESS_VAL_FILE" "$val"
     spawn_detached "$0" _brightness-worker
     ;;
 
@@ -146,7 +159,7 @@ case "${1:-}" in
       cur="$(cat "$pending" 2>/dev/null || true)"
       case "$cur" in ''|*[!0-9]*) break ;; esac
       if [ "$cur" != "$last" ]; then
-        printf '%s\n' "$cur" > "$BRIGHTNESS_VAL_FILE"
+        write_atomic "$BRIGHTNESS_VAL_FILE" "$cur"
         apply_brightness_hw "$cur"
         last="$cur"
       fi
@@ -154,7 +167,6 @@ case "${1:-}" in
       cur="$(cat "$pending" 2>/dev/null || true)"
       [ "$cur" = "$last" ] && break
     done
-    rm -f "$CONTROL_CACHE_FILE"
     exec 9>&- 2>/dev/null || true
     ;;
 
@@ -166,7 +178,7 @@ case "${1:-}" in
     sleep 0.2
     hex="$(timeout 30 hyprpicker -a </dev/null 2>/dev/null | tr -d '[:space:]' || true)"
     if [ -n "$hex" ]; then
-      command -v wl-copy >/dev/null 2>&1 && printf '%s' "$hex" | wl-copy 2>/dev/null || true
+      command -v wl-copy >/dev/null 2>&1 && printf '%s' "$hex" | wl-copy >/dev/null 2>&1 || true
       notify_low "Color Picker" "Color Copied" "${hex} copied to clipboard"
     fi
     ;;
@@ -176,8 +188,8 @@ case "${1:-}" in
     [ -r "$NIGHTLIGHT_FILE" ] && IFS= read -r cur < "$NIGHTLIGHT_FILE"
     case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
     if [ "$cur" -gt 0 ]; then
-      printf '%s\n' "$cur" > "$NIGHTLIGHT_LAST_FILE"
-      printf '0\n' > "$NIGHTLIGHT_FILE"
+      write_atomic "$NIGHTLIGHT_LAST_FILE" "$cur"
+      write_atomic "$NIGHTLIGHT_FILE" "0"
       target=0
     else
       target=45
@@ -186,10 +198,9 @@ case "${1:-}" in
         case "$target" in ''|*[!0-9]*) target=45 ;; esac
         [ "$target" -lt 10 ] && target=45
       fi
-      printf '%s\n' "$target" > "$NIGHTLIGHT_FILE"
+      write_atomic "$NIGHTLIGHT_FILE" "$target"
     fi
-    printf '%s\n' "$target" > /tmp/arzon-wl-nightlight.pending
-    rm -f "$CONTROL_CACHE_FILE"
+    write_atomic /tmp/arzon-wl-nightlight.pending "$target"
     spawn_detached "$0" _nightlight-worker
     ;;
 
@@ -198,9 +209,9 @@ case "${1:-}" in
     case "$val" in ''|*[!0-9]*) val=0 ;; esac
     [ "$val" -gt 100 ] && val=100
     [ "$val" -lt 0 ] && val=0
-    printf '%s\n' "$val" > "$NIGHTLIGHT_FILE"
-    [ "$val" -gt 0 ] && printf '%s\n' "$val" > "$NIGHTLIGHT_LAST_FILE"
-    printf '%s\n' "$val" > /tmp/arzon-wl-nightlight.pending
+    write_atomic "$NIGHTLIGHT_FILE" "$val"
+    [ "$val" -gt 0 ] && write_atomic "$NIGHTLIGHT_LAST_FILE" "$val"
+    write_atomic /tmp/arzon-wl-nightlight.pending "$val"
     spawn_detached "$0" _nightlight-worker
     ;;
 
@@ -224,7 +235,6 @@ case "${1:-}" in
       cur="$(cat "$pending" 2>/dev/null || true)"
       [ "$cur" = "$last" ] && break
     done
-    rm -f "$CONTROL_CACHE_FILE"
     exec 9>&- 2>/dev/null || true
     ;;
 

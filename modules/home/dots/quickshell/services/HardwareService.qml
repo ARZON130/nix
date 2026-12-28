@@ -14,14 +14,31 @@ Singleton {
     readonly property string qsScripts: Quickshell.shellPath("scripts")
     readonly property string controlCtl: qsScripts + "/control-ctl.sh"
     readonly property string huionCtl: qsScripts + "/huion-ctl.sh"
+    readonly property string replayCtl: qsScripts + "/replay-ctl.sh"
     readonly property string controlInfo: qsScripts + "/control-info.sh"
     readonly property string clipboardScript: qsScripts + "/clipboard-picker.sh"
+    readonly property string recStatePath: homeDir + "/.local/state/arzon/rec-state"
 
     // Demand flags (only poll heavy telemetry while panels or desktop system widget are open!)
     property bool ccOpen: false
     property bool notifOpen: false
-    property bool sysWidgetActive: false
+    property var _sysWidgetOwners: []
+    readonly property bool sysWidgetActive: root._sysWidgetOwners.length > 0
     property bool draggingBrightness: false
+
+    function setSysWidgetActive(owner, wanted) {
+        const key = String(owner || "");
+        if (!key)
+            return;
+        const idx = root._sysWidgetOwners.indexOf(key);
+        if (wanted && idx < 0) {
+            root._sysWidgetOwners = root._sysWidgetOwners.concat([key]);
+        } else if (!wanted && idx >= 0) {
+            const next = root._sysWidgetOwners.slice();
+            next.splice(idx, 1);
+            root._sysWidgetOwners = next;
+        }
+    }
 
     // 4 Desktop hardware gauges (CPU, RAM, Disk, GPU/Temp)
     property int cpuPct: 0
@@ -103,12 +120,13 @@ Singleton {
         }
     }
 
-    // Lightweight recording state monitor: 2.5s while recording, 20s idle, 0% CPU in Game Mode / fullscreen / LockScreen
+    // Live recording health monitor: runs strictly while actively recording (0% CPU / 0 forks in idle;
+    // external start/stop is caught instantaneously via recStateWatch, recStartWatch & NotificationService).
     Timer {
         id: recProbeTimer
-        interval: root.recOn ? 2500 : 20000
+        interval: 2500
         repeat: true
-        running: !HyprService.screenLocked && (root.recOn || !root.gamingQuiet)
+        running: root.recOn && !HyprService.screenLocked
         onTriggered: root.refreshRecording()
     }
 
@@ -143,7 +161,15 @@ Singleton {
         onTriggered: root.probeRecNow()
     }
 
-    // Kernel inotify watcher on gpu-screen-recorder start marker (0% CPU in idle; instant reaction on external start/stop)
+    // Kernel inotify watchers on replay-ctl.sh persistent state & start marker (0% CPU in idle)
+    FileView {
+        id: recStateWatch
+        path: root.recStatePath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: root.probeRecNow()
+    }
+
     FileView {
         id: recStartWatch
         path: "/tmp/arzon-replay-gsr.start"
@@ -310,7 +336,7 @@ Singleton {
     // Control info (Brightness, Night Light, Huion, Rec, Wi-Fi/Network, Game Mode, Keep Awake)
     Process {
         id: ctrlProc
-        command: ["sh", "-c", "rm -f /tmp/arzon-wl-cache-control.json; exec \"$1\"", "_", root.controlInfo]
+        command: [root.controlInfo]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = text.trim();
@@ -369,7 +395,7 @@ Singleton {
     }
 
     function setBrightness(val, showOsd) {
-        const clamped = Math.max(5, Math.min(100, Math.round(val)));
+        const clamped = Math.max(10, Math.min(100, Math.round(val)));
         root.brightness = clamped;
         Quickshell.execDetached([root.controlCtl, "brightness-set", String(clamped), "--no-osd"]);
         if (showOsd)
@@ -427,59 +453,13 @@ Singleton {
             root.stopRecording();
             return;
         }
-        const fps = (Prefs.recFps === 30 || Prefs.recFps === 60) ? Prefs.recFps : 60;
-        const dir = Prefs.recDir || (root.homeDir + "/Videos/Recordings");
-        const mon = HyprService.focusedMonitorName || "DP-2";
-        const audioSpec = (Prefs.recAudioSystem && Prefs.recAudioMic)
-            ? "default_output|default_input"
-            : (Prefs.recAudioSystem ? "default_output" : (Prefs.recAudioMic ? "default_input" : ""));
-        Quickshell.execDetached([
-            "sh", "-c",
-            "mon=\"$1\"; fps=\"$2\"; dir=\"$3\"; aud=\"$4\"; " +
-            "rm -f /tmp/arzon-wl-cache-control.json; " +
-            "if ! command -v gpu-screen-recorder >/dev/null 2>&1; then " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording error' 'gpu-screen-recorder is not installed'; exit 0; " +
-            "fi; " +
-            "if pgrep -f '(^|/)gpu-screen-recorder([[:space:]]|$)' >/dev/null 2>&1; then exit 0; fi; " +
-            "mkdir -p \"$dir\"; out=\"$dir/rec_$(date +%Y-%m-%d_%H-%M-%S).mp4\"; " +
-            "if [ -n \"$aud\" ]; then " +
-            "  setsid -f gpu-screen-recorder -w \"$mon\" -f \"$fps\" -a \"$aud\" -c mp4 -o \"$out\" </dev/null >/tmp/arzon-replay-gsr.log 2>&1; " +
-            "else " +
-            "  setsid -f gpu-screen-recorder -w \"$mon\" -f \"$fps\" -c mp4 -o \"$out\" </dev/null >/tmp/arzon-replay-gsr.log 2>&1; " +
-            "fi; " +
-            "sleep 0.4; " +
-            "pid=$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true); " +
-            "if [ -n \"$pid\" ]; then " +
-            "  printf '%s\\n' \"$pid\" > /tmp/arzon-replay-gsr.pid; " +
-            "  date +%s > /tmp/arzon-replay-gsr.start; " +
-            "  printf '%s\\n' \"$out\" > /tmp/arzon-replay-gsr.out; " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u low -a Recording 'Recording started' \"${mon} @ ${fps}fps · saving to $dir\"; " +
-            "else " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording error' 'Failed to start gpu-screen-recorder'; " +
-            "fi",
-            "arzon-qs-rec", mon, String(fps), dir, audioSpec
-        ]);
+        Quickshell.execDetached([root.replayCtl, "start"]);
         recCheckSoonTimer.restart();
         postActionTimer.restart();
     }
 
     function stopRecording() {
-        Quickshell.execDetached([
-            "sh", "-c",
-            "rm -f /tmp/arzon-wl-cache-control.json; " +
-            "pid=''; [ -r /tmp/arzon-replay-gsr.pid ] && read -r pid < /tmp/arzon-replay-gsr.pid; " +
-            "[ -z \"$pid\" ] && pid=$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true); " +
-            "out=''; [ -r /tmp/arzon-replay-gsr.out ] && read -r out < /tmp/arzon-replay-gsr.out; " +
-            "if [ -n \"$pid\" ]; then " +
-            "  kill -INT \"$pid\" 2>/dev/null || true; " +
-            "  i=0; while [ \"$i\" -lt 30 ] && kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; " +
-            "  kill -0 \"$pid\" 2>/dev/null && kill -TERM \"$pid\" 2>/dev/null || true; " +
-            "fi; " +
-            "rm -f /tmp/arzon-replay-gsr.pid /tmp/arzon-replay-gsr.start /tmp/arzon-replay-gsr.out; " +
-            "if [ -n \"$out\" ] && [ -s \"$out\" ]; then " +
-            "  command -v notify-send >/dev/null 2>&1 && notify-send -u normal -a Recording 'Recording saved' \"Saved $(basename \"$out\")\"; " +
-            "fi"
-        ]);
+        Quickshell.execDetached([root.replayCtl, "stop"]);
         recCheckSoonTimer.restart();
         postActionTimer.restart();
     }

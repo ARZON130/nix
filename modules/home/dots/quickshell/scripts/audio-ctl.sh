@@ -14,6 +14,16 @@ DRAG_TS_FILE="/tmp/arzon-wl-vol-dragging.ts"
 
 mkdir -p "$STATE_DIR"
 
+write_atomic() {
+  local target="$1" val="$2" tmp
+  tmp="${target}.tmp.$$"
+  if printf '%s\n' "$val" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$target" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 spawn_detached() {
   if command -v setsid >/dev/null 2>&1; then
     setsid -f "$@" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&-
@@ -147,7 +157,7 @@ enqueue_vol() {
   if command -v flock >/dev/null 2>&1; then
     exec 8>"$wlock"
     flock -w 1 8 || true
-    printf '%s\n' "$val" > "$pending"
+    write_atomic "$pending" "$val"
     mark_dragging
     exec 8>&- 2>/dev/null || true
 
@@ -159,7 +169,7 @@ enqueue_vol() {
       exec 9>&- 2>/dev/null || true
     fi
   else
-    printf '%s\n' "$val" > "$pending"
+    write_atomic "$pending" "$val"
     mark_dragging
     if [ "$mode" = "master" ]; then
       set_master_vol_exact "$val"
@@ -227,19 +237,19 @@ case "$cmd" in
     ;;
   toggle-boost)
     if is_boost_enabled; then
-      printf 'false\n' > "$BOOST_FILE"
+      write_atomic "$BOOST_FILE" "false"
       clamp_all_over_100
     else
-      printf 'true\n' > "$BOOST_FILE"
+      write_atomic "$BOOST_FILE" "true"
     fi
     clear_dragging
     notify_listener
     ;;
   set-boost)
     if [ "${2:-false}" = "true" ]; then
-      printf 'true\n' > "$BOOST_FILE"
+      write_atomic "$BOOST_FILE" "true"
     else
-      printf 'false\n' > "$BOOST_FILE"
+      write_atomic "$BOOST_FILE" "false"
       clamp_all_over_100
     fi
     clear_dragging

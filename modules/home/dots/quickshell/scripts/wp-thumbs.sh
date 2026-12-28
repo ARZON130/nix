@@ -205,6 +205,138 @@ fi
 
 case "$CMD" in
   scan)
+    PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
+    if [ -n "$PY_BIN" ]; then
+      "$PY_BIN" - "$WALL_DIR" "$THUMB_DIR" "$DIMS_CACHE" "$META_CACHE" <<'PY'
+import hashlib, json, os, shutil, subprocess, sys
+
+wall_dir, thumb_dir, dims_cache, meta_cache = sys.argv[1:5]
+exts = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".bmp"}
+
+dims_map = {}
+try:
+    with open(dims_cache, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) >= 2 and parts[0] and parts[1]:
+                dims_map[parts[0]] = parts[1]
+except OSError:
+    pass
+
+meta_hue = {}
+meta_sat = {}
+try:
+    with open(meta_cache, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) >= 3 and parts[0]:
+                try:
+                    h = int(parts[1])
+                    if h == -1 or (0 <= h <= 11) or h == 99:
+                        meta_hue[parts[0]] = h
+                        try:
+                            meta_sat[parts[0]] = max(0, min(100, int(parts[2])))
+                        except ValueError:
+                            meta_sat[parts[0]] = 0
+                except ValueError:
+                    pass
+except OSError:
+    pass
+
+paths = []
+try:
+    for entry in os.scandir(wall_dir):
+        if entry.is_file(follow_symlinks=False):
+            if os.path.splitext(entry.name)[1].lower() in exts:
+                paths.append(entry.path)
+        elif entry.is_dir(follow_symlinks=False):
+            try:
+                for sub in os.scandir(entry.path):
+                    if sub.is_file(follow_symlinks=False) and os.path.splitext(sub.name)[1].lower() in exts:
+                        paths.append(sub.path)
+            except OSError:
+                pass
+except OSError:
+    pass
+
+paths.sort()
+ffprobe_bin = shutil.which("ffprobe")
+out = []
+new_dims_lines = []
+
+for p in paths:
+    if not os.access(p, os.R_OK):
+        continue
+    try:
+        st = os.stat(p)
+        size, mtime = st.st_size, int(st.st_mtime)
+    except OSError:
+        size, mtime = 0, 0
+
+    dims = dims_map.get(p, "")
+    if not dims and ffprobe_bin:
+        try:
+            r = subprocess.run(
+                [ffprobe_bin, "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", p],
+                capture_output=True, text=True, timeout=1.0, check=False,
+            )
+            cand = (r.stdout.splitlines()[0].strip() if r.stdout else "")
+            wh_parts = cand.split("x")
+            if len(wh_parts) == 2 and wh_parts[0].isdigit() and wh_parts[1].isdigit():
+                dims = cand
+        except Exception:
+            pass
+    if dims:
+        new_dims_lines.append(f"{p}\t{dims}\n")
+
+    key = hashlib.sha256(f"{p}|{size}|{mtime}".encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    thumb = ""
+    cand_webp = os.path.join(thumb_dir, f"{key}.webp")
+    cand_jpg = os.path.join(thumb_dir, f"{key}.jpg")
+    if os.path.isfile(cand_webp) and os.path.getsize(cand_webp) > 0:
+        thumb = cand_webp
+    elif os.path.isfile(cand_jpg) and os.path.getsize(cand_jpg) > 0:
+        thumb = cand_jpg
+
+    base = os.path.basename(p)
+    stem, dot_ext = os.path.splitext(base)
+    ext_upper = dot_ext.lstrip(".").upper()
+    w, h = 0, 0
+    if "x" in dims:
+        wp, hp = dims.split("x", 1)
+        if wp.isdigit() and hp.isdigit():
+            w, h = int(wp), int(hp)
+
+    out.append({
+        "path": p,
+        "name": stem,
+        "ext": ext_upper,
+        "dims": dims.replace("x", "\u00d7"),
+        "width": w,
+        "height": h,
+        "thumb": thumb,
+        "hue": meta_hue.get(key, -1),
+        "sat": meta_sat.get(key, 0),
+        "mtime": mtime,
+    })
+
+tmp_dims = f"{dims_cache}.tmp.{os.getpid()}"
+try:
+    with open(tmp_dims, "w", encoding="utf-8") as f:
+        f.writelines(new_dims_lines)
+    os.replace(tmp_dims, dims_cache)
+except OSError:
+    try:
+        os.unlink(tmp_dims)
+    except OSError:
+        pass
+
+print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+PY
+      exit 0
+    fi
+
     touch "$DIMS_CACHE" 2>/dev/null || true
     touch "$META_CACHE" 2>/dev/null || true
     has_ffp=0

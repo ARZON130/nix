@@ -24,8 +24,9 @@ GTK4_DIR="$HOME/.config/gtk-4.0"
 HYPRLOCK_COLORS="$STATE_DIR/hyprlock-colors.conf"
 ALACRITTY_THEME="$STATE_DIR/alacritty-theme.toml"
 NVIM_PALETTE="$CACHE_DIR/nvim-palette.lua"
-ROFI_COLORS="$HOME/.config/rofi/colors.rasi"
 ROFI_STATE_COLORS="$STATE_DIR/rofi-colors.rasi"
+LOCK_FILE="/tmp/arzon-apply-palette.lock"
+PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
 ICON_THEME_DYNAMIC="arzon-dynamic"
 GTK_THEME_NAME="adw-gtk3-dark"
 
@@ -51,12 +52,37 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$DRY_RUN" != true ] && command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  flock -w 15 9 || exit 0
+fi
+
+# Read typography, rounding, blur & color mode prefs in a single jq pass
+PREF_MODE="wallpaper"
+PREF_PRESET="tokyo-night"
+FONT_FAMILY="JetBrainsMono Nerd Font"
+BORDER_RADIUS=14
+BLUR_AMOUNT="0.22"
+if [ -s "$QS_PREFS" ]; then
+  IFS=$'\x1f' read -r p_mode p_preset p_font p_rad p_blur < <(
+    jq -r '[
+      (.colorMode // "wallpaper"),
+      (.colorPreset // "tokyo-night"),
+      (.fontFamily // "JetBrainsMono Nerd Font"),
+      (.cornerRadius // 14 | tostring),
+      (.blurAmount // 0.22 | tostring)
+    ] | join("\u001f")' "$QS_PREFS" 2>/dev/null || true
+  )
+  [ -n "${p_mode:-}" ] && PREF_MODE="$p_mode"
+  [ -n "${p_preset:-}" ] && PREF_PRESET="$p_preset"
+  [ -n "${p_font:-}" ] && FONT_FAMILY="$p_font"
+  case "${p_rad:-}" in ''|*[!0-9]*) ;; *) BORDER_RADIUS="$p_rad" ;; esac
+  [ -n "${p_blur:-}" ] && BLUR_AMOUNT="$p_blur"
+fi
+
 # Auto-respect Fixed Scheme mode from qs-prefs.json unless explicitly forced to wallpaper mode
-if [ -z "$PRESET" ] && [ "$FORCE_WALLPAPER" != true ] && [ "$USE_EXISTING_JSON" != true ] && [ -s "$QS_PREFS" ]; then
-  pref_mode="$(jq -r '.colorMode // "wallpaper"' "$QS_PREFS" 2>/dev/null || echo "wallpaper")"
-  if [ "$pref_mode" = "preset" ]; then
-    PRESET="$(jq -r '.colorPreset // "tokyo-night"' "$QS_PREFS" 2>/dev/null || echo "tokyo-night")"
-  fi
+if [ -z "$PRESET" ] && [ "$FORCE_WALLPAPER" != true ] && [ "$USE_EXISTING_JSON" != true ] && [ "$PREF_MODE" = "preset" ]; then
+  PRESET="$PREF_PRESET"
 fi
 
 emit_preset_json() {
@@ -164,19 +190,16 @@ write_file_atomic() {
 
 hex_to_rgb_csv() {
   local hex="${1#\#}"
-  awk -v h="$hex" 'BEGIN {
-    if (length(h) != 6) h = "18171a"
-    printf "%d, %d, %d", strtonum("0x" substr(h,1,2)), strtonum("0x" substr(h,3,2)), strtonum("0x" substr(h,5,2))
-  }'
+  if [[ ! "$hex" =~ ^[0-9a-fA-F]{6}$ ]]; then
+    hex="18171a"
+  fi
+  printf '%d, %d, %d' "$((16#${hex:0:2}))" "$((16#${hex:2:2}))" "$((16#${hex:4:2}))"
 }
 
 detect_active_wallpaper() {
   local w=""
   if command -v awww >/dev/null 2>&1; then
     w="$(timeout 2 awww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true)"
-  fi
-  if [ -z "$w" ] && command -v swww >/dev/null 2>&1; then
-    w="$(timeout 2 swww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n 1 | tr -d '\r' || true)"
   fi
   if [ -z "$w" ] && [ -s "$SETTINGS_JSON" ]; then
     w="$(jq -r '.wallpaper_source // ""' "$SETTINGS_JSON" 2>/dev/null || true)"
@@ -256,9 +279,15 @@ elif [ "$USE_EXISTING_JSON" != true ] && [ "$DRY_RUN" != true ]; then
   fi
 fi
 
-# Final safety fallback only if matugen.json still does not exist
-if [ ! -s "$MATUGEN_JSON" ] || ! jq -e '.colors' "$MATUGEN_JSON" >/dev/null 2>&1; then
-  write_file_atomic "$MATUGEN_JSON" <<'EOF'
+# Final safety fallback only if SOURCE_JSON still does not exist (never writes MATUGEN_JSON in --dry-run)
+if [ ! -s "$SOURCE_JSON" ] || ! jq -e '.colors' "$SOURCE_JSON" >/dev/null 2>&1; then
+  fallback_target="$MATUGEN_JSON"
+  if [ "$DRY_RUN" = true ]; then
+    [ -z "$DRY_TMP_JSON" ] && DRY_TMP_JSON="$(mktemp "${CACHE_DIR}/.preset-dry.XXXXXX")"
+    fallback_target="$DRY_TMP_JSON"
+    SOURCE_JSON="$DRY_TMP_JSON"
+  fi
+  write_file_atomic "$fallback_target" <<'EOF'
 {
   "_source_wallpaper": "",
   "colors": {
@@ -319,23 +348,26 @@ SURF_HOV_RGB="$(hex_to_rgb_csv "$SURF_HOV_HEX")"
 ACCENT_RGB="$(hex_to_rgb_csv "$ACCENT_HEX")"
 BORDER_RGB="$(hex_to_rgb_csv "$BORDER_HEX")"
 
-# Read typography, rounding, opacity & cursor prefs cleanly
-FONT_FAMILY="JetBrainsMono Nerd Font"
-BORDER_RADIUS=14
-BLUR_AMOUNT="0.22"
+# Read cursor prefs cleanly in a single jq pass
 CURSOR_THEME="Bibata-Modern-Classic"
 CURSOR_SIZE=24
-if [ -s "$QS_PREFS" ]; then
-  FONT_FAMILY="$(jq -r '.fontFamily // "JetBrainsMono Nerd Font"' "$QS_PREFS" 2>/dev/null || echo "JetBrainsMono Nerd Font")"
-  BORDER_RADIUS="$(jq -r '.cornerRadius // 14' "$QS_PREFS" 2>/dev/null || echo 14)"
-  BLUR_AMOUNT="$(jq -r '.blurAmount // 0.22' "$QS_PREFS" 2>/dev/null || echo 0.22)"
-fi
 if [ -s "$SETTINGS_JSON" ]; then
-  CURSOR_THEME="$(jq -r '.cursor_theme // "Bibata-Modern-Classic"' "$SETTINGS_JSON" 2>/dev/null || echo "Bibata-Modern-Classic")"
-  CURSOR_SIZE="$(jq -r '.cursor_size // 24' "$SETTINGS_JSON" 2>/dev/null || echo 24)"
+  IFS=$'\x1f' read -r c_theme c_size < <(
+    jq -r '[(.cursor_theme // "Bibata-Modern-Classic"), (.cursor_size // 24 | tostring)] | join("\u001f")' "$SETTINGS_JSON" 2>/dev/null || true
+  )
+  [ -n "${c_theme:-}" ] && CURSOR_THEME="$c_theme"
+  case "${c_size:-}" in ''|*[!0-9]*) ;; *) CURSOR_SIZE="$c_size" ;; esac
 fi
 
-GTK_ALPHA="$(awk -v b="$BLUR_AMOUNT" 'BEGIN { v = 1.0 - (b * 0.14); if (v < 0.86) v = 0.86; if (v > 1.0) v = 1.0; printf "%.2f", v }')"
+read -r GTK_ALPHA ROFI_BG_ALPHA ROFI_CARD_ALPHA ROFI_SEL_ALPHA < <(
+  awk -v b="$BLUR_AMOUNT" 'BEGIN {
+    g = 1.0 - (b * 0.14); if (g < 0.86) g = 0.86; if (g > 1.0) g = 1.0
+    rb = 0.96 - (b * 0.14); if (rb < 0.84) rb = 0.84; if (rb > 0.96) rb = 0.96
+    rc = 0.92 - (b * 0.14); if (rc < 0.80) rc = 0.80; if (rc > 0.94) rc = 0.94
+    rs = 0.96 - (b * 0.06); if (rs < 0.88) rs = 0.88; if (rs > 0.98) rs = 0.98
+    printf "%.2f %.2f %.2f %.2f", g, rb, rc, rs
+  }'
+)
 WIN_BG="rgba(${BG_RGB}, ${GTK_ALPHA})"
 SURF_BG="rgba(${SURF_RGB}, ${GTK_ALPHA})"
 BORDER_COL="rgba(${BORDER_RGB}, 0.22)"
@@ -540,7 +572,6 @@ EOF
 
 # Step 4: Generate dynamic wallpaper-colored Nautilus folder icons inheriting Papirus-Dark
 if [ "$DO_FOLDERS" = true ]; then
-  PY_BIN="$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)"
   if [ -n "$PY_BIN" ] && [ -r "$SCRIPT_DIR/gen-folder-icons.py" ]; then
     "$PY_BIN" "$SCRIPT_DIR/gen-folder-icons.py" --accent "$ACCENT_HEX" --glyph "$ACCENT_FG" --apply >/dev/null 2>&1 || true
   fi
@@ -610,9 +641,6 @@ return {
 EOF
 
 # Step 6: Sync Rofi Material 3 colors (~/.local/state/arzon/rofi-colors.rasi — avoids dirtying tracked repo files)
-ROFI_BG_ALPHA="$(awk -v b="$BLUR_AMOUNT" 'BEGIN { v = 0.96 - (b * 0.14); if (v < 0.84) v = 0.84; if (v > 0.96) v = 0.96; printf "%.2f", v }')"
-ROFI_CARD_ALPHA="$(awk -v b="$BLUR_AMOUNT" 'BEGIN { v = 0.92 - (b * 0.14); if (v < 0.80) v = 0.80; if (v > 0.94) v = 0.94; printf "%.2f", v }')"
-ROFI_SEL_ALPHA="$(awk -v b="$BLUR_AMOUNT" 'BEGIN { v = 0.96 - (b * 0.06); if (v < 0.88) v = 0.88; if (v > 0.98) v = 0.98; printf "%.2f", v }')"
 TILE_RADIUS=$(( BORDER_RADIUS > 2 ? BORDER_RADIUS - 2 : BORDER_RADIUS ))
 INNER_RADIUS=$(( BORDER_RADIUS > 4 ? BORDER_RADIUS - 4 : BORDER_RADIUS ))
 
@@ -791,8 +819,8 @@ emit_live_terminal_osc() {
     "$SURF_HEX" "$ALERT_HEX" "$CYAN_HEX" "$ACCENT_HEX" "$BLUE_HEX" "$ACCENT_HEX" "$CYAN_HEX" "$FG_HEX" \
     "$SURF_HOV_HEX" "$ALERT_HEX" "$CYAN_HEX" "$ACCENT_HEX" "$BLUE_HEX" "$ACCENT_HEX" "$CYAN_HEX" "$FG_HEX")"
 
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c '
+  if [ -n "$PY_BIN" ]; then
+    "$PY_BIN" -c '
 import glob, os, sys
 payload = sys.argv[1].encode("utf-8")
 uid = os.getuid()

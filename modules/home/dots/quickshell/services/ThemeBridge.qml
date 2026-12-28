@@ -6,14 +6,12 @@ import Quickshell.Io
 import ".."
 
 // Bridges live wallpaper/theme changes -> Matugen M3 JSON -> Theme.qml + gtk-overlay + Hyprlock + Nautilus folders.
-// Automatically detects active wallpaper on startup and watches settings.json, theme.scss & awww/swww changes.
+// Automatically detects active wallpaper on startup via awww and syncs palettes on demand.
 Singleton {
     id: root
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string applyScript: Quickshell.shellPath("scripts/apply-palette.sh")
-    readonly property string settingsPath: homeDir + "/.local/state/arzon/settings.json"
-    readonly property string themeScssPath: homeDir + "/.local/state/arzon/theme.scss"
 
     property bool busy: false
     property string lastWallpaper: ""
@@ -125,7 +123,7 @@ Singleton {
         }
     }
 
-    // Detects active wallpaper from awww -> swww -> settings.json + whether Rofi colors are stale
+    // Detects active wallpaper from awww + whether Rofi colors are stale
     Process {
         id: detectProc
         property bool forceOnMatch: false
@@ -133,8 +131,6 @@ Singleton {
             "sh", "-c",
             "w=''; " +
             "if command -v awww >/dev/null 2>&1; then w=$(timeout 1.5 awww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n1 | tr -d '\\r' || true); fi; " +
-            "if [ -z \"$w\" ] && command -v swww >/dev/null 2>&1; then w=$(timeout 1.5 swww query 2>/dev/null | sed -n 's/.*image:[[:space:]]*//p' | head -n1 | tr -d '\\r' || true); fi; " +
-            "if [ -z \"$w\" ] && [ -s \"$HOME/.local/state/arzon/settings.json\" ]; then w=$(jq -r '.wallpaper_source // \"\"' \"$HOME/.local/state/arzon/settings.json\" 2>/dev/null || true); fi; " +
             "rofi_stale=0; " +
             "rc=\"$HOME/.local/state/arzon/rofi-colors.rasi\"; mj=\"$HOME/.cache/arzon/matugen.json\"; " +
             "if [ ! -s \"$rc\" ] || ! grep -q 'apply-palette.sh' \"$rc\" 2>/dev/null || ( [ -s \"$mj\" ] && [ \"$mj\" -nt \"$rc\" ] ); then rofi_stale=1; fi; " +
@@ -142,7 +138,8 @@ Singleton {
         ]
         stdout: StdioCollector {
             onStreamFinished: {
-                const parts = text.trim().split("\t");
+                const raw = text.replace(/[\r\n]+$/, "");
+                const parts = raw.split("\t");
                 const detected = (parts[0] || "").trim();
                 const rofiStale = (parts[1] || "0").trim() === "1";
                 if (!detected) {
@@ -172,37 +169,13 @@ Singleton {
         }
     }
 
-    // Debounce external theme/wallpaper edits (e.g. wallpaper-picker.sh or settings-ctl.sh)
-    Timer {
-        id: externalSyncDebounce
-        interval: 280
-        repeat: false
-        onTriggered: root.checkActiveWallpaper(true)
-    }
-
-    // Low-frequency fallback wallpaper watcher (FileView inotify handles instant sync; 0% CPU in preset/fullscreen/Game Mode/LockScreen)
+    // Low-frequency fallback wallpaper watcher (0% CPU in preset/fullscreen/Game Mode/LockScreen)
     Timer {
         id: wallpaperWatchTimer
         interval: 120000
         repeat: true
         running: Prefs.colorMode === "wallpaper" && !HyprService.activeFullscreen && !HardwareService.gameMode && !HyprService.screenLocked
         onTriggered: root.checkActiveWallpaper(false)
-    }
-
-    FileView {
-        id: settingsWatch
-        path: root.settingsPath
-        watchChanges: true
-        printErrors: false
-        onFileChanged: externalSyncDebounce.restart()
-    }
-
-    FileView {
-        id: themeScssWatch
-        path: root.themeScssPath
-        watchChanges: true
-        printErrors: false
-        onFileChanged: externalSyncDebounce.restart()
     }
 
     Component.onCompleted: {

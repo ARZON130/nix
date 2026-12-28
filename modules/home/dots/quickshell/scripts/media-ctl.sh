@@ -901,13 +901,13 @@ run_prefetch_worker() {
       --slurpfile lib "$LIB_FILE" \
       --argjson loc "$local_json" '
       (($srch[0] // []) + ($fav[0] // []) + ($lib[0].tracks // []) + $loc) |
-      reduce .[] as $t ({seen:[], out:[]};
-        if ($t.id // "") != "" and (.seen | index($t.id)) == null then
-          .seen += [$t.id] | .out += [$t]
+      reduce .[] as $t ({seen:{}, out:[]};
+        if ($t.id // "") != "" and (.seen[$t.id] | not) then
+          .seen[$t.id] = true | .out += [$t]
         else . end
       ) | .out[] |
-      [(.id // ""), (.url // ""), (.thumb // "")] | @tsv
-    ' -n 2>/dev/null | while IFS=$'\t' read -r tid url thumb; do
+      [(.id // ""), (.url // ""), (.thumb // "")] | join("\u001f")
+    ' -n 2>/dev/null | while IFS=$'\x1f' read -r tid url thumb; do
       [ -n "$tid" ] || continue
       local key dst noart
       key="$(thumb_key_for "$tid" "$url" || true)"
@@ -1254,7 +1254,14 @@ play_from_context() {
     local tr_json
     tr_json="$(lookup_track_by_id "$tid")"
     [ -n "$tr_json" ] || return 0
-    IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
+    IFS=$'\x1f' read -r url title artist thumb < <(
+      printf '%s' "$tr_json" | jq -r '[
+        (.url // ""),
+        (if (.title // "") != "" then .title else "Music" end),
+        (if (.artist // "") != "" then .artist else "YouTube Music" end),
+        (.thumb // "")
+      ] | join("\u001f")'
+    )
     play_track "$url" "$title" "$artist" "$thumb" "$tid"
     return 0
   fi
@@ -1468,7 +1475,8 @@ enqueue_player_vol() {
   if command -v flock >/dev/null 2>&1; then
     exec 8>"$wlock"
     flock -w 1 8 || true
-    printf '%s\n' "$val" > "$pending"
+    local tmp_p="${pending}.tmp.$$"
+    printf '%s\n' "$val" > "$tmp_p" && mv -f "$tmp_p" "$pending" || rm -f "$tmp_p"
     printf '%s\n' "$(media_now_ms)" > "$MEDIA_VOL_DRAG_TS" 2>/dev/null || true
     exec 8>&- 2>/dev/null || true
 
@@ -1480,7 +1488,8 @@ enqueue_player_vol() {
       exec 9>&- 2>/dev/null || true
     fi
   else
-    printf '%s\n' "$val" > "$pending"
+    local tmp_p="${pending}.tmp.$$"
+    printf '%s\n' "$val" > "$tmp_p" && mv -f "$tmp_p" "$pending" || rm -f "$tmp_p"
     run_player_vol_worker
   fi
 }
@@ -1595,7 +1604,8 @@ enqueue_seek() {
   if command -v flock >/dev/null 2>&1; then
     exec 8>"$wlock"
     flock -w 1 8 || true
-    printf '%s\n' "$val" > "$pending"
+    local tmp_p="${pending}.tmp.$$"
+    printf '%s\n' "$val" > "$tmp_p" && mv -f "$tmp_p" "$pending" || rm -f "$tmp_p"
     printf '%s\n' "$(media_now_ms)" > "$MEDIA_SEEK_DRAG_TS" 2>/dev/null || true
     exec 8>&- 2>/dev/null || true
 
@@ -1607,7 +1617,8 @@ enqueue_seek() {
       exec 9>&- 2>/dev/null || true
     fi
   else
-    printf '%s\n' "$val" > "$pending"
+    local tmp_p="${pending}.tmp.$$"
+    printf '%s\n' "$val" > "$tmp_p" && mv -f "$tmp_p" "$pending" || rm -f "$tmp_p"
     run_seek_worker
   fi
 }
@@ -2032,7 +2043,14 @@ case "$cmd" in
     [ -z "$tid" ] && exit 0
     tr_json="$(lookup_track_by_id "$tid")"
     [ -n "$tr_json" ] || exit 0
-    IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
+    IFS=$'\x1f' read -r url title artist thumb < <(
+      printf '%s' "$tr_json" | jq -r '[
+        (.url // ""),
+        (if (.title // "") != "" then .title else "Music" end),
+        (if (.artist // "") != "" then .artist else "YouTube Music" end),
+        (.thumb // "")
+      ] | join("\u001f")'
+    )
     play_track "$url" "$title" "$artist" "$thumb" "$tid"
     ;;
 
@@ -2045,7 +2063,14 @@ case "$cmd" in
     [ -z "$tid" ] && exit 0
     tr_json="$(lookup_track_by_id "$tid")"
     [ -n "$tr_json" ] || exit 0
-    IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Track", .artist // "YouTube Music", .thumb // ""] | @tsv')
+    IFS=$'\x1f' read -r url title artist thumb < <(
+      printf '%s' "$tr_json" | jq -r '[
+        (.url // ""),
+        (if (.title // "") != "" then .title else "Track" end),
+        (if (.artist // "") != "" then .artist else "YouTube Music" end),
+        (.thumb // "")
+      ] | join("\u001f")'
+    )
     queue_track "$url" "$title" "$artist" "$thumb" "$tid"
     ;;
 
@@ -2066,7 +2091,14 @@ case "$cmd" in
     [ -z "$tid" ] && exit 0
     tr_json="$(lookup_track_by_id "$tid")"
     [ -n "$tr_json" ] || exit 0
-    IFS=$'\t' read -r title artist url thumb < <(printf '%s' "$tr_json" | jq -r '[.title // "Untitled", .artist // "Music", .url // "", .thumb // ""] | @tsv')
+    IFS=$'\x1f' read -r title artist url thumb < <(
+      printf '%s' "$tr_json" | jq -r '[
+        (if (.title // "") != "" then .title else "Untitled" end),
+        (if (.artist // "") != "" then .artist else "Music" end),
+        (.url // ""),
+        (.thumb // "")
+      ] | join("\u001f")'
+    )
     toggle_favorite "$tid" "$title" "$artist" "$url" "$thumb"
     ;;
 esac

@@ -4,12 +4,48 @@
 local M = {}
 local initialized = false
 
+-- Matches blink.cmp.get_lsp_capabilities() without eagerly requiring blink.cmp on BufReadPre,
+-- preserving true lazy-loading until InsertEnter/CmdlineEnter while advertising full completion support.
 local function get_capabilities()
-  local ok, blink = pcall(require, "blink.cmp")
-  if ok and type(blink.get_lsp_capabilities) == "function" then
-    return blink.get_lsp_capabilities()
-  end
-  return vim.lsp.protocol.make_client_capabilities()
+  return vim.tbl_deep_extend("force", vim.lsp.protocol.make_client_capabilities(), {
+    textDocument = {
+      completion = {
+        completionItem = {
+          snippetSupport = true,
+          commitCharactersSupport = false,
+          documentationFormat = { "markdown", "plaintext" },
+          deprecatedSupport = true,
+          preselectSupport = false,
+          tagSupport = { valueSet = { 1 } },
+          insertReplaceSupport = true,
+          resolveSupport = {
+            properties = {
+              "documentation",
+              "detail",
+              "additionalTextEdits",
+              "command",
+              "data",
+            },
+          },
+          insertTextModeSupport = {
+            valueSet = { 1 },
+          },
+          labelDetailsSupport = true,
+        },
+        completionList = {
+          itemDefaults = {
+            "commitCharacters",
+            "editRange",
+            "insertTextFormat",
+            "insertTextMode",
+            "data",
+          },
+        },
+        contextSupport = true,
+        insertTextMode = 1,
+      },
+    },
+  })
 end
 
 local function configure_diagnostics()
@@ -64,7 +100,9 @@ local function setup_keymaps()
 
       map("n", "gD", vim.lsp.buf.declaration, "Go to declaration")
 
-      map("n", "gr", function()
+      -- Keep Neovim 0.12 native `gr*` defaults (grr/gra/gri/grn/grt) collision-free;
+      -- expose Snacks references picker on <leader>lr.
+      map("n", "<leader>lr", function()
         if has_snacks and snacks.picker then
           snacks.picker.lsp_references()
         else

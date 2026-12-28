@@ -160,7 +160,7 @@ PopupSurface {
                 if (root.kbIdx === 0)
                     AudioService.setMasterPct(Math.max(0, AudioService.masterVolumePct - 5));
                 else
-                    HardwareService.setBrightness(Math.max(5, HardwareService.brightness - 5));
+                    HardwareService.setBrightness(Math.max(10, HardwareService.brightness - 5));
             } else if (root.kbSection === "tiles" && tileCount > 0) {
                 root.kbIdx = (root.kbIdx - 1 + tileCount) % tileCount;
             } else if (root.kbSection === "utils") {
@@ -709,7 +709,7 @@ PopupSurface {
                                 anchors.right: brightPctText.left
                                 anchors.rightMargin: 6
                                 anchors.verticalCenter: parent.verticalCenter
-                                from: 5
+                                from: 10
                                 to: 100
                                 stepSize: 1
                                 value: HardwareService.brightness

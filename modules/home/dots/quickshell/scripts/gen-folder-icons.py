@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env arzon-python-gtk3
 """
 Generate a lightweight dynamic folder icon overlay (~/.local/share/icons/arzon-dynamic/)
 inheriting Papirus-Dark so Nautilus folders track the active wallpaper/theme accent color
@@ -133,7 +133,7 @@ def write_index_theme(out_dir: Path, sizes_present: list[str]) -> None:
             "Type=Scalable",
             "",
         ])
-    tmp = out_dir / "index.theme.tmp"
+    tmp = out_dir / f"index.theme.tmp.{os.getpid()}"
     tmp.write_text("\n".join(lines), encoding="utf-8")
     tmp.replace(out_dir / "index.theme")
 
@@ -218,13 +218,15 @@ def main() -> int:
                 continue
             recolored = recolor_svg(svg, front, back, glyph)
             dst_file = dst_places / name
-            tmp_file = dst_places / f".{name}.tmp"
+            tmp_file = dst_places / f".{name}.tmp.{os.getpid()}"
             tmp_file.write_text(recolored, encoding="utf-8")
             tmp_file.replace(dst_file)
             written += 1
 
     write_index_theme(out_dir, sizes_present)
-    stamp_file.write_text(stamp, encoding="utf-8")
+    tmp_stamp = out_dir / f".color-stamp.tmp.{os.getpid()}"
+    tmp_stamp.write_text(stamp, encoding="utf-8")
+    tmp_stamp.replace(stamp_file)
 
     upd_cache = shutil.which("gtk-update-icon-cache") or shutil.which("gtk4-update-icon-cache")
     if upd_cache:

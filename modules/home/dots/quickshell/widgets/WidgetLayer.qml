@@ -52,14 +52,14 @@ PanelWindow {
         && !(Prefs.autoPauseFullscreen && HyprService.activeFullscreen)
         && !HardwareService.gameMode
 
-    onSysVisibleChanged: HardwareService.sysWidgetActive = root.sysVisible
+    onSysVisibleChanged: HardwareService.setSysWidgetActive(root.clockOwnerId, root.sysVisible)
     onNeedsSecondsChanged: ClockService.setSecondPrecision(root.clockOwnerId, root.needsSeconds)
     Component.onCompleted: {
-        HardwareService.sysWidgetActive = root.sysVisible;
+        HardwareService.setSysWidgetActive(root.clockOwnerId, root.sysVisible);
         ClockService.setSecondPrecision(root.clockOwnerId, root.needsSeconds);
     }
     Component.onDestruction: {
-        HardwareService.sysWidgetActive = false;
+        HardwareService.setSysWidgetActive(root.clockOwnerId, false);
         ClockService.setSecondPrecision(root.clockOwnerId, false);
     }
 

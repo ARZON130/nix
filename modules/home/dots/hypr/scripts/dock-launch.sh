@@ -40,18 +40,18 @@ LAUNCH_ON_WS=true
 
 PREFS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/arzon/qs-prefs.json"
 if [ -r "$PREFS_FILE" ] && command -v jq >/dev/null 2>&1; then
-  pref_slot="$(jq -r --argjson idx "$IDX" '
-    if (.dockPinnedIds | type) == "array" and (.dockPinnedIds | length) > $idx
-    then (.dockPinnedIds[$idx] // "")
-    else "__USE_DEFAULT__"
-    end
-  ' "$PREFS_FILE" 2>/dev/null || echo "__USE_DEFAULT__")"
-  if [ "$pref_slot" != "__USE_DEFAULT__" ]; then
+  IFS=$'\x1f' read -r pref_slot pref_ws < <(
+    jq -r --argjson idx "$IDX" '[
+      (if (.dockPinnedIds | type) == "array" and (.dockPinnedIds | length) > $idx
+       then (.dockPinnedIds[$idx] // "")
+       else "__USE_DEFAULT__" end),
+      (if has("dockLaunchOnWorkspace") then (.dockLaunchOnWorkspace | tostring) else "true" end)
+    ] | join("\u001f")' "$PREFS_FILE" 2>/dev/null || printf '__USE_DEFAULT__\x1ftrue'
+  )
+  if [ "${pref_slot:-__USE_DEFAULT__}" != "__USE_DEFAULT__" ]; then
     APP_ID="$pref_slot"
   fi
-
-  pref_ws="$(jq -r 'if has("dockLaunchOnWorkspace") then (.dockLaunchOnWorkspace | tostring) else "true" end' "$PREFS_FILE" 2>/dev/null || echo "true")"
-  [ "$pref_ws" = "false" ] && LAUNCH_ON_WS=false
+  [ "${pref_ws:-true}" = "false" ] && LAUNCH_ON_WS=false
 fi
 
 # Trim leading/trailing whitespace
@@ -62,11 +62,10 @@ if [ -z "$APP_ID" ]; then
   exit 0
 fi
 
-has_open_window() {
+find_open_window_addr() {
   local pat="$1"
   command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
-  local addr
-  addr="$(timeout 1.5 hyprctl clients -j 2>/dev/null | jq -r --arg pat "$pat" '
+  timeout 1.5 hyprctl clients -j 2>/dev/null | jq -r --arg pat "$pat" '
     [ .[]
       | select(.mapped == true and .hidden == false)
       | select(
@@ -75,18 +74,22 @@ has_open_window() {
           or ((.title // "") | test($pat; "i"))
         )
     ]
+    | sort_by(.focusHistoryID // 9999)
     | .[0].address // empty
-  ' 2>/dev/null || true)"
-  [ -n "$addr" ]
+  ' 2>/dev/null || true
 }
 
 dispatch_and_launch() {
-  local pat="$1"
+  local pat="$1" addr=""
   shift
-  if ! has_open_window "$pat" && [ "$LAUNCH_ON_WS" = true ] && command -v hyprctl >/dev/null 2>&1; then
+  addr="$(find_open_window_addr "$pat" || true)"
+  if [ -n "$addr" ]; then
+    hyprctl dispatch focuswindow "address:${addr}" >/dev/null 2>&1 && exit 0
+  fi
+  if [ "$LAUNCH_ON_WS" = true ] && command -v hyprctl >/dev/null 2>&1; then
     hyprctl dispatch workspace "$SLOT" >/dev/null 2>&1 || true
   fi
-  exec "$LAUNCH_FOCUS" "$pat" "$@"
+  exec "$LAUNCH_FOCUS" --new "$pat" "$@"
 }
 
 # Custom format: custom:<window_class>|<command>

@@ -42,7 +42,7 @@
         {
             "type": "gpu",
             "key": "gpu       ",
-			"type": "Discrete",
+            "hideType": "integrated",
             "keyColor": "36", 
         },
         {

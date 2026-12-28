@@ -11,31 +11,63 @@ REC_DIR="$HOME/Videos/Recordings"
 PID_FILE="/tmp/arzon-replay-gsr.pid"
 START_FILE="/tmp/arzon-replay-gsr.start"
 REC_OUT_FILE="/tmp/arzon-replay-gsr.out"
+REC_STATE_FILE="$STATE_DIR/rec-state"
+LOCK_FILE="/tmp/arzon-replay-gsr.lock"
 LOG_FILE="/tmp/arzon-replay-gsr.log"
-CONTROL_CACHE_FILE="/tmp/arzon-wl-cache-control.json"
 REC_FPS=60
 REC_AUDIO_SYS=true
 REC_AUDIO_MIC=false
 REC_OUT="DP-2"
 
-if [ -s "$QS_PREFS" ] && command -v jq >/dev/null 2>&1; then
-  pref_fps="$(jq -r '.recFps // 60' "$QS_PREFS" 2>/dev/null || echo 60)"
-  [ "$pref_fps" = "30" ] || [ "$pref_fps" = "60" ] && REC_FPS="$pref_fps"
-  pref_dir="$(jq -r '.recDir // ""' "$QS_PREFS" 2>/dev/null || true)"
-  [ -n "$pref_dir" ] && REC_DIR="$pref_dir"
-  REC_AUDIO_SYS="$(jq -r 'if has("recAudioSystem") then (.recAudioSystem | tostring) else "true" end' "$QS_PREFS" 2>/dev/null || echo true)"
-  REC_AUDIO_MIC="$(jq -r 'if has("recAudioMic") then (.recAudioMic | tostring) else "false" end' "$QS_PREFS" 2>/dev/null || echo false)"
-fi
+mkdir -p "$STATE_DIR"
 
-if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-  mon="$(timeout 1.2 hyprctl monitors -j 2>/dev/null | jq -r '(map(select(.focused == true))[0] // .[0]).name // empty' 2>/dev/null || true)"
-  [ -n "$mon" ] && REC_OUT="$mon"
-fi
+write_atomic() {
+  local target="$1" val="$2" tmp
+  tmp="${target}.tmp.$$"
+  if printf '%s\n' "$val" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$target" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+
+load_rec_config() {
+  if [ -s "$QS_PREFS" ] && command -v jq >/dev/null 2>&1; then
+    local p_fps p_dir p_sys p_mic
+    IFS=$'\x1f' read -r p_fps p_dir p_sys p_mic < <(
+      jq -r '[
+        (.recFps // 60 | tostring),
+        (.recDir // ""),
+        (if has("recAudioSystem") then (.recAudioSystem | tostring) else "true" end),
+        (if has("recAudioMic") then (.recAudioMic | tostring) else "false" end)
+      ] | join("\u001f")' "$QS_PREFS" 2>/dev/null || true
+    )
+    if [ "$p_fps" = "30" ] || [ "$p_fps" = "60" ]; then
+      REC_FPS="$p_fps"
+    fi
+    [ -n "${p_dir:-}" ] && REC_DIR="$p_dir"
+    [ -n "${p_sys:-}" ] && REC_AUDIO_SYS="$p_sys"
+    [ -n "${p_mic:-}" ] && REC_AUDIO_MIC="$p_mic"
+  fi
+
+  if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    local mon
+    mon="$(timeout 1.2 hyprctl monitors -j 2>/dev/null | jq -r '(map(select(.focused == true))[0] // .[0]).name // empty' 2>/dev/null || true)"
+    [ -n "$mon" ] && REC_OUT="$mon"
+  fi
+}
+
+acquire_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || exit 0
+  fi
+}
 
 notify() {
   local urg="${1:-low}" title="$2" body="$3"
   command -v notify-send >/dev/null 2>&1 && \
-    setsid -f notify-send -u "$urg" -a "Recording" "$title" "$body" </dev/null >/dev/null 2>&1 || true
+    setsid -f notify-send -u "$urg" -a "Recording" "$title" "$body" </dev/null >/dev/null 2>&1 9>&- || true
 }
 
 get_pid() {
@@ -50,7 +82,7 @@ get_pid() {
   fi
   pid="$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true)"
   if [ -n "$pid" ]; then
-    printf '%s\n' "$pid" > "$PID_FILE"
+    write_atomic "$PID_FILE" "$pid"
     printf '%s' "$pid"
     return 0
   fi
@@ -87,24 +119,27 @@ stop_record() {
       sleep 0.1
     done
     rm -f "$PID_FILE" "$START_FILE" "$REC_OUT_FILE"
+    write_atomic "$REC_STATE_FILE" "off|0"
     if [ -n "$out_file" ] && [ -s "$out_file" ]; then
-      notify normal "Recording saved" "Saved $(basename "$out_file") in ${REC_DIR/#$HOME/\~}"
+      local out_dir
+      out_dir="$(dirname "$out_file")"
+      notify normal "Recording saved" "Saved $(basename "$out_file") in ${out_dir/#$HOME/\~}"
     else
       notify low "Recording stopped" "Screen recording stopped"
     fi
+  else
+    write_atomic "$REC_STATE_FILE" "off|0"
   fi
-  rm -f "$CONTROL_CACHE_FILE"
 }
 
 start_record() {
+  load_rec_config
   if get_pid >/dev/null; then
     notify low "Recording" "Already recording (${REC_OUT} @ ${REC_FPS}fps)"
-    rm -f "$CONTROL_CACHE_FILE"
     return 0
   fi
   if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
     notify normal "Recording error" "gpu-screen-recorder is not installed — run nh os switch."
-    rm -f "$CONTROL_CACHE_FILE"
     return 1
   fi
   mkdir -p "$REC_DIR"
@@ -122,36 +157,40 @@ start_record() {
   [ -n "$audio_spec" ] && args+=(-a "$audio_spec")
 
   if command -v setsid >/dev/null 2>&1; then
-    setsid -f gpu-screen-recorder "${args[@]}" </dev/null >"$LOG_FILE" 2>&1
+    setsid -f gpu-screen-recorder "${args[@]}" </dev/null >"$LOG_FILE" 2>&1 9>&-
   else
-    nohup gpu-screen-recorder "${args[@]}" </dev/null >"$LOG_FILE" 2>&1 &
+    nohup gpu-screen-recorder "${args[@]}" </dev/null >"$LOG_FILE" 2>&1 9>&- &
   fi
 
   sleep 0.4
-  local pid=""
+  local pid="" start_ts=""
   pid="$(pgrep -fo '(^|/)gpu-screen-recorder([[:space:]]|$)' 2>/dev/null || true)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    printf '%s\n' "$pid" > "$PID_FILE"
-    printf '%(%s)T\n' -1 > "$START_FILE"
-    printf '%s\n' "$out_file" > "$REC_OUT_FILE"
+    start_ts="$(printf '%(%s)T' -1)"
+    write_atomic "$PID_FILE" "$pid"
+    write_atomic "$START_FILE" "$start_ts"
+    write_atomic "$REC_OUT_FILE" "$out_file"
+    write_atomic "$REC_STATE_FILE" "on|${start_ts}"
     notify low "Recording started" "${REC_OUT} @ ${REC_FPS}fps · saving to ${REC_DIR/#$HOME/\~}"
   else
     rm -f "$PID_FILE" "$START_FILE" "$REC_OUT_FILE"
+    write_atomic "$REC_STATE_FILE" "off|0"
     notify normal "Recording error" "Failed to start gpu-screen-recorder (see /tmp/arzon-replay-gsr.log)"
-    rm -f "$CONTROL_CACHE_FILE"
     return 1
   fi
-  rm -f "$CONTROL_CACHE_FILE"
 }
 
 case "${1:-status}" in
   start|rec-start)
+    acquire_lock
     start_record
     ;;
   stop|rec-stop)
+    acquire_lock
     stop_record
     ;;
   toggle|rec-toggle)
+    acquire_lock
     if get_pid >/dev/null; then
       stop_record
     else

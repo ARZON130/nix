@@ -29,9 +29,15 @@ if [ -n "$special_name" ]; then
 else
   ws_json="$(timeout 1.5 hyprctl activeworkspace -j 2>/dev/null || true)"
   [ -n "$ws_json" ] || exit 0
-  ws_id="$(printf '%s' "$ws_json" | jq -r '.id // empty' 2>/dev/null || true)"
-  ws_name="$(printf '%s' "$ws_json" | jq -r '.name // empty' 2>/dev/null || true)"
-  current_layout="$(printf '%s' "$ws_json" | jq -r '.tiledLayout // "dwindle"' 2>/dev/null || echo "dwindle")"
+  ws_id="" ws_name="" current_layout="dwindle"
+  IFS=$'\x1f' read -r ws_id ws_name current_layout < <(
+    printf '%s' "$ws_json" | jq -r '[
+      (.id // "" | tostring),
+      (.name // ""),
+      (.tiledLayout // "dwindle")
+    ] | join("\u001f")' 2>/dev/null || true
+  )
+  [ -n "$current_layout" ] || current_layout="dwindle"
   [ -n "$ws_id" ] || exit 0
 
   if [ -n "$ws_name" ] && [ "$ws_name" != "$ws_id" ]; then

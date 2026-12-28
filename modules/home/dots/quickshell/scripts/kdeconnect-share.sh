@@ -23,11 +23,16 @@ SHARE_BACKEND="kdeconnect"
 TAILDROP_PEER=""
 PREFS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/arzon/qs-prefs.json"
 if [ -r "$PREFS_FILE" ] && command -v jq >/dev/null 2>&1; then
-  pref_val="$(jq -r 'if has("kdeSilentTransfer") then (.kdeSilentTransfer | tostring) else "true" end' "$PREFS_FILE" 2>/dev/null || echo true)"
-  [ "$pref_val" = "false" ] && SILENT_TRANSFER=false
-  pref_backend="$(jq -r '.phoneShareBackend // "kdeconnect"' "$PREFS_FILE" 2>/dev/null || echo kdeconnect)"
-  [ "$pref_backend" = "taildrop" ] && SHARE_BACKEND="taildrop"
-  TAILDROP_PEER="$(jq -r '.taildropDefaultPeer // ""' "$PREFS_FILE" 2>/dev/null || true)"
+  IFS=$'\x1f' read -r pref_val pref_backend pref_peer < <(
+    jq -r '[
+      (if has("kdeSilentTransfer") then (.kdeSilentTransfer | tostring) else "true" end),
+      (.phoneShareBackend // "kdeconnect"),
+      (.taildropDefaultPeer // "")
+    ] | join("\u001f")' "$PREFS_FILE" 2>/dev/null || true
+  )
+  [ "${pref_val:-true}" = "false" ] && SILENT_TRANSFER=false
+  [ "${pref_backend:-kdeconnect}" = "taildrop" ] && SHARE_BACKEND="taildrop"
+  TAILDROP_PEER="${pref_peer:-}"
 fi
 
 if [ "$SHARE_BACKEND" = "taildrop" ]; then
@@ -106,8 +111,12 @@ if ! pgrep -x kdeconnectd >/dev/null 2>&1; then
   done
 fi
 
-dev_id="$(timeout 3 kdeconnect-cli -a --id-only 2>/dev/null | head -n 1 || true)"
-dev_name="$(timeout 3 kdeconnect-cli -a --name-only 2>/dev/null | head -n 1 || true)"
+dev_id=""
+dev_name=""
+dev_line="$(timeout 3 kdeconnect-cli -a --id-name-only 2>/dev/null | head -n 1 || true)"
+if [ -n "$dev_line" ]; then
+  IFS=' ' read -r dev_id dev_name <<< "$dev_line"
+fi
 [ -z "$dev_name" ] && dev_name="Phone"
 
 if [ -z "$dev_id" ]; then

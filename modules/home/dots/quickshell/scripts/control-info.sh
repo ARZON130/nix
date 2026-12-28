@@ -7,8 +7,9 @@ export LC_TIME=en_US.UTF-8
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
+command -v jq >/dev/null 2>&1 || exit 0
+
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
-CACHE_FILE="/tmp/arzon-wl-cache-control.json"
 PHONE_CACHE_FILE="/tmp/arzon-wl-cache-phone"
 GAMEMODE_FILE="/tmp/arzon-gamemode-active"
 DRAWING_MODE_FILE="/tmp/arzon-drawing-mode"
@@ -26,7 +27,10 @@ tab_transform="0"
 tab_left_handed="0"
 huion_tablet_name=""
 
-hypr_batch="$(timeout 1.5 hyprctl --batch "j/monitors all;j/getoption animations:enabled;j/getoption input:tablet:output;j/devices;j/getoption input:tablet:transform;j/getoption input:tablet:left_handed" 2>/dev/null || true)"
+hypr_batch=""
+if command -v hyprctl >/dev/null 2>&1; then
+  hypr_batch="$(timeout 1.5 hyprctl --batch "j/monitors all;j/getoption animations:enabled;j/getoption input:tablet:output;j/devices;j/getoption input:tablet:transform;j/getoption input:tablet:left_handed" 2>/dev/null || true)"
+fi
 if [ -n "$hypr_batch" ]; then
   eval "$(
     printf '%s' "$hypr_batch" | jq -rs '
@@ -220,8 +224,13 @@ net_online=false; net_iface="No network"; net_ip="Offline"
 route_info="$(ip -4 route get 1.1.1.1 2>/dev/null | head -n 1 || true)"
 if [ -n "$route_info" ]; then
   net_online=true
-  net_iface="$(printf '%s' "$route_info" | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}')"
-  net_ip="$(printf '%s' "$route_info" | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
+  read -ra route_toks <<< "$route_info"
+  for (( idx=0; idx < ${#route_toks[@]}; idx++ )); do
+    case "${route_toks[$idx]}" in
+      dev) [ $((idx + 1)) -lt ${#route_toks[@]} ] && net_iface="${route_toks[$((idx + 1))]}" ;;
+      src) [ $((idx + 1)) -lt ${#route_toks[@]} ] && net_ip="${route_toks[$((idx + 1))]}" ;;
+    esac
+  done
 fi
 
 up_str="online"
@@ -240,8 +249,8 @@ if [ -r /proc/uptime ]; then
   fi
 fi
 
-# === JSON Output & Cache ===
-out="$(jq -cn \
+# === JSON Output ===
+jq -cn \
   --argjson game_mode "$game_mode" \
   --arg game_mode_sub "$game_mode_sub" \
   --argjson keep_awake "$keep_awake" \
@@ -299,7 +308,4 @@ out="$(jq -cn \
     net_iface:$net_iface,
     net_ip:$net_ip,
     uptime:$uptime
-  }')"
-
-printf '%s\n' "$out" > "${CACHE_FILE}.tmp.$$" && mv -f "${CACHE_FILE}.tmp.$$" "$CACHE_FILE"
-printf '%s\n' "$out"
+  }'

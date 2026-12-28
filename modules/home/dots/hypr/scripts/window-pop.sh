@@ -5,18 +5,27 @@ set -euo pipefail
 
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
-win_json="$(hyprctl -j activewindow 2>/dev/null || true)"
-addr="$(printf '%s' "$win_json" | jq -r '.address // ""')"
+command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || exit 0
+
+win_json="$(timeout 1.5 hyprctl -j activewindow 2>/dev/null || true)"
+[ -n "$win_json" ] || exit 0
+
+addr="" fullscreen="0" floating="false" pinned="false" has_pop="false" mon_id="0"
+IFS=$'\x1f' read -r addr fullscreen floating pinned has_pop mon_id < <(
+  printf '%s' "$win_json" | jq -r '[
+    (.address // ""),
+    (.fullscreen // 0 | tostring),
+    (.floating // false | tostring),
+    (.pinned // false | tostring),
+    ((((.tags // []) | index("pop")) != null) | tostring),
+    (.monitor // 0 | tostring)
+  ] | join("\u001f")' 2>/dev/null || true
+) || true
 [ -n "$addr" ] && [ "$addr" != "null" ] || exit 0
 
-fullscreen="$(printf '%s' "$win_json" | jq -r '.fullscreen // 0')"
 if [ "$fullscreen" != "0" ] && [ "$fullscreen" != "false" ]; then
   exit 0
 fi
-
-floating="$(printf '%s' "$win_json" | jq -r '.floating // false')"
-pinned="$(printf '%s' "$win_json" | jq -r '.pinned // false')"
-has_pop="$(printf '%s' "$win_json" | jq -r '((.tags // []) | index("pop")) != null')"
 
 if [ "$has_pop" = "true" ] || { [ "$floating" = "true" ] && [ "$pinned" = "true" ]; }; then
   batch=""
@@ -27,13 +36,13 @@ if [ "$has_pop" = "true" ] || { [ "$floating" = "true" ] && [ "$pinned" = "true"
   exit 0
 fi
 
-mon_id="$(printf '%s' "$win_json" | jq -r '.monitor // 0')"
+mon_w="" mon_h=""
 read -r mon_w mon_h < <(
-  hyprctl -j monitors 2>/dev/null | jq -r --argjson id "$mon_id" '
+  timeout 1.5 hyprctl -j monitors 2>/dev/null | jq -r --argjson id "${mon_id:-0}" '
     (.[] | select(.id == $id)) // .[0] |
     "\((.width / (.scale // 1)) | floor) \((.height / (.scale // 1)) | floor)"
-  '
-)
+  ' 2>/dev/null || true
+) || true
 
 mon_w="${mon_w:-1920}"
 mon_h="${mon_h:-1080}"

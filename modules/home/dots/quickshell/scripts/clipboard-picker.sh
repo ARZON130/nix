@@ -12,4 +12,4 @@ fi
 selection="$(cliphist list 2>/dev/null | rofi -dmenu -i -p "󰅌  Clipboard" -theme "$HOME/.config/rofi/launcher.rasi" 2>/dev/null || true)"
 [ -z "$selection" ] && exit 0
 
-printf '%s\n' "$selection" | cliphist decode | wl-copy 2>/dev/null || true
+printf '%s\n' "$selection" | cliphist decode | wl-copy >/dev/null 2>&1 || true

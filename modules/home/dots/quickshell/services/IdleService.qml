@@ -53,7 +53,7 @@ Singleton {
     IdleMonitor {
         id: dpmsMonitor
         timeout: root.dpmsTimeoutSec
-        enabled: root.idleAllowed
+        enabled: root.idleAllowed || root.dpmsOff
         respectInhibitors: true
         onIsIdleChanged: {
             if (isIdle && root.idleAllowed) {

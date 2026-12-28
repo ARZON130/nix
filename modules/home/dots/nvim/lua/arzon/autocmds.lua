@@ -36,10 +36,20 @@ vim.api.nvim_create_autocmd("VimResized", {
   end,
 })
 
--- Restore last cursor position when reopening a file
+-- Restore last cursor position when reopening a file (skip commit messages & special buffers)
+local CURSOR_RESTORE_IGNORED_FT = {
+  gitcommit = true,
+  gitrebase = true,
+  svn = true,
+  hgcommit = true,
+}
+
 vim.api.nvim_create_autocmd("BufReadPost", {
   group = augroup,
   callback = function(ev)
+    if vim.bo[ev.buf].buftype ~= "" or CURSOR_RESTORE_IGNORED_FT[vim.bo[ev.buf].filetype] then
+      return
+    end
     local mark = vim.api.nvim_buf_get_mark(ev.buf, '"')
     local lcount = vim.api.nvim_buf_line_count(ev.buf)
     if mark[1] > 0 and mark[1] <= lcount then

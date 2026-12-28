@@ -8,8 +8,8 @@ export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-sys
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
 DDC_BUS_CACHE="/tmp/arzon-wl-ddc-buses.cache"
-CONTROL_CACHE_FILE="/tmp/arzon-wl-cache-control.json"
 DRAWING_MODE_FILE="/tmp/arzon-drawing-mode"
+LOCK_FILE="/tmp/arzon-huion-ctl.lock"
 HUION_STATE_FILE="$STATE_DIR/huion-enabled"
 HUION_MAPPED_FILE="$STATE_DIR/huion-mapped"
 HUION_TABLET_OUT_FILE="$STATE_DIR/huion-tablet-output"
@@ -23,11 +23,28 @@ HDMI_ONLY_SPEC="HDMI-A-1,1920x1080@60,0x0,1"
 
 mkdir -p "$STATE_DIR"
 
+command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || exit 0
+
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  flock -w 3 9 || exit 0
+fi
+
+write_atomic() {
+  local target="$1" val="$2" tmp
+  tmp="${target}.tmp.$$"
+  if printf '%s\n' "$val" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$target" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 spawn_detached() {
   if command -v setsid >/dev/null 2>&1; then
-    setsid -f "$@" </dev/null >/dev/null 2>&1
+    setsid -f "$@" </dev/null >/dev/null 2>&1 9>&-
   else
-    nohup "$@" </dev/null >/dev/null 2>&1 &
+    nohup "$@" </dev/null >/dev/null 2>&1 9>&- &
   fi
 }
 
@@ -38,7 +55,7 @@ notify_low() {
 }
 
 invalidate_caches() {
-  rm -f "$DDC_BUS_CACHE" "$CONTROL_CACHE_FILE"
+  rm -f "$DDC_BUS_CACHE"
 }
 
 detect_huion_tablet_name() {
@@ -93,22 +110,22 @@ case "${1:-}" in
       sleep 0.06
       timeout 2 hyprctl keyword monitor "HDMI-A-1,disable" </dev/null >/dev/null 2>&1 || true
       apply_tablet_output "DP-2" || true
-      printf 'disabled\n' > "$HUION_STATE_FILE"
-      printf 'single\n' > "$HUION_DISPLAY_MODE_FILE"
-      printf 'DP-2\n' > "$HUION_TABLET_OUT_FILE"
-      printf 'false\n' > "$HUION_MAPPED_FILE"
+      write_atomic "$HUION_STATE_FILE" "disabled"
+      write_atomic "$HUION_DISPLAY_MODE_FILE" "single"
+      write_atomic "$HUION_TABLET_OUT_FILE" "DP-2"
+      write_atomic "$HUION_MAPPED_FILE" "false"
       rm -f "$DRAWING_MODE_FILE"
       invalidate_caches
       notify_low "Huion Mode" "Huion Mode" "HDMI-A-1 disabled · Stylus moved to DP-2"
     elif [ "$hdmi_state" = "disabled" ]; then
       timeout 2 hyprctl --batch "keyword monitor ${DP_SPEC};keyword monitor ${HDMI_EXTEND_SPEC}" </dev/null >/dev/null 2>&1 || true
-      printf 'active\n' > "$HUION_STATE_FILE"
-      printf 'extend\n' > "$HUION_DISPLAY_MODE_FILE"
+      write_atomic "$HUION_STATE_FILE" "active"
+      write_atomic "$HUION_DISPLAY_MODE_FILE" "extend"
       invalidate_caches
       sleep 0.25
       if map_huion_to_hdmi; then
-        printf 'true\n' > "$HUION_MAPPED_FILE"
-        printf 'HDMI-A-1\n' > "$HUION_TABLET_OUT_FILE"
+        write_atomic "$HUION_MAPPED_FILE" "true"
+        write_atomic "$HUION_TABLET_OUT_FILE" "HDMI-A-1"
       fi
       notify_low "Huion Mode" "Huion Mode" "HDMI-A-1 active · Kamvas 13 mapped to HDMI-A-1"
     else
@@ -119,8 +136,8 @@ case "${1:-}" in
   huion-map)
     if timeout 1.5 hyprctl -j monitors 2>/dev/null | jq -e 'any(.[]; .name == "HDMI-A-1" and (.disabled | not))' >/dev/null 2>&1; then
       if map_huion_to_hdmi; then
-        printf 'true\n' > "$HUION_MAPPED_FILE"
-        printf 'HDMI-A-1\n' > "$HUION_TABLET_OUT_FILE"
+        write_atomic "$HUION_MAPPED_FILE" "true"
+        write_atomic "$HUION_TABLET_OUT_FILE" "HDMI-A-1"
         invalidate_caches
         notify_low "Huion Mode" "Huion Mode" "Tablet input mapped exclusively to HDMI-A-1"
       else
@@ -149,8 +166,8 @@ case "${1:-}" in
       fi
     fi
     apply_tablet_output "$next_out" || true
-    printf '%s\n' "$next_out" > "$HUION_TABLET_OUT_FILE"
-    [ "$next_out" = "HDMI-A-1" ] && printf 'true\n' > "$HUION_MAPPED_FILE" || printf 'false\n' > "$HUION_MAPPED_FILE"
+    write_atomic "$HUION_TABLET_OUT_FILE" "$next_out"
+    [ "$next_out" = "HDMI-A-1" ] && write_atomic "$HUION_MAPPED_FILE" "true" || write_atomic "$HUION_MAPPED_FILE" "false"
     invalidate_caches
     if command -v notify-send >/dev/null 2>&1; then
       spawn_detached timeout 2 notify-send -u low -t 2000 -a "Huion Stylus" \
@@ -168,7 +185,7 @@ case "${1:-}" in
     fi
     case "$req" in 180) deg="180" ;; *) deg="0" ;; esac
     apply_tablet_rotation "$deg" || true
-    printf '%s\n' "$deg" > "$HUION_ROTATION_FILE"
+    write_atomic "$HUION_ROTATION_FILE" "$deg"
     invalidate_caches
     if [ "$deg" = "180" ]; then
       notify_low "Huion Orientation" "Tablet Rotated 180°" "Left-handed mode active"
@@ -186,20 +203,21 @@ case "${1:-}" in
         exit 0
       fi
       prev_tablet="$(timeout 1.5 hyprctl -j getoption input:tablet:output 2>/dev/null | jq -r '.str // ""' 2>/dev/null || true)"
+      tmp_dm="${DRAWING_MODE_FILE}.tmp.$$"
       {
         printf 'prev_hdmi=%s\n' "$hdmi_state"
         printf 'prev_tablet=%s\n' "$prev_tablet"
-      } > "$DRAWING_MODE_FILE"
+      } > "$tmp_dm" && mv -f "$tmp_dm" "$DRAWING_MODE_FILE" || rm -f "$tmp_dm"
 
       if [ "$hdmi_state" = "disabled" ]; then
         timeout 2 hyprctl --batch "keyword monitor ${DP_SPEC};keyword monitor ${HDMI_EXTEND_SPEC}" </dev/null >/dev/null 2>&1 || true
-        printf 'active\n' > "$HUION_STATE_FILE"
-        printf 'extend\n' > "$HUION_DISPLAY_MODE_FILE"
+        write_atomic "$HUION_STATE_FILE" "active"
+        write_atomic "$HUION_DISPLAY_MODE_FILE" "extend"
         sleep 0.25
       fi
       if map_huion_to_hdmi; then
-        printf 'true\n' > "$HUION_MAPPED_FILE"
-        printf 'HDMI-A-1\n' > "$HUION_TABLET_OUT_FILE"
+        write_atomic "$HUION_MAPPED_FILE" "true"
+        write_atomic "$HUION_TABLET_OUT_FILE" "HDMI-A-1"
       fi
       invalidate_caches
       notify_low "Drawing Mode" "Drawing Mode Active" "HDMI-A-1 enabled · Stylus locked"
@@ -216,16 +234,16 @@ case "${1:-}" in
 
       if [ "$prev_hdmi" = "disabled" ]; then
         timeout 2 hyprctl keyword monitor "HDMI-A-1,disable" </dev/null >/dev/null 2>&1 || true
-        printf 'disabled\n' > "$HUION_STATE_FILE"
-        printf 'single\n' > "$HUION_DISPLAY_MODE_FILE"
+        write_atomic "$HUION_STATE_FILE" "disabled"
+        write_atomic "$HUION_DISPLAY_MODE_FILE" "single"
       fi
 
       restore_tab="${prev_tablet:-DP-2}"
       [ "$restore_tab" = "[[EMPTY]]" ] && restore_tab="DP-2"
       [ "$prev_hdmi" = "disabled" ] && restore_tab="DP-2"
       apply_tablet_output "$restore_tab" || true
-      printf '%s\n' "$restore_tab" > "$HUION_TABLET_OUT_FILE"
-      [ "$restore_tab" = "HDMI-A-1" ] && printf 'true\n' > "$HUION_MAPPED_FILE" || printf 'false\n' > "$HUION_MAPPED_FILE"
+      write_atomic "$HUION_TABLET_OUT_FILE" "$restore_tab"
+      [ "$restore_tab" = "HDMI-A-1" ] && write_atomic "$HUION_MAPPED_FILE" "true" || write_atomic "$HUION_MAPPED_FILE" "false"
       invalidate_caches
       notify_low "Drawing Mode" "Drawing Mode Off" "Previous display & stylus (${restore_tab}) restored"
     fi
@@ -236,12 +254,12 @@ case "${1:-}" in
     case "$mode" in
       mirror)
         timeout 2 hyprctl --batch "keyword monitor ${DP_SPEC};keyword monitor ${HDMI_MIRROR_SPEC}" </dev/null >/dev/null 2>&1 || true
-        printf 'active\n' > "$HUION_STATE_FILE"
-        printf 'mirror\n' > "$HUION_DISPLAY_MODE_FILE"
+        write_atomic "$HUION_STATE_FILE" "active"
+        write_atomic "$HUION_DISPLAY_MODE_FILE" "mirror"
         sleep 0.2
         apply_tablet_output "DP-2" || true
-        printf 'false\n' > "$HUION_MAPPED_FILE"
-        printf 'DP-2\n' > "$HUION_TABLET_OUT_FILE"
+        write_atomic "$HUION_MAPPED_FILE" "false"
+        write_atomic "$HUION_TABLET_OUT_FILE" "DP-2"
         invalidate_caches
         notify_low "Displays" "Mirror Mode" "HDMI-A-1 mirroring DP-2"
         ;;
@@ -255,24 +273,24 @@ case "${1:-}" in
         timeout 2 hyprctl keyword monitor "$HDMI_ONLY_SPEC" </dev/null >/dev/null 2>&1 || true
         sleep 0.12
         timeout 2 hyprctl keyword monitor "DP-2,disable" </dev/null >/dev/null 2>&1 || true
-        printf 'active\n' > "$HUION_STATE_FILE"
-        printf 'huion-only\n' > "$HUION_DISPLAY_MODE_FILE"
+        write_atomic "$HUION_STATE_FILE" "active"
+        write_atomic "$HUION_DISPLAY_MODE_FILE" "huion-only"
         sleep 0.2
         if map_huion_to_hdmi; then
-          printf 'true\n' > "$HUION_MAPPED_FILE"
-          printf 'HDMI-A-1\n' > "$HUION_TABLET_OUT_FILE"
+          write_atomic "$HUION_MAPPED_FILE" "true"
+          write_atomic "$HUION_TABLET_OUT_FILE" "HDMI-A-1"
         fi
         invalidate_caches
         notify_low "Displays" "Huion Only" "HDMI-A-1 active · DP-2 disabled"
         ;;
       *)
         timeout 2 hyprctl --batch "keyword monitor ${DP_SPEC};keyword monitor ${HDMI_EXTEND_SPEC}" </dev/null >/dev/null 2>&1 || true
-        printf 'active\n' > "$HUION_STATE_FILE"
-        printf 'extend\n' > "$HUION_DISPLAY_MODE_FILE"
+        write_atomic "$HUION_STATE_FILE" "active"
+        write_atomic "$HUION_DISPLAY_MODE_FILE" "extend"
         sleep 0.2
         if map_huion_to_hdmi; then
-          printf 'true\n' > "$HUION_MAPPED_FILE"
-          printf 'HDMI-A-1\n' > "$HUION_TABLET_OUT_FILE"
+          write_atomic "$HUION_MAPPED_FILE" "true"
+          write_atomic "$HUION_TABLET_OUT_FILE" "HDMI-A-1"
         fi
         invalidate_caches
         notify_low "Displays" "Extended Layout" "DP-2 (left) + HDMI-A-1 (right)"

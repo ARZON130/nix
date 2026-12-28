@@ -70,12 +70,42 @@ Singleton {
     function syncHyprspaceTheme() {
         if (!root.hyprspaceLoaded)
             return;
-        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:panelColor", root._colorToHyprRgba(Theme.bg, "e8")]);
-        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:panelBorderColor", root._colorToHyprRgba(Theme.outline, "55")]);
-        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceActiveBackground", root._colorToHyprRgba(Theme.surfaceHigh, "cc")]);
-        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceActiveBorder", root._colorToHyprRgba(Theme.accent, "ff")]);
-        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceInactiveBackground", root._colorToHyprRgba(Theme.surface, "99")]);
-        Quickshell.execDetached(["hyprctl", "keyword", "plugin:overview:workspaceInactiveBorder", root._colorToHyprRgba(Theme.surfaceHighest, "99")]);
+        const batch = [
+            "keyword plugin:overview:panelColor " + root._colorToHyprRgba(Theme.bg, "e8"),
+            "keyword plugin:overview:panelBorderColor " + root._colorToHyprRgba(Theme.outline, "55"),
+            "keyword plugin:overview:workspaceActiveBackground " + root._colorToHyprRgba(Theme.surfaceHigh, "cc"),
+            "keyword plugin:overview:workspaceActiveBorder " + root._colorToHyprRgba(Theme.accent, "ff"),
+            "keyword plugin:overview:workspaceInactiveBackground " + root._colorToHyprRgba(Theme.surface, "99"),
+            "keyword plugin:overview:workspaceInactiveBorder " + root._colorToHyprRgba(Theme.surfaceHighest, "99")
+        ].join("; ");
+        Quickshell.execDetached(["hyprctl", "--batch", batch]);
+    }
+
+    function _bumpFocusHistory(normAddr) {
+        const list = root.clients || [];
+        let target = null;
+        for (let i = 0; i < list.length; i++) {
+            const c = list[i];
+            if (c && c._normAddr === normAddr) {
+                target = c;
+                break;
+            }
+        }
+        if (!target)
+            return false;
+        const prevId = (typeof target.focusHistoryID === "number") ? target.focusHistoryID : 9999;
+        if (prevId !== 0) {
+            for (let j = 0; j < list.length; j++) {
+                const c = list[j];
+                if (!c || c === target)
+                    continue;
+                if (typeof c.focusHistoryID === "number" && c.focusHistoryID < prevId)
+                    c.focusHistoryID += 1;
+            }
+            target.focusHistoryID = 0;
+        }
+        root._fsRev += 1;
+        return true;
     }
 
     function refreshPlugins() {
@@ -355,7 +385,10 @@ Singleton {
                     root._eventActiveTitle = "";
                 }
                 root._maybeClearHyprspaceFromEvent();
-                clientsDebounce.restart();
+                // Avoid spawning `hyprctl clients -j` on every hover/focus switch when client is already cached;
+                // update focusHistoryID in-memory and refresh only if the focused window is not yet known.
+                if (root.activeAddress !== "" && !root._bumpFocusHistory(root.activeAddress))
+                    clientsDebounce.restart();
                 return;
             }
 
@@ -369,7 +402,8 @@ Singleton {
                     root._eventActiveTitle = "";
                 }
                 root._maybeClearHyprspaceFromEvent();
-                clientsDebounce.restart();
+                if (root.clients.length === 0 && (root._eventActiveClass !== "" || root._eventActiveTitle !== ""))
+                    clientsDebounce.restart();
                 return;
             }
 
@@ -386,7 +420,6 @@ Singleton {
             case "changefloatingmode":
             case "minimized":
             case "pin":
-            case "urgent":
                 clientsDebounce.restart();
                 break;
             case "fullscreen":

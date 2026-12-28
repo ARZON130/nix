@@ -1,3 +1,6 @@
+# Configuração principal do Home Manager para o usuário `arzon130`.
+# Orquestra Zsh, Starship, mpv+MPRIS, temas GTK/Qt, symlinks mutáveis (`mkOutOfStoreSymlink`)
+# para `modules/home/dots/` e seed inicial de estado em `~/.local/state/arzon/`.
 { config, lib, pkgs, ... }:
 
 {
@@ -120,7 +123,7 @@
 
   # === GTK & Qt Theming ===
   # ~/.config/gtk-3.0/ and ~/.config/gtk-4.0/ (settings.ini & gtk.css) are intentionally
-  # left unmanaged by Home Manager so Hub (settings-ctl.sh) can write them atomically
+  # left unmanaged by Home Manager so apply-palette.sh can write them atomically
   # for live theme/cursor/font reload via the patched gtk-overlay.
   qt = {
     enable = true;
@@ -154,9 +157,6 @@
 
     ".config/rofi".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/rofi";
-
-    ".config/wal".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/wal";
 
     ".local/share/nautilus/scripts/Send to Phone (KDE Connect)".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/nautilus/Send to Phone (KDE Connect)";
