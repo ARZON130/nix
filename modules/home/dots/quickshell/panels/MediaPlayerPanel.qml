@@ -760,7 +760,7 @@ PopupSurface {
                         value: Math.min(Math.max(1, MediaService.duration), MediaService.position)
                         enabled: MediaService.canSeek
                         wavy: true
-                        wavyActive: root.open && MediaService.playing
+                        wavyActive: root.open && MediaService.playing && !seekSlider.dragging
                         onDraggingChanged: MediaService.seeking = dragging
                         onCommitted: (v) => MediaService.seek(v)
                     }
@@ -923,7 +923,7 @@ PopupSurface {
                             text: LyricsService.status === "loading" ? "Loading lyrics from LRCLIB..."
                                 : (LyricsService.status === "instrumental" ? "Instrumental track"
                                 : (LyricsService.status === "offline" ? "Offline — could not reach LRCLIB"
-                                : (LyricsService.status === "idle" ? "Play a track to load lyrics" : "No lyrics found")))
+                                : (LyricsService.status === "idle" ? "Play a track to load lyrics" : "No matching lyrics found")))
                             font.family: Theme.fontFamily
                             font.pixelSize: 12
                             font.weight: Font.DemiBold

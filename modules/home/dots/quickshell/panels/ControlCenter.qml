@@ -996,10 +996,13 @@ PopupSurface {
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
-                            text: MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.posStr : "0:00"
+                            text: waveProgress.isSeeking
+                                ? MediaService.formatTime(Math.round(waveProgress.seekFrac * MediaService.duration))
+                                : (MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.posStr : "0:00")
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
-                            color: Theme.subtext
+                            font.weight: waveProgress.isSeeking ? Font.Bold : Font.Normal
+                            color: waveProgress.isSeeking ? Theme.accent : Theme.subtext
                         }
 
                         Text {
@@ -1023,12 +1026,15 @@ PopupSurface {
                             anchors.verticalCenter: parent.verticalCenter
                             height: 12
 
-                            property real progress: mediaProgRow.progress
+                            property bool isSeeking: false
+                            property real seekFrac: 0
+                            property real progress: isSeeking ? seekFrac : mediaProgRow.progress
                             property real smoothProgress: progress
-                            property real waveAmp: (MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0) ? 2.0 : 0.0
+                            property real waveAmp: (!isSeeking && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0) ? 2.0 : 0.0
                             property real phase: 0
 
                             Behavior on smoothProgress {
+                                enabled: !waveProgress.isSeeking
                                 NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
                             }
                             Behavior on waveAmp {
@@ -1120,11 +1126,34 @@ PopupSurface {
                                 anchors.fill: parent
                                 enabled: MediaService.canSeek && MediaService.duration > 0
                                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: (mouse) => {
-                                    if (MediaService.duration > 0 && parent.width > 0) {
-                                        const frac = Math.max(0, Math.min(1, mouse.x / parent.width));
-                                        MediaService.seek(Math.round(frac * MediaService.duration));
-                                    }
+                                preventStealing: true
+                                onPressed: (mouse) => {
+                                    if (parent.width <= 0)
+                                        return;
+                                    waveProgress.seekFrac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                                    waveProgress.isSeeking = true;
+                                    MediaService.seeking = true;
+                                    waveProgress.repaintWave();
+                                }
+                                onPositionChanged: (mouse) => {
+                                    if (!waveProgress.isSeeking || parent.width <= 0)
+                                        return;
+                                    waveProgress.seekFrac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                                    waveProgress.repaintWave();
+                                }
+                                onReleased: (mouse) => {
+                                    if (!waveProgress.isSeeking)
+                                        return;
+                                    if (parent.width > 0)
+                                        waveProgress.seekFrac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                                    if (MediaService.duration > 0)
+                                        MediaService.seek(Math.round(waveProgress.seekFrac * MediaService.duration));
+                                    waveProgress.isSeeking = false;
+                                    MediaService.seeking = false;
+                                }
+                                onCanceled: () => {
+                                    waveProgress.isSeeking = false;
+                                    MediaService.seeking = false;
                                 }
                             }
                         }

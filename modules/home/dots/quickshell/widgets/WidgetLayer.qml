@@ -609,10 +609,13 @@ PanelWindow {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     width: 32
-                    text: MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.posStr : "0:00"
+                    text: widgetWave.isSeeking
+                        ? MediaService.formatTime(Math.round(widgetWave.seekFrac * MediaService.duration))
+                        : (MediaService.hasPlayer && MediaService.duration > 0 ? MediaService.posStr : "0:00")
                     font.family: Theme.fontMono
                     font.pixelSize: 10
-                    color: Theme.subtext
+                    font.weight: widgetWave.isSeeking ? Font.Bold : Font.Normal
+                    color: widgetWave.isSeeking ? Theme.accent : Theme.subtext
                 }
 
                 Text {
@@ -636,11 +639,13 @@ PanelWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 12
 
-                    property real frac: mediaCard.mediaFrac
-                    property real amp: (MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0) ? 2.0 : 0.0
+                    property bool isSeeking: false
+                    property real seekFrac: 0
+                    property real frac: isSeeking ? seekFrac : mediaCard.mediaFrac
+                    property real amp: (!isSeeking && MediaService.hasPlayer && MediaService.playing && MediaService.duration > 0) ? 2.0 : 0.0
                     property real phase: 0
 
-                    Behavior on frac { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+                    Behavior on frac { enabled: !widgetWave.isSeeking; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
                     Behavior on amp { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
 
                     function repaintWave() {
@@ -707,9 +712,34 @@ PanelWindow {
                         anchors.fill: parent
                         enabled: MediaService.canSeek && MediaService.duration > 0
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: (mouse) => {
-                            if (MediaService.duration > 0 && parent.width > 0)
-                                MediaService.seek(Math.round(Math.max(0, Math.min(1, mouse.x / parent.width)) * MediaService.duration));
+                        preventStealing: true
+                        onPressed: (mouse) => {
+                            if (parent.width <= 0)
+                                return;
+                            widgetWave.seekFrac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                            widgetWave.isSeeking = true;
+                            MediaService.seeking = true;
+                            widgetWave.repaintWave();
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (!widgetWave.isSeeking || parent.width <= 0)
+                                return;
+                            widgetWave.seekFrac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                            widgetWave.repaintWave();
+                        }
+                        onReleased: (mouse) => {
+                            if (!widgetWave.isSeeking)
+                                return;
+                            if (parent.width > 0)
+                                widgetWave.seekFrac = Math.max(0, Math.min(1, mouse.x / parent.width));
+                            if (MediaService.duration > 0)
+                                MediaService.seek(Math.round(widgetWave.seekFrac * MediaService.duration));
+                            widgetWave.isSeeking = false;
+                            MediaService.seeking = false;
+                        }
+                        onCanceled: () => {
+                            widgetWave.isSeeking = false;
+                            MediaService.seeking = false;
                         }
                     }
                 }

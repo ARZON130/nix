@@ -34,6 +34,7 @@ Singleton {
     property bool canSeek: false
     property bool seeking: false
     property double _seekHoldUntilMs: 0
+    property int _seekTargetPos: -1
 
     // Per-player independent 150% audio boost (does NOT affect Master or other apps)
     property int volumePct: 100
@@ -412,6 +413,13 @@ Singleton {
         onTriggered: root.refreshPlayback()
     }
 
+    Timer {
+        id: seekConfirmTimer
+        interval: 160
+        repeat: false
+        onTriggered: root.refreshPlayback()
+    }
+
     // YouTube History / Recap Sync real-playback accumulator:
     // Strictly runs ONLY while playing a YouTube track in mpv with Recap Sync enabled and not yet scrobbled.
     Timer {
@@ -616,8 +624,16 @@ Singleton {
                         root.trackId = "";
 
                     if (!root.seeking) {
-                        if (Date.now() >= root._seekHoldUntilMs)
+                        const nowMs = Date.now();
+                        const inSeekHold = nowMs < root._seekHoldUntilMs;
+                        const seekLanded = root._seekTargetPos >= 0 && Math.abs(incomingPos - root._seekTargetPos) <= 3;
+                        if (!inSeekHold || seekLanded) {
                             root.position = incomingPos;
+                            if (seekLanded || !inSeekHold) {
+                                root._seekHoldUntilMs = 0;
+                                root._seekTargetPos = -1;
+                            }
+                        }
                         root.duration = incomingDur;
                     }
                     root.canSeek = root.duration > 0;
@@ -887,9 +903,25 @@ Singleton {
     function seek(sec) {
         const clamped = Math.max(0, Math.min(root.duration, Math.round(sec)));
         root.position = clamped;
-        root._seekHoldUntilMs = Date.now() + 900;
-        Quickshell.execDetached([root.mediaCtl, "seek", String(clamped)]);
-        postActionTimer.restart();
+        root._seekTargetPos = clamped;
+        root._seekHoldUntilMs = Date.now() + 750;
+        if (root.player === "mpv") {
+            Quickshell.execDetached([
+                "sh", "-c",
+                "s=\"$1\"; " +
+                "py=\"$(command -v arzon-python-gtk3 2>/dev/null || command -v python3 2>/dev/null || true)\"; " +
+                "if [ -S /tmp/arzon-mpv.sock ] && [ -n \"$py\" ]; then " +
+                "  \"$py\" -c 'import socket,sys; c=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); c.settimeout(0.35); c.connect(\"/tmp/arzon-mpv.sock\"); c.sendall((\"{\\\"command\\\":[\\\"seek\\\",\"+sys.argv[1]+\",\\\"absolute\\\"]}\\n\").encode()); c.close()' \"$s\" 2>/dev/null && exit 0; " +
+                "fi; " +
+                "exec \"$2\" seek \"$s\"",
+                "arzon-mpv-seek", String(clamped), root.mediaCtl
+            ]);
+        } else {
+            Quickshell.execDetached([root.mediaCtl, "seek", String(clamped)]);
+        }
+        seekConfirmTimer.restart();
+        if (playbackTimer.running)
+            playbackTimer.restart();
     }
 
     function togglePlayerBoost() {

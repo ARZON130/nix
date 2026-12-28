@@ -966,19 +966,19 @@ lookup_track_by_id() {
 mpv_ipc_cmd() {
   local payload="$1"
   [ -S "$MPV_SOCK" ] || return 1
-  if command -v nc >/dev/null 2>&1; then
-    printf '%s\n' "$payload" | timeout 1 nc -U -N -w 1 "$MPV_SOCK" >/dev/null 2>&1 && return 0
-  fi
   if [ -n "$PY_BIN" ]; then
     "$PY_BIN" - "$MPV_SOCK" "$payload" <<'PY' 2>/dev/null && return 0
 import socket, sys
 sock_p, payload = sys.argv[1], sys.argv[2]
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(1.2)
+s.settimeout(0.4)
 s.connect(sock_p)
 s.sendall((payload + "\n").encode("utf-8"))
 s.close()
 PY
+  fi
+  if command -v socat >/dev/null 2>&1; then
+    printf '%s\n' "$payload" | timeout 0.5 socat -T 0.1 - "UNIX-CONNECT:${MPV_SOCK}" >/dev/null 2>&1 && return 0
   fi
   return 1
 }
@@ -1543,10 +1543,10 @@ run_player_vol_worker() {
 }
 
 apply_seek_exact() {
-  local secs="$1" pl="$2" payload
+  local secs="$1" pl="$2"
+  case "$secs" in ''|*[!0-9]*) secs=0 ;; esac
   if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ]; then
-    payload="$(jq -cn --argjson s "$secs" '{command:["seek",$s,"absolute"]}')"
-    mpv_ipc_cmd "$payload" && return 0
+    mpv_ipc_cmd "{\"command\":[\"seek\",${secs},\"absolute\"]}" && return 0
   fi
   if [ -n "$pl" ]; then
     timeout 1.5 playerctl -p "$pl" position "$secs" >/dev/null 2>&1 || true
@@ -1807,8 +1807,14 @@ case "$cmd" in
   seek)
     val="$(printf '%.0f' "${2:-0}" 2>/dev/null || echo 0)"
     case "$val" in ''|*[!0-9]*) val=0 ;; esac
-    pl="$(active_player)"
-    apply_seek_exact "$val" "$pl"
+    pref_pl=""
+    [ -r "$PLAYER_FILE" ] && IFS= read -r pref_pl < "$PLAYER_FILE" || pref_pl=""
+    if { [ -z "$pref_pl" ] || [ "$pref_pl" = "mpv" ]; } && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd "{\"command\":[\"seek\",${val},\"absolute\"]}"; then
+      :
+    else
+      pl="$(active_player)"
+      apply_seek_exact "$val" "$pl"
+    fi
     notify_media_listener
     ;;
 

@@ -30,7 +30,8 @@ Item {
 
     readonly property bool reducedMotion: Theme.animScale <= 0.001 || HardwareService.gameMode
     readonly property bool waveAnimating: root.wavy && root.wavyActive && root.visible && !root.reducedMotion
-    readonly property bool dragging: ma.pressed
+    property bool _dragging: false
+    readonly property bool dragging: root._dragging
     readonly property real effectiveValue: root.dragging ? root._dragVal : root.value
     readonly property real span: Math.max(0.0001, root.to - root.from)
     readonly property real fraction: Math.max(0, Math.min(1, (root.effectiveValue - root.from) / root.span))
@@ -246,10 +247,11 @@ Item {
 
         onPressed: (mouse) => {
             root._dragVal = root.valueForX(mouse.x);
+            root._dragging = true;
             root.moved(root._dragVal);
         }
         onPositionChanged: (mouse) => {
-            if (!pressed)
+            if (!root._dragging)
                 return;
             const next = root.valueForX(mouse.x);
             if (next !== root._dragVal) {
@@ -257,8 +259,17 @@ Item {
                 root.moved(next);
             }
         }
-        onReleased: () => {
-            root.committed(root._dragVal);
+        onReleased: (mouse) => {
+            if (!root._dragging)
+                return;
+            const finalVal = root.valueForX(mouse.x);
+            root._dragVal = finalVal;
+            // Commit BEFORE clearing _dragging so bound `value` updates without a 1-frame snap-back
+            root.committed(finalVal);
+            root._dragging = false;
+        }
+        onCanceled: () => {
+            root._dragging = false;
         }
         onWheel: (wheel) => {
             const step = root.wheelStep > 0
