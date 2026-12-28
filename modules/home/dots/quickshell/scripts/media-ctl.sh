@@ -40,8 +40,11 @@ PREFETCH_AGAIN="/tmp/arzon-wl-thumb-prefetch.again"
 MPV_PID_FILE="/tmp/arzon-wl-mpv.pid"
 MPV_SOCK="/tmp/arzon-mpv.sock"
 MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
+MPV_ACTION_LOCK="/tmp/arzon-wl-mpv-action.lock"
+MPV_PLAYLIST_CTX_FILE="/tmp/arzon-wl-mpv-playlist.ctx"
 MPV_GUARD_SCRIPT="$SCRIPT_DIR/mpv-guard.lua"
 MPV_YTDL_FORMAT="bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[protocol=m3u8_native]/bestaudio/best"
+MPV_YTDL_EXTRACTOR_ARGS="extractor-args=youtube:player_skip=js"
 MPV_LAVF_RECONNECT="reconnect=1,reconnect_streamed=1,reconnect_delay_max=3"
 MEDIA_LISTEN_PID="/tmp/arzon-wl-media-listen.pid"
 MEDIA_VOL_DRAG_TS="/tmp/arzon-wl-media-vol-dragging.ts"
@@ -194,42 +197,16 @@ emit_library_json() {
 
   cached_f="$tmp_dir/cached.json"
   find "$THUMB_CACHE_DIR" -maxdepth 1 -type f -size +0c -name '*.jpg' -printf '%f\n' 2>/dev/null \
-    | jq -R . | jq -cs 'map({key: ., value: true}) | from_entries' > "$cached_f" 2>/dev/null || printf '{}\n' > "$cached_f"
+    | jq -Rs 'split("\n") | map(select(length > 0) | {key: ., value: true}) | from_entries' > "$cached_f" 2>/dev/null || printf '{}\n' > "$cached_f"
 
-  if [ ! -s "$lib_f" ] || ! jq -e 'type == "object"' "$lib_f" >/dev/null 2>&1; then
-    printf '{"synced_at":"","tracks":[]}\n' > "$tmp_dir/lib.json"
-    lib_f="$tmp_dir/lib.json"
-  fi
-  if [ ! -s "$pl_f" ] || ! jq -e 'type == "object" and (.playlists | type == "array")' "$pl_f" >/dev/null 2>&1; then
-    printf '{"active_id":"LM","playlists":[{"id":"LM","title":"Liked Music","count":0,"synced_at":"","manual":false,"builtin":true}]}\n' > "$tmp_dir/pl.json"
-    pl_f="$tmp_dir/pl.json"
-  fi
-  if [ ! -s "$fav_f" ] || ! jq -e 'type == "array"' "$fav_f" >/dev/null 2>&1; then
-    printf '[]\n' > "$tmp_dir/fav.json"
-    fav_f="$tmp_dir/fav.json"
-  fi
-  if [ ! -s "$sr_f" ] || ! jq -e 'type == "array"' "$sr_f" >/dev/null 2>&1; then
-    printf '[]\n' > "$tmp_dir/sr.json"
-    sr_f="$tmp_dir/sr.json"
-  fi
-
-  jq -cn \
-    --slurpfile lib_arr "$lib_f" \
-    --slurpfile pl_arr "$pl_f" \
-    --slurpfile fav_arr "$fav_f" \
-    --slurpfile sr_arr "$sr_f" \
-    --slurpfile cached_arr "$cached_f" \
-    --arg tdir "$THUMB_CACHE_DIR" \
-    --arg cid "$cur_id" \
-    --argjson shuf "$shuf" \
-    --argjson busy "$busy" \
-    --arg smsg "$smsg" '
+  local jq_prog='
     ($lib_arr[0] // {synced_at:"", tracks:[]}) as $lib |
     ($pl_arr[0] // {active_id:"LM", playlists:[]}) as $pl |
     ($fav_arr[0] // []) as $fav |
     ($sr_arr[0] // []) as $sr |
     ($cached_arr[0] // {}) as $cached |
     ($fav | map(if type == "string" then . elif type == "object" then (.id // empty) else empty end)) as $fids |
+    ($fids | map({key: ., value: true}) | from_entries) as $fmap |
     def yt_vid:
       if ((.id // "") | test("^yt:[A-Za-z0-9_-]{11}$")) then (.id | sub("^yt:"; "")) else "" end;
     def best_remote_thumb($vid):
@@ -259,7 +236,7 @@ emit_library_json() {
         artist: (.artist // "YouTube Music"),
         art: resolve_art,
         fallback_art: (if ($vid | length) == 11 then ("https://i.ytimg.com/vi/" + $vid + "/mqdefault.jpg") else "" end),
-        fav: (($fids | index($tid)) != null)
+        fav: ($fmap[$tid] == true)
       };
     (($lib.tracks // []) | map(select(type == "object") | fmt_track)) as $items |
     (($sr // []) | map(select(type == "object") | fmt_track)) as $sitems |
@@ -286,6 +263,55 @@ emit_library_json() {
       search_results: $sitems
     }
   '
+
+  # Fast-path: single jq pass when all state files exist and are valid JSON
+  if [ -s "$lib_f" ] && [ -s "$pl_f" ] && [ -s "$fav_f" ] && [ -s "$sr_f" ]; then
+    if jq -cn \
+      --slurpfile lib_arr "$lib_f" \
+      --slurpfile pl_arr "$pl_f" \
+      --slurpfile fav_arr "$fav_f" \
+      --slurpfile sr_arr "$sr_f" \
+      --slurpfile cached_arr "$cached_f" \
+      --arg tdir "$THUMB_CACHE_DIR" \
+      --arg cid "$cur_id" \
+      --argjson shuf "$shuf" \
+      --argjson busy "$busy" \
+      --arg smsg "$smsg" \
+      "$jq_prog" 2>/dev/null; then
+      return 0
+    fi
+  fi
+
+  # Safe fallback: sanitize any missing/corrupt file individually
+  if [ ! -s "$lib_f" ] || ! jq -e 'type == "object"' "$lib_f" >/dev/null 2>&1; then
+    printf '{"synced_at":"","tracks":[]}\n' > "$tmp_dir/lib.json"
+    lib_f="$tmp_dir/lib.json"
+  fi
+  if [ ! -s "$pl_f" ] || ! jq -e 'type == "object" and (.playlists | type == "array")' "$pl_f" >/dev/null 2>&1; then
+    printf '{"active_id":"LM","playlists":[{"id":"LM","title":"Liked Music","count":0,"synced_at":"","manual":false,"builtin":true}]}\n' > "$tmp_dir/pl.json"
+    pl_f="$tmp_dir/pl.json"
+  fi
+  if [ ! -s "$fav_f" ] || ! jq -e 'type == "array"' "$fav_f" >/dev/null 2>&1; then
+    printf '[]\n' > "$tmp_dir/fav.json"
+    fav_f="$tmp_dir/fav.json"
+  fi
+  if [ ! -s "$sr_f" ] || ! jq -e 'type == "array"' "$sr_f" >/dev/null 2>&1; then
+    printf '[]\n' > "$tmp_dir/sr.json"
+    sr_f="$tmp_dir/sr.json"
+  fi
+
+  jq -cn \
+    --slurpfile lib_arr "$lib_f" \
+    --slurpfile pl_arr "$pl_f" \
+    --slurpfile fav_arr "$fav_f" \
+    --slurpfile sr_arr "$sr_f" \
+    --slurpfile cached_arr "$cached_f" \
+    --arg tdir "$THUMB_CACHE_DIR" \
+    --arg cid "$cur_id" \
+    --argjson shuf "$shuf" \
+    --argjson busy "$busy" \
+    --arg smsg "$smsg" \
+    "$jq_prog"
 }
 
 run_sync_playlist() {
@@ -940,6 +966,9 @@ lookup_track_by_id() {
 mpv_ipc_cmd() {
   local payload="$1"
   [ -S "$MPV_SOCK" ] || return 1
+  if command -v nc >/dev/null 2>&1; then
+    printf '%s\n' "$payload" | timeout 1 nc -U -N -w 1 "$MPV_SOCK" >/dev/null 2>&1 && return 0
+  fi
   if [ -n "$PY_BIN" ]; then
     "$PY_BIN" - "$MPV_SOCK" "$payload" <<'PY' 2>/dev/null && return 0
 import socket, sys
@@ -951,10 +980,42 @@ s.sendall((payload + "\n").encode("utf-8"))
 s.close()
 PY
   fi
-  if command -v nc >/dev/null 2>&1; then
-    printf '%s\n' "$payload" | timeout 1 nc -U -w 1 "$MPV_SOCK" >/dev/null 2>&1 && return 0
-  fi
   return 1
+}
+
+mpv_is_alive() {
+  [ -S "$MPV_SOCK" ] || return 1
+  local pid=""
+  if [ -r "$MPV_PID_FILE" ]; then
+    IFS= read -r pid < "$MPV_PID_FILE" || pid=""
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+  fi
+  pgrep -f "input-ipc-server=${MPV_SOCK}" >/dev/null 2>&1
+}
+
+playlist_ctx_signature() {
+  local ctx="$1" count="$2"
+  local shuf="false" apid="LM" lm=0 fm=0 sm=0 qm=0
+  if [ -r "$SHUFFLE_FLAG_FILE" ] && [ "$(tr -d '[:space:]' < "$SHUFFLE_FLAG_FILE" 2>/dev/null || true)" = "true" ]; then
+    shuf="true"
+  fi
+  apid="$(active_playlist_id)"
+  [ -f "$LIB_FILE" ] && lm="$(stat -c '%Y:%s' "$LIB_FILE" 2>/dev/null || echo 0)"
+  [ -f "$FAV_FILE" ] && fm="$(stat -c '%Y:%s' "$FAV_FILE" 2>/dev/null || echo 0)"
+  [ -f "$SEARCH_FILE" ] && sm="$(stat -c '%Y:%s' "$SEARCH_FILE" 2>/dev/null || echo 0)"
+  [ -f "$QUEUE_FILE" ] && qm="$(stat -c '%Y:%s' "$QUEUE_FILE" 2>/dev/null || echo 0)"
+  printf '%s|%s|%s|%s|%s|%s|%s|%s' "$ctx" "$apid" "$shuf" "$count" "$lm" "$fm" "$sm" "$qm"
+}
+
+acquire_mpv_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    exec 7>"$MPV_ACTION_LOCK"
+    flock -w 2 7 || true
+  fi
+}
+
+release_mpv_lock() {
+  exec 7>&- 2>/dev/null || true
 }
 
 write_mpv_state_atomic() {
@@ -993,7 +1054,7 @@ stop_mpv() {
   done
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
   pkill -KILL -f "input-ipc-server=${MPV_SOCK}" 2>/dev/null || true
-  rm -f "$MPV_SOCK" "$MPV_STATE_FILE"
+  rm -f "$MPV_SOCK" "$MPV_STATE_FILE" "$MPV_PLAYLIST_CTX_FILE"
 }
 
 normalize_play_url() {
@@ -1020,6 +1081,8 @@ launch_mpv_single() {
       --input-ipc-server="'"$MPV_SOCK"'" \
       --script="'"$MPV_GUARD_SCRIPT"'" \
       --ytdl-format="'"$MPV_YTDL_FORMAT"'" \
+      --ytdl-raw-options-append="'"$MPV_YTDL_EXTRACTOR_ARGS"'" \
+      --ytdl-raw-options-append="no-playlist=" \
       --stream-lavf-o="'"$MPV_LAVF_RECONNECT"'" \
       --cache=yes --demuxer-max-bytes=32MiB --demuxer-readahead-secs=20 \
       "$2" </dev/null >/dev/null 2>&1 &
@@ -1033,9 +1096,12 @@ launch_mpv_playlist() {
   spawn_detached bash -c '
     mpv --no-video --no-terminal --force-window=no \
       --keep-open=no --idle=no --loop-playlist=no \
+      --prefetch-playlist=yes \
       --input-ipc-server="'"$MPV_SOCK"'" \
       --script="'"$MPV_GUARD_SCRIPT"'" \
       --ytdl-format="'"$MPV_YTDL_FORMAT"'" \
+      --ytdl-raw-options-append="'"$MPV_YTDL_EXTRACTOR_ARGS"'" \
+      --ytdl-raw-options-append="no-playlist=" \
       --stream-lavf-o="'"$MPV_LAVF_RECONNECT"'" \
       --cache=yes --demuxer-max-bytes=32MiB --demuxer-readahead-secs=20 \
       --playlist-start="$1" \
@@ -1068,6 +1134,7 @@ play_track() {
     push_music_status
     return 1
   fi
+  acquire_mpv_lock
   stop_mpv
   [ -n "$tid" ] && printf '%s\n' "$tid" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$tid" "$url" "$thumb"
@@ -1078,6 +1145,7 @@ play_track() {
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing: %s\n' "$title" > "$STATUS_FILE"
+  release_mpv_lock
   push_music_status
   notify_media_listener
 }
@@ -1115,17 +1183,16 @@ emit_filtered_library_array() {
     --argjson loc "$local_json" '
     ($fav[0] // []) as $favs |
     (($lib[0].tracks // []) + $loc) as $raw_lib |
-    (reduce ($favs + $raw_lib)[] as $t ({seen:[], out:[]};
-      if (.seen | index($t.id)) == null then
-        .seen += [$t.id] | .out += [$t]
-      else . end
+    (reduce ($favs + $raw_lib)[] as $t ({seen:{}, out:[]};
+      if .seen[$t.id] then .
+      else .seen[$t.id] = true | .out += [$t] end
     )).out as $merged |
     ($qids[0] // []) as $queue_order |
     if ($shuffle_on and ($queue_order | length) > 0) then
       ($merged | map({key: .id, value: .}) | from_entries) as $by_id |
       ([ $queue_order[] | $by_id[.] | select(. != null) ]) as $in_q |
-      ($in_q | map(.id)) as $in_q_ids |
-      ($in_q + [ $merged[] | select(($in_q_ids | index(.id)) == null) ])
+      ($in_q | map({key: .id, value: true}) | from_entries) as $in_q_map |
+      ($in_q + [ $merged[] | select($in_q_map[.id] != true) ])
     else $merged end
   '
 }
@@ -1157,6 +1224,7 @@ play_from_context() {
     return 1
   fi
   ensure_files
+  acquire_mpv_lock
 
   local tracks_json=""
   if [ "$ctx" = "search" ]; then
@@ -1165,9 +1233,25 @@ play_from_context() {
     tracks_json="$(emit_filtered_library_array true)"
   fi
 
-  local count start_idx tr_json
-  count="$(printf '%s' "$tracks_json" | jq 'length' 2>/dev/null || echo 0)"
+  local count=0 start_idx=0 url="" title="" artist="" thumb=""
+  IFS=$'\x1f' read -r count start_idx url title artist thumb < <(
+    printf '%s' "$tracks_json" | jq -r --arg id "$tid" '
+      length as $cnt |
+      if $cnt == 0 then
+        "0\u001f0\u001f\u001f\u001f\u001f"
+      else
+        (([.[].id] | index($id)) // 0) as $idx |
+        (.[$idx] // .[0]) as $tr |
+        [($cnt | tostring), ($idx | tostring), ($tr.url // ""), ($tr.title // "Music"), ($tr.artist // "YouTube Music"), ($tr.thumb // "")] | join("\u001f")
+      end
+    ' 2>/dev/null || printf '0\x1f0\x1f\x1f\x1f\x1f'
+  )
+  case "$count" in ''|*[!0-9]*) count=0 ;; esac
+  case "$start_idx" in ''|*[!0-9]*) start_idx=0 ;; esac
+
   if [ "$count" -eq 0 ]; then
+    release_mpv_lock
+    local tr_json
     tr_json="$(lookup_track_by_id "$tid")"
     [ -n "$tr_json" ] || return 0
     IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
@@ -1175,20 +1259,36 @@ play_from_context() {
     return 0
   fi
 
-  start_idx="$(printf '%s' "$tracks_json" | jq -r --arg id "$tid" '[.[].id] | index($id) // 0' 2>/dev/null || echo 0)"
-  tr_json="$(printf '%s' "$tracks_json" | jq -c --argjson i "$start_idx" '.[$i] // .[0]')"
-  local url title artist thumb
-  IFS=$'\t' read -r url title artist thumb < <(printf '%s' "$tr_json" | jq -r '[.url // "", .title // "Music", .artist // "YouTube Music", .thumb // ""] | @tsv')
+  local ctx_sig prev_sig=""
+  ctx_sig="$(playlist_ctx_signature "$ctx" "$count")"
+  [ -r "$MPV_PLAYLIST_CTX_FILE" ] && IFS= read -r prev_sig < "$MPV_PLAYLIST_CTX_FILE" || prev_sig=""
 
-  write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
-  stop_mpv
   printf '%s\n' "$tid" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$tid" "$url" "$thumb"
 
-  launch_mpv_playlist "$start_idx" "$url"
+  # Fast-path: jump in-place via mpv IPC when the same playlist is already running (zero restart)
+  local jumped=false
+  if [ "$ctx_sig" = "$prev_sig" ] && [ -s "$PLAYLIST_FILE" ] && mpv_is_alive; then
+    local norm_url jump_payload
+    norm_url="$(normalize_play_url "$url")"
+    write_mpv_state_atomic "loading" "$norm_url"
+    jump_payload="$(jq -cn --argjson idx "$start_idx" '{command:["playlist-play-index",$idx]}')"
+    if mpv_ipc_cmd "$jump_payload"; then
+      mpv_ipc_cmd '{"command":["set_property","pause",false]}' >/dev/null 2>&1 || true
+      jumped=true
+    fi
+  fi
+
+  if [ "$jumped" != true ]; then
+    write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
+    stop_mpv
+    printf '%s\n' "$ctx_sig" > "$MPV_PLAYLIST_CTX_FILE"
+    launch_mpv_playlist "$start_idx" "$url"
+  fi
 
   printf 'mpv\n' > "$PLAYER_FILE"
   printf 'Playing (%s/%s): %s\n' "$(( start_idx + 1 ))" "$count" "$title" > "$STATUS_FILE"
+  release_mpv_lock
   # Do NOT rebuild music_data when clicking an already-visible library row so scroll never resets!
   if [ "$ctx" = "library" ] && [ -r "$VISIBLE_IDS_FILE" ] && grep -Fqx "$tid" "$VISIBLE_IDS_FILE" 2>/dev/null; then
     push_music_status
@@ -1220,10 +1320,12 @@ play_library_list() {
     return 1
   fi
   ensure_files
+  acquire_mpv_lock
   local tracks_json count
   tracks_json="$(emit_filtered_library_array false)"
   count="$(printf '%s' "$tracks_json" | jq 'length' 2>/dev/null || echo 0)"
   if [ "$count" -eq 0 ]; then
+    release_mpv_lock
     printf 'Library empty — click Sync or favorite a track\n' > "$STATUS_FILE"
     notify_low "Music" "Your library is empty — Sync Liked Music or add tracks to ~/Music."
     push_music_status
@@ -1240,12 +1342,13 @@ play_library_list() {
   fi
 
   local first_id first_url first_title first_thumb
-  IFS=$'\t' read -r first_id first_url first_title first_thumb < <(
-    printf '%s' "$tracks_json" | jq -r '.[0] | [.id // "", .url // "", .title // "Music", .thumb // ""] | @tsv'
+  IFS=$'\x1f' read -r first_id first_url first_title first_thumb < <(
+    printf '%s' "$tracks_json" | jq -r '.[0] | [.id // "", .url // "", .title // "Music", .thumb // ""] | join("\u001f")'
   )
 
   write_m3u_from_tracks_json "$tracks_json" "$PLAYLIST_FILE"
   stop_mpv
+  playlist_ctx_signature "library" "$count" > "$MPV_PLAYLIST_CTX_FILE"
   [ -n "$first_id" ] && printf '%s\n' "$first_id" > "$CURRENT_ID_FILE"
   ensure_current_art_async "$first_id" "$first_url" "$first_thumb"
 
@@ -1257,6 +1360,7 @@ play_library_list() {
   else
     printf 'Playing (%s tracks) · %s\n' "$count" "$first_title" > "$STATUS_FILE"
   fi
+  release_mpv_lock
   push_music_ui all
   notify_media_listener
 }
@@ -1636,38 +1740,56 @@ case "$cmd" in
     ;;
 
   play-pause)
-    pl="$(active_player)"
-    if [ -n "$pl" ]; then
-      timeout 1.5 playerctl -p "$pl" play-pause >/dev/null 2>&1 || true
+    pref_pl=""
+    [ -r "$PLAYER_FILE" ] && IFS= read -r pref_pl < "$PLAYER_FILE" || pref_pl=""
+    if { [ -z "$pref_pl" ] || [[ "$pref_pl" == mpv* ]]; } && mpv_is_alive && mpv_ipc_cmd '{"command":["cycle","pause"]}'; then
+      :
     else
-      timeout 1.5 playerctl play-pause >/dev/null 2>&1 || true
+      pl="$(active_player)"
+      if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["cycle","pause"]}'; then
+        :
+      elif [ -n "$pl" ]; then
+        timeout 1.5 playerctl -p "$pl" play-pause >/dev/null 2>&1 || true
+      else
+        timeout 1.5 playerctl play-pause >/dev/null 2>&1 || true
+      fi
     fi
     notify_media_listener
     ;;
 
   next)
-    pl="$(active_player)"
-    if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["playlist-next"]}'; then
+    pref_pl=""
+    [ -r "$PLAYER_FILE" ] && IFS= read -r pref_pl < "$PLAYER_FILE" || pref_pl=""
+    if { [ -z "$pref_pl" ] || [[ "$pref_pl" == mpv* ]]; } && mpv_is_alive && mpv_ipc_cmd '{"command":["playlist-next"]}'; then
       :
-    elif [ -n "$pl" ]; then
-      timeout 1.5 playerctl -p "$pl" next >/dev/null 2>&1 || true
     else
-      timeout 1.5 playerctl next >/dev/null 2>&1 || true
+      pl="$(active_player)"
+      if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["playlist-next"]}'; then
+        :
+      elif [ -n "$pl" ]; then
+        timeout 1.5 playerctl -p "$pl" next >/dev/null 2>&1 || true
+      else
+        timeout 1.5 playerctl next >/dev/null 2>&1 || true
+      fi
     fi
-    sleep 0.12
     notify_media_listener
     ;;
 
   prev)
-    pl="$(active_player)"
-    if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["playlist-prev"]}'; then
+    pref_pl=""
+    [ -r "$PLAYER_FILE" ] && IFS= read -r pref_pl < "$PLAYER_FILE" || pref_pl=""
+    if { [ -z "$pref_pl" ] || [[ "$pref_pl" == mpv* ]]; } && mpv_is_alive && mpv_ipc_cmd '{"command":["playlist-prev"]}'; then
       :
-    elif [ -n "$pl" ]; then
-      timeout 1.5 playerctl -p "$pl" previous >/dev/null 2>&1 || true
     else
-      timeout 1.5 playerctl previous >/dev/null 2>&1 || true
+      pl="$(active_player)"
+      if [[ "$pl" == mpv* ]] && [ -S "$MPV_SOCK" ] && mpv_ipc_cmd '{"command":["playlist-prev"]}'; then
+        :
+      elif [ -n "$pl" ]; then
+        timeout 1.5 playerctl -p "$pl" previous >/dev/null 2>&1 || true
+      else
+        timeout 1.5 playerctl previous >/dev/null 2>&1 || true
+      fi
     fi
-    sleep 0.12
     notify_media_listener
     ;;
 
@@ -1896,7 +2018,9 @@ case "$cmd" in
     ;;
 
   stop-mpv)
+    acquire_mpv_lock
     stop_mpv
+    release_mpv_lock
     ;;
 
   play-from)

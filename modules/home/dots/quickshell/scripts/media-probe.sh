@@ -18,11 +18,41 @@ pcount="$(printf '%s\n' "$pls" | awk 'NF{c++} END{print c+0}')"
 pref=""
 [ -r "$STATE_DIR/media-player" ] && IFS= read -r pref < "$STATE_DIR/media-player" || true
 
+MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
+MPV_PID_FILE="/tmp/arzon-wl-mpv.pid"
+MPV_SOCK="/tmp/arzon-mpv.sock"
+
+mpv_starting_or_alive() {
+  local pid=""
+  if [ -r "$MPV_PID_FILE" ]; then
+    IFS= read -r pid < "$MPV_PID_FILE" || pid=""
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+  fi
+  if [ -S "$MPV_SOCK" ] && pgrep -f "input-ipc-server=${MPV_SOCK}" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -s "$MPV_STATE_FILE" ]; then
+    local now mtime st_v
+    now="$(date +%s)"
+    mtime="$(stat -c %Y "$MPV_STATE_FILE" 2>/dev/null || echo 0)"
+    if [ $((now - mtime)) -le 8 ]; then
+      st_v="$(jq -r '.state // ""' "$MPV_STATE_FILE" 2>/dev/null || true)"
+      [ "$st_v" = "loading" ] && return 0
+    fi
+  fi
+  return 1
+}
+
+mpv_boot_fallback=false
 pl=""
 if [ -n "$pref" ] && printf '%s\n' "$pls" | grep -Fxq "$pref"; then
   pl="$pref"
 elif printf '%s\n' "$pls" | grep -qx 'mpv'; then
   pl='mpv'
+elif { [ -z "$pref" ] || [ "$pref" = 'mpv' ]; } && mpv_starting_or_alive; then
+  pl='mpv'
+  mpv_boot_fallback=true
+  [ "$pcount" -eq 0 ] && pcount=1
 else
   pl="$(printf '%s\n' "$pls" | awk 'NF{print; exit}')"
 fi
@@ -32,14 +62,36 @@ if [ -z "$pl" ]; then
   exit 0
 fi
 
-st="$(timeout 1 playerctl -p "$pl" status 2>/dev/null || echo Stopped)"
-ti="$(timeout 1 playerctl -p "$pl" metadata title 2>/dev/null | tr -d '\r\n' || echo '')"
-ar="$(timeout 1 playerctl -p "$pl" metadata artist 2>/dev/null | tr -d '\r\n' || echo '')"
-au="$(timeout 1 playerctl -p "$pl" metadata mpris:artUrl 2>/dev/null | tr -d '\r\n' || echo '')"
-url="$(timeout 1 playerctl -p "$pl" metadata xesam:url 2>/dev/null | tr -d '\r\n' || echo '')"
-pos="$(timeout 1 playerctl -p "$pl" position 2>/dev/null || echo 0)"
-len_us="$(timeout 1 playerctl -p "$pl" metadata mpris:length 2>/dev/null || echo 0)"
-vol_raw="$(timeout 1 playerctl -p "$pl" volume 2>/dev/null || echo '')"
+st="Stopped"
+ti=""
+ar=""
+au=""
+url=""
+pos="0"
+len_us="0"
+vol_raw=""
+
+if [ "$mpv_boot_fallback" = true ]; then
+  st="Playing"
+else
+  # Single playerctl D-Bus roundtrip instead of 8 sequential process spawns (~10ms vs ~117ms)
+  meta_line="$(timeout 1 playerctl -p "$pl" metadata --format $'{{status}}\x1f{{title}}\x1f{{artist}}\x1f{{mpris:artUrl}}\x1f{{xesam:url}}\x1f{{position}}\x1f{{mpris:length}}\x1f{{volume}}' 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+  if [ -n "$meta_line" ]; then
+    IFS=$'\x1f' read -r st ti ar au url pos_us len_us vol_raw <<< "$meta_line"
+    [ -z "$st" ] && st="Stopped"
+    case "${pos_us:-}" in
+      ''|*[!0-9]*)
+        pos="$(timeout 0.8 playerctl -p "$pl" position 2>/dev/null || echo 0)"
+        ;;
+      *)
+        pos="$(( pos_us / 1000000 ))"
+        ;;
+    esac
+    [ -z "$len_us" ] && len_us="0"
+  else
+    st="$(timeout 0.8 playerctl -p "$pl" status 2>/dev/null || echo Stopped)"
+  fi
+fi
 
 muted=false
 vol_pct=100
@@ -47,11 +99,10 @@ mpv_state=""
 mpv_error=""
 mpv_errors=0
 mpv_url=""
-MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
 
 if [ "$pl" = 'mpv' ] && [ -s "$MPV_STATE_FILE" ]; then
-  IFS=$'\t' read -r mpv_state mpv_error mpv_errors mv mm mpv_url < <(
-    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end), (.url // "")] | @tsv' "$MPV_STATE_FILE" 2>/dev/null || true
+  IFS=$'\x1f' read -r mpv_state mpv_error mpv_errors mv mm mpv_url < <(
+    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end), (.url // "")] | join("\u001f")' "$MPV_STATE_FILE" 2>/dev/null || true
   )
   case "${mv:-}" in ''|*[!0-9]*) ;; *) vol_pct="$mv" ;; esac
   case "${mpv_errors:-}" in ''|*[!0-9]*) mpv_errors=0 ;; esac
@@ -186,7 +237,7 @@ fi
 # 3) Library title lookup fallback for mpv when neither url nor state_id yielded an ID
 if [ "$pl" = 'mpv' ] && [ -z "$tid" ] && [ -n "$ti" ] && [ -s "$STATE_DIR/music-library.json" ]; then
   matched_id="$(jq -r --arg t "$ti" '
-    (.[] | select((.title // "") == $t) | .id) // empty
+    ((.tracks // [])[] | select((.title // "") == $t) | .id) // empty
   ' "$STATE_DIR/music-library.json" 2>/dev/null | head -n 1 || true)"
   [ -n "$matched_id" ] && tid="$matched_id"
 fi

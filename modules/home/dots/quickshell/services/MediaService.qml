@@ -64,6 +64,10 @@ Singleton {
     property int playbackErrors: 0
     property int _timeoutSkips: 0
     property var _pendingTrack: null
+    property double _playHoldUntilMs: 0
+    property double _lastLibraryFetchMs: 0
+    property int _pendingVolPct: -1
+    property string _pendingVolKey: "mpv"
     readonly property var resolvedActiveTrack: root.lookupKnownTrack(root.trackId) || root.activeTrack
     property string syncedAt: ""
     property int libraryCount: 0
@@ -253,19 +257,22 @@ Singleton {
     onPanelOpenChanged: {
         if (root.panelOpen) {
             root.refreshPlayback();
-            root.refreshLibrary();
+            if (root.libraryItems.length === 0 || root._externalBusy || (Date.now() - root._lastLibraryFetchMs) > 5000)
+                root.refreshLibrary();
         }
     }
 
-    // Adaptive playback ticker: 1s while panel open & playing, 2s playing in background,
-    // 8s paused, 12s when no player exists, and 0% CPU (completely stopped) in Game Mode / fullscreen.
+    // Adaptive playback ticker: 500ms while actively buffering a track, 1s while panel open & playing,
+    // 2s playing in background, 3s panel open paused, 8s paused, 12s when no player exists,
+    // and 0% CPU (completely stopped) in Game Mode / fullscreen.
     readonly property bool gamingQuiet: ((Prefs.autoPauseFullscreen && HyprService.activeFullscreen) || HardwareService.gameMode) && !root.panelOpen
     Timer {
         id: playbackTimer
-        interval: (root.panelOpen && root.playing) ? 1000
+        interval: root.buffering ? 500
+                : ((root.panelOpen && root.playing) ? 1000
                 : (root.playing ? 2000
                 : (root.panelOpen ? 3000
-                : (root.hasPlayer ? 8000 : 12000)))
+                : (root.hasPlayer ? 8000 : 12000))))
         repeat: true
         running: !root.gamingQuiet && (!HyprService.screenLocked || (Prefs.lockShowMedia && root.hasPlayer))
         onTriggered: root.refreshPlayback()
@@ -367,12 +374,34 @@ Singleton {
 
     Timer {
         id: postActionTimer
-        interval: 260
+        interval: 120
         repeat: false
         onTriggered: {
             root.refreshPlayback();
             if (root.panelOpen)
                 root.refreshLibrary();
+        }
+    }
+
+    // Coalesces rapid volume wheel/drag ticks into a single pactl update (zero subprocess storm)
+    Timer {
+        id: volApplyTimer
+        interval: 45
+        repeat: false
+        onTriggered: {
+            if (root._pendingVolPct < 0)
+                return;
+            const pct = root._pendingVolPct;
+            const key = root._pendingVolKey || "mpv";
+            root._pendingVolPct = -1;
+            Quickshell.execDetached([
+                "sh", "-c",
+                "key=\"$1\"; pct=\"$2\"; " +
+                "ids=$(timeout 1.5 pactl -f json list sink-inputs 2>/dev/null | jq -r --arg k \"$key\" '.[] | select(((.properties[\"application.name\"] // .properties[\"application.process.binary\"] // \"\") | ascii_downcase) | contains($k)) | .index' 2>/dev/null || true); " +
+                "if [ -n \"$ids\" ]; then for sid in $ids; do timeout 1.5 pactl set-sink-input-volume \"$sid\" \"${pct}%\" >/dev/null 2>&1 || true; done; " +
+                "else \"$3\" vol-set \"$pct\" >/dev/null 2>&1 || true; fi",
+                "arzon-media-vol", key, String(pct), root.mediaCtl
+            ]);
         }
     }
 
@@ -499,6 +528,11 @@ Singleton {
                     const obj = JSON.parse(raw);
                     root.hasPlayer = !!obj.has_player;
                     if (!root.hasPlayer) {
+                        // Preserve optimistic loading UI during the brief mpv startup/restart window
+                        if (root.buffering && Date.now() < root._playHoldUntilMs) {
+                            root.hasPlayer = true;
+                            return;
+                        }
                         root.playing = false;
                         root.buffering = false;
                         root._timeoutSkips = 0;
@@ -657,6 +691,7 @@ Singleton {
                     return;
                 try {
                     const obj = JSON.parse(raw);
+                    root._lastLibraryFetchMs = Date.now();
                     root._externalBusy = !!obj.busy;
                     root.shuffleOn = !!obj.shuffle_on;
                     if (!root.syncing && !root.discovering && !root.searching)
@@ -805,6 +840,10 @@ Singleton {
     }
 
     function playPause() {
+        if (root.hasPlayer) {
+            root.playing = !root.playing;
+            root.status = root.playing ? "Playing" : "Paused";
+        }
         Quickshell.execDetached([root.mediaCtl, "play-pause"]);
         postActionTimer.restart();
     }
@@ -812,6 +851,14 @@ Singleton {
     function next() {
         root._pendingTrack = null;
         root._timeoutSkips = 0;
+        if (root.hasPlayer && root.playerName.toLowerCase().indexOf("mpv") !== -1) {
+            root.buffering = true;
+            root.position = 0;
+            root.duration = 0;
+            root.canSeek = false;
+            root._playHoldUntilMs = Date.now() + 2500;
+            bufferingTimeoutTimer.restart();
+        }
         Quickshell.execDetached([root.mediaCtl, "next"]);
         postActionTimer.restart();
     }
@@ -819,6 +866,14 @@ Singleton {
     function prev() {
         root._pendingTrack = null;
         root._timeoutSkips = 0;
+        if (root.hasPlayer && root.playerName.toLowerCase().indexOf("mpv") !== -1) {
+            root.buffering = true;
+            root.position = 0;
+            root.duration = 0;
+            root.canSeek = false;
+            root._playHoldUntilMs = Date.now() + 2500;
+            bufferingTimeoutTimer.restart();
+        }
         Quickshell.execDetached([root.mediaCtl, "prev"]);
         postActionTimer.restart();
     }
@@ -850,15 +905,9 @@ Singleton {
     function setVolumePct(pct) {
         const clamped = Math.max(0, Math.min(root.playerMaxPct, Math.round(pct)));
         root.volumePct = clamped;
-        const key = root.playerBoostKey;
-        Quickshell.execDetached([
-            "sh", "-c",
-            "key=\"$1\"; pct=\"$2\"; " +
-            "ids=$(timeout 1.5 pactl -f json list sink-inputs 2>/dev/null | jq -r --arg k \"$key\" '.[] | select(((.properties[\"application.name\"] // .properties[\"application.process.binary\"] // \"\") | ascii_downcase) | contains($k)) | .index' 2>/dev/null || true); " +
-            "if [ -n \"$ids\" ]; then for sid in $ids; do timeout 1.5 pactl set-sink-input-volume \"$sid\" \"${pct}%\" >/dev/null 2>&1 || true; done; " +
-            "else \"$3\" vol-set \"$pct\" >/dev/null 2>&1 || true; fi",
-            "arzon-media-vol", key, String(clamped), root.mediaCtl
-        ]);
+        root._pendingVolPct = clamped;
+        root._pendingVolKey = root.playerBoostKey;
+        volApplyTimer.restart();
     }
 
     function toggleMute() {
@@ -886,6 +935,7 @@ Singleton {
         root.errorMsg = "";
         root._timeoutSkips = 0;
         root.buffering = true;
+        root._playHoldUntilMs = Date.now() + 2500;
         bufferingTimeoutTimer.restart();
         Quickshell.execDetached([root.mediaCtl, "play-from", String(ctx), tid]);
         postActionTimer.restart();
@@ -895,7 +945,9 @@ Singleton {
         root._pendingTrack = null;
         root._timeoutSkips = 0;
         root.errorMsg = "";
+        root.hasPlayer = true;
         root.buffering = true;
+        root._playHoldUntilMs = Date.now() + 2500;
         bufferingTimeoutTimer.restart();
         Quickshell.execDetached([root.mediaCtl, "play-all"]);
         postActionTimer.restart();
@@ -905,7 +957,9 @@ Singleton {
         root._pendingTrack = null;
         root._timeoutSkips = 0;
         root.errorMsg = "";
+        root.hasPlayer = true;
         root.buffering = true;
+        root._playHoldUntilMs = Date.now() + 2500;
         bufferingTimeoutTimer.restart();
         Quickshell.execDetached([root.mediaCtl, "shuffle"]);
         postActionTimer.restart();

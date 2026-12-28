@@ -14,6 +14,8 @@ local utils = require("mp.utils")
 local STATE_PATH = mp.get_opt("arzon-state-file") or "/tmp/arzon-wl-mpv-state.json"
 local PRIMARY_FMT = "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[protocol=m3u8_native]/bestaudio/best"
 local FALLBACK_FMT = "bestaudio[protocol=m3u8_native]/234/233/bestaudio/best"
+local PRIMARY_YTDL_OPTS = "extractor-args=youtube:player_skip=js,no-playlist="
+local FALLBACK_YTDL_OPTS = "no-playlist="
 
 local my_pid = utils.getpid()
 local consecutive_errors = 0
@@ -123,6 +125,7 @@ mp.register_event("start-file", function()
             active_url = p
             active_pos = pos
             mp.set_property("ytdl-format", FALLBACK_FMT)
+            mp.set_property("ytdl-raw-options", FALLBACK_YTDL_OPTS)
             cur_state = "loading"
             write_state(false)
         end
@@ -140,6 +143,7 @@ mp.register_event("start-file", function()
         retried_url = ""
         retried_pos = -1
         mp.set_property("ytdl-format", PRIMARY_FMT)
+        mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
     end
     cur_state = "loading"
     write_state(false)
@@ -167,6 +171,7 @@ mp.register_event("file-loaded", function()
         retried_pos = -1
         last_error = ""
         mp.set_property("ytdl-format", PRIMARY_FMT)
+        mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
     end
     cur_state = mp.get_property_bool("pause") and "paused" or "playing"
     write_state(false)
@@ -182,6 +187,7 @@ mp.register_event("playback-restart", function()
     retried_pos = -1
     last_error = ""
     mp.set_property("ytdl-format", PRIMARY_FMT)
+    mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
     cur_state = mp.get_property_bool("pause") and "paused" or "playing"
     write_state(false)
 end)
@@ -207,6 +213,7 @@ mp.register_event("end-file", function(ev)
         retry_in_flight = false
         last_error = ""
         mp.set_property("ytdl-format", PRIMARY_FMT)
+        mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
         local loop_pl = mp.get_property("loop-playlist") or "no"
         local has_next = (pl_cnt > 0 and active_pos >= 0 and (active_pos + 1 < pl_cnt or loop_pl ~= "no"))
         cur_state = has_next and "loading" or "idle"
@@ -221,6 +228,7 @@ mp.register_event("end-file", function(ev)
         retry_in_flight = false
         last_error = ""
         mp.set_property("ytdl-format", PRIMARY_FMT)
+        mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
         cur_state = "idle"
         write_state(true)
         return
@@ -235,6 +243,7 @@ mp.register_event("end-file", function(ev)
             retried_url = failed_url
             retried_pos = failed_pos
             mp.set_property("ytdl-format", FALLBACK_FMT)
+            mp.set_property("ytdl-raw-options", FALLBACK_YTDL_OPTS)
             cur_state = "loading"
             write_state(false)
             if pl_cnt > 1 and failed_pos >= 0 and failed_pos < pl_cnt then
@@ -251,6 +260,7 @@ mp.register_event("end-file", function(ev)
         retried_pos = -1
         retry_in_flight = false
         mp.set_property("ytdl-format", PRIMARY_FMT)
+        mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
 
         if consecutive_errors >= 3 then
             halted = true
