@@ -1,3 +1,3 @@
 /* === Arzon Rofi Application Launcher === */
-/* Loads the live Hub-selected skin (Spotlight, Grid, Sidebar, Card, or Compact) */
-@import "/home/arzon130/.local/state/arzon/rofi-skin.rasi"
+/* Loads the versioned default skin (Sidebar; alternatives in ~/.config/rofi/skins/) */
+@import "~/.config/rofi/skins/sidebar.rasi"

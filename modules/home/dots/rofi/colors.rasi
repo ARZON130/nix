@@ -20,7 +20,7 @@
     arzon-radius: 15px;
     arzon-tile-radius: 13px;
     arzon-inner-radius: 11px;
-    arzon-font: "Iosevka Nerd Font 10";
-    arzon-font-bold: "Iosevka Nerd Font Bold 11";
-    arzon-font-sm: "Iosevka Nerd Font 9";
+    arzon-font: "JetBrainsMono Nerd Font 10";
+    arzon-font-bold: "JetBrainsMono Nerd Font Bold 11";
+    arzon-font-sm: "JetBrainsMono Nerd Font 9";
 }

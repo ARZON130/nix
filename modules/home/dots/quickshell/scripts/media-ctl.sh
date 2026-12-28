@@ -9,6 +9,11 @@ set -u
 export LC_NUMERIC=C
 export PATH="/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
 
+if ! command -v jq >/dev/null 2>&1; then
+  echo "media-ctl: missing required dependency 'jq'" >&2
+  exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"

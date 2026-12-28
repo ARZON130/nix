@@ -30,6 +30,16 @@ shift || true
 
 case "$cmd" in
   start)
+    STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
+    CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arzon"
+    if [ -x "$QS_SCRIPTS/apply-palette.sh" ] && {
+      [ ! -s "$CACHE_DIR/matugen.json" ] ||
+      [ ! -s "$STATE_DIR/alacritty-theme.toml" ] ||
+      [ ! -s "$STATE_DIR/hyprlock-colors.conf" ] ||
+      [ ! -s "$STATE_DIR/rofi-colors.rasi" ];
+    }; then
+      spawn_detached "$QS_SCRIPTS/apply-palette.sh" --no-folders
+    fi
     if command -v quickshell >/dev/null 2>&1; then
       spawn_detached quickshell -p "$QS_CFG"
     fi

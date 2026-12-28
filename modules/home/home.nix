@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   # === Imports & User Identity ===
@@ -11,6 +11,11 @@
   home.username = "arzon130";
   home.homeDirectory = "/home/arzon130";
   home.stateVersion = "26.05";
+
+  home.sessionVariables = {
+    EDITOR = "nvim";
+    VISUAL = "nvim";
+  };
 
   programs.home-manager.enable = true;
 
@@ -134,6 +139,9 @@
 
   # === Dotfiles (Out-of-Store Symlinks) ===
   # Link directly to the repository so dotfile edits apply live without rebuilding.
+  xdg.configFile."nvim".source =
+    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/nvim";
+
   home.file = {
     ".config/alacritty".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/alacritty";
@@ -153,4 +161,90 @@
     ".local/share/nautilus/scripts/Send to Phone (KDE Connect)".source =
       config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/arzon130/modules/home/dots/nautilus/Send to Phone (KDE Connect)";
   };
+
+  # === Clean-Bootstrap Runtime State Seed ===
+  # Ensures Alacritty, Hyprlock, and Rofi never fail on missing runtime imports
+  # before Quickshell's apply-palette.sh runs on a freshly installed system.
+  home.activation.ensureArzonRuntimeState = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    cache_dir="''${XDG_CACHE_HOME:-$HOME/.cache}/arzon"
+    state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/arzon"
+    run mkdir -p "$cache_dir" "$state_dir"
+
+    if [ ! -s "$state_dir/alacritty-theme.toml" ]; then
+      run tee "$state_dir/alacritty-theme.toml" >/dev/null <<'EOF'
+# Seed dark Material 3 palette (overwritten live by quickshell/scripts/apply-palette.sh)
+[font]
+normal = { family = "JetBrainsMono Nerd Font" }
+
+[colors.primary]
+background = "#12131c"
+foreground = "#e2e1ef"
+
+[colors.cursor]
+text = "#14162b"
+cursor = "#9fa8ff"
+
+[colors.selection]
+text = "#e2e1ef"
+background = "#313347"
+
+[colors.normal]
+black = "#1d1e2b"
+red = "#e2574c"
+green = "#86cbd0"
+yellow = "#9fa8ff"
+blue = "#8aadd6"
+magenta = "#9fa8ff"
+cyan = "#86cbd0"
+white = "#e2e1ef"
+EOF
+    fi
+
+    if [ ! -s "$state_dir/hyprlock-colors.conf" ]; then
+      run tee "$state_dir/hyprlock-colors.conf" >/dev/null <<'EOF'
+# Seed dark Material 3 palette (overwritten live by quickshell/scripts/apply-palette.sh)
+$arzon_bg = rgb(12131c)
+$arzon_surface = rgba(29, 30, 43, 0.88)
+$arzon_border = rgba(141, 143, 163, 0.28)
+$arzon_fg = rgb(e2e1ef)
+$arzon_muted = rgb(a8a7bc)
+$arzon_accent = rgb(9fa8ff)
+$arzon_blue = rgb(8aadd6)
+$arzon_alert = rgb(e2574c)
+$arzon_font = JetBrainsMono Nerd Font
+$arzon_radius = 14
+EOF
+    fi
+
+    if [ ! -s "$state_dir/rofi-colors.rasi" ]; then
+      run tee "$state_dir/rofi-colors.rasi" >/dev/null <<'EOF'
+/* Seed dark Material 3 palette (overwritten live by quickshell/scripts/apply-palette.sh) */
+* {
+    bg: rgba(18, 19, 28, 0.93);
+    bg-input: rgba(29, 30, 43, 0.89);
+    bg-card: rgba(38, 40, 56, 0.89);
+    bg-selected: rgba(49, 51, 71, 0.95);
+    border-col: rgba(141, 143, 163, 0.28);
+    border-soft: rgba(141, 143, 163, 0.14);
+    fg: #e2e1ef;
+    muted: #a8a7bc;
+    accent: #9fa8ff;
+    accent-fg: #14162b;
+    accent-tint: rgba(159, 168, 255, 0.18);
+    blue: #8aadd6;
+    cyan: #86cbd0;
+    green: #86cbd0;
+    purple: #9fa8ff;
+    alert: #e2574c;
+
+    arzon-radius: 14px;
+    arzon-tile-radius: 12px;
+    arzon-inner-radius: 10px;
+    arzon-font: "JetBrainsMono Nerd Font 10";
+    arzon-font-bold: "JetBrainsMono Nerd Font Bold 11";
+    arzon-font-sm: "JetBrainsMono Nerd Font 9";
+}
+EOF
+    fi
+  '';
 }

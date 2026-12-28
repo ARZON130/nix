@@ -34,6 +34,21 @@
       exec env NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features "nix-command flakes" run --impure github:numtide/llm-agents.nix#antigravity-cli -- "$@"
     '')
 
+    # === Neovim LSPs, Formatters & Tree-sitter ===
+    tree-sitter
+    gcc
+    nixd
+    nixfmt
+    qt6.qtdeclarative # Provides qmlls, qmllint & qmlformat for Quickshell QML
+    lua-language-server
+    stylua
+    basedpyright
+    ruff
+    vtsls
+    clang-tools # Provides clangd & clang-format
+    bash-language-server
+    shfmt
+
     # === Desktop Shell & GTK Runtime ===
     rofi
     gtk3

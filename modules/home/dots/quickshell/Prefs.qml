@@ -53,7 +53,7 @@ Singleton {
         animBounce: 0.55,
         lockBlur: 72,
         lockShowMedia: true,
-        fontFamily: "Iosevka Nerd Font",
+        fontFamily: "JetBrainsMono Nerd Font",
         uiFont: "",
         monoFont: "",
         fontSizeOffset: 0,
@@ -197,7 +197,7 @@ Singleton {
     property real animBounce: 0.55            // 0.0 .. 1.0 global overshoot/jiggle intensity
     property int lockBlur: 72                 // 0..100 lock screen blur & dim intensity
     property bool lockShowMedia: true
-    property string fontFamily: "Iosevka Nerd Font"
+    property string fontFamily: "JetBrainsMono Nerd Font"
     property string uiFont: ""                // "" = System Default (Theme default UI/Sans)
     property string monoFont: ""              // "" = System Default (Theme default Mono)
     property int fontSizeOffset: 0            // -2 .. +2 px global integer font offset

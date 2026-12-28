@@ -15,7 +15,7 @@
   };
 
   # === Flake Outputs ===
-  outputs = { nixpkgs, nixpkgs-unstable, home-manager, ... }@inputs: {
+  outputs = { self, nixpkgs, nixpkgs-unstable, home-manager, ... }@inputs: {
     # Full NixOS system configuration (rebuild via: sudo nixos-rebuild switch --flake ~/arzon130#arzon130)
     nixosConfigurations.arzon130 = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
@@ -47,10 +47,16 @@
       ];
     };
 
+    # Alias matching networking.hostName = "nixos" so `nh os switch` works without -H arzon130
+    nixosConfigurations.nixos = self.nixosConfigurations.arzon130;
+
     # Standalone Home Manager configuration for user-only updates
     homeConfigurations.arzon130 =
       home-manager.lib.homeManagerConfiguration {
-        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        pkgs = import nixpkgs {
+          system = "x86_64-linux";
+          config.allowUnfree = true;
+        };
 
         modules = [
           ./modules/home/home.nix

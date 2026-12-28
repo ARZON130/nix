@@ -6,9 +6,8 @@ decorations = "none"
 [terminal]
 shell = { program = "zsh", args = ["-l"] }
 
-# Live colors and font family are managed by Hub in ~/.local/state/arzon/alacritty-theme.toml
+# Live colors and font family are managed by Quickshell in ~/.local/state/arzon/alacritty-theme.toml
 [general]
 import = [
-  "/home/arzon130/.cache/wal/colors-alacritty.toml",
-  "/home/arzon130/.local/state/arzon/alacritty-theme.toml"
+  "~/.local/state/arzon/alacritty-theme.toml"
 ]
