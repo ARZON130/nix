@@ -31,6 +31,7 @@
     lm_sensors
     fastfetch
     vesktop
+    deadlock-mod-manager
     megacmd
     megasync
     (pkgs.writeShellScriptBin "antigravity" ''

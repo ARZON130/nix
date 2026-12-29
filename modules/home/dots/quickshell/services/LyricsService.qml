@@ -337,7 +337,7 @@ Singleton {
         fetchProc.wantedDuration = root.trackDuration;
         fetchProc.running = false;
         fetchProc.command = [
-            "sh", "-c",
+            "bash", "-c",
             "f=\"$1\"; t1=\"$2\"; t2=\"$3\"; artist=\"$4\"; dur=\"$5\"; fresh=\"$6\"; " +
             "d=\"$(dirname \"$f\")\"; mkdir -p \"$d\"; " +
             "find \"$d\" \\( -name '*.json' -mtime +60 -o -name '*.json.*' -mmin +5 \\) -delete 2>/dev/null || true; " +

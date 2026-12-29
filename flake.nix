@@ -18,52 +18,67 @@
   };
 
   # === Flake Outputs ===
-  outputs = { self, nixpkgs, nixpkgs-unstable, home-manager, ... }@inputs: {
-    # Full NixOS system configuration (rebuild via: sudo nixos-rebuild switch --flake ~/arzon130#arzon130)
-    nixosConfigurations.arzon130 = nixpkgs.lib.nixosSystem {
-      system = "x86_64-linux";
-      specialArgs = { inherit inputs; };
-
-      modules = [
-        ./hosts/arzon130/configuration.nix
-        home-manager.nixosModules.home-manager
-
-        {
-          # Pull only deadlock-mod-manager from nixos-unstable
-          nixpkgs.overlays = [
-            (final: prev: {
-              deadlock-mod-manager = (import nixpkgs-unstable {
-                system = prev.stdenv.hostPlatform.system;
-                config.allowUnfree = true;
-              }).deadlock-mod-manager;
-            })
-          ];
-
-          # Integrate Home Manager into the system rebuild using shared pkgs
-          home-manager = {
-            useGlobalPkgs = true;
-            useUserPackages = true;
-            backupFileExtension = "backup";
-            users.arzon130 = import ./modules/home/home.nix;
+  outputs = { self, nixpkgs, nixpkgs-unstable, home-manager, ... }@inputs:
+    let
+      # Pull fast-moving desktop apps (vesktop & deadlock-mod-manager) from nixos-unstable.
+      # pnpm-11.27.0 is temporarily permitted strictly for unstablePkgs as a build-time
+      # dependency of deadlock-mod-manager-2.3.0 until upstream bumps pnpm.
+      unstableAppsOverlay = final: prev:
+        let
+          unstablePkgs = import nixpkgs-unstable {
+            system = prev.stdenv.hostPlatform.system;
+            config = {
+              allowUnfree = true;
+              permittedInsecurePackages = [
+                "pnpm-11.27.0"
+              ];
+            };
           };
-        }
-      ];
-    };
-
-    # Alias matching networking.hostName = "nixos" so `nh os switch` works without -H arzon130
-    nixosConfigurations.nixos = self.nixosConfigurations.arzon130;
-
-    # Standalone Home Manager configuration for user-only updates
-    homeConfigurations.arzon130 =
-      home-manager.lib.homeManagerConfiguration {
-        pkgs = import nixpkgs {
-          system = "x86_64-linux";
-          config.allowUnfree = true;
+        in
+        {
+          vesktop = unstablePkgs.vesktop;
+          deadlock-mod-manager = unstablePkgs.deadlock-mod-manager;
         };
+    in
+    {
+      # Full NixOS system configuration (rebuild via: sudo nixos-rebuild switch --flake ~/arzon130#arzon130)
+      nixosConfigurations.arzon130 = nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        specialArgs = { inherit inputs; };
 
         modules = [
-          ./modules/home/home.nix
+          ./hosts/arzon130/configuration.nix
+          home-manager.nixosModules.home-manager
+
+          {
+            nixpkgs.overlays = [ unstableAppsOverlay ];
+
+            # Integrate Home Manager into the system rebuild using shared pkgs
+            home-manager = {
+              useGlobalPkgs = true;
+              useUserPackages = true;
+              backupFileExtension = "backup";
+              users.arzon130 = import ./modules/home/home.nix;
+            };
+          }
         ];
       };
-  };
+
+      # Alias matching networking.hostName = "nixos" so `nh os switch` works without -H arzon130
+      nixosConfigurations.nixos = self.nixosConfigurations.arzon130;
+
+      # Standalone Home Manager configuration for user-only updates
+      homeConfigurations.arzon130 =
+        home-manager.lib.homeManagerConfiguration {
+          pkgs = import nixpkgs {
+            system = "x86_64-linux";
+            config.allowUnfree = true;
+            overlays = [ unstableAppsOverlay ];
+          };
+
+          modules = [
+            ./modules/home/home.nix
+          ];
+        };
+    };
 }

@@ -26,6 +26,13 @@ PanelWindow {
     property bool healthChecking: false
     property bool polkitRegistered: false
     property string snapshotFeedback: ""
+    property string lastUpdateText: "Never"
+    property string lastUpdateSummary: ""
+    property string lastUpdateStatus: ""
+    property var updateTargets: []       // [{ name, detail, ok }]
+    property bool updateTargetsLoaded: false
+    readonly property string lastUpdatePath: Quickshell.env("HOME") + "/.local/state/arzon/last-update.json"
+    readonly property string updaterScript: Quickshell.shellPath("scripts/app-updater.sh")
     property var uiFontList: []
     property var monoFontList: []
     property bool fontsLoaded: false
@@ -132,7 +139,7 @@ PanelWindow {
             group: "SYSTEM",
             icon: "󰏫",
             label: "Devices & Performance",
-            keywords: "huion kamvas drawing tablet extend mirror huion only rotation pen kde connect tailscale vpn taildrop phone share backend silent transfer performance fullscreen auto pause health check doctor maintenance snapshot restore config folder reset"
+            keywords: "huion kamvas drawing tablet extend mirror huion only rotation pen kde connect tailscale vpn taildrop phone share backend silent transfer performance fullscreen auto pause updates update apps system vesktop flatpak deadlock mod manager flake nixos health check doctor maintenance snapshot restore config folder reset"
         },
         {
             id: "keybinds",
@@ -476,6 +483,9 @@ PanelWindow {
                 HardwareService.refreshControl();
                 KdeConnectService.refresh(false);
                 win.runHealthCheck();
+                lastUpdateView.reload();
+                if (!win.updateTargetsLoaded)
+                    win.refreshUpdateTargets();
             } else if (win.page === "capture") {
                 win.refreshRecentCaptures();
             } else if (win.page === "keybinds") {
@@ -518,6 +528,8 @@ PanelWindow {
         copiedTokenTimer.stop();
         if (healthProc.running)
             healthProc.running = false;
+        if (updateTargetsProc.running)
+            updateTargetsProc.running = false;
         if (recentCapturesProc.running)
             recentCapturesProc.running = false;
         if (fontListProc.running)
@@ -539,6 +551,9 @@ PanelWindow {
             HardwareService.refreshControl();
             KdeConnectService.refresh(false);
             win.runHealthCheck();
+            lastUpdateView.reload();
+            if (!win.updateTargetsLoaded)
+                win.refreshUpdateTargets();
         } else if (win.page === "capture") {
             win.refreshRecentCaptures();
         } else if (win.page === "keybinds") {
@@ -578,6 +593,109 @@ PanelWindow {
         interval: 3000
         repeat: false
         onTriggered: win.snapshotFeedback = ""
+    }
+
+    function _parseLastUpdate(rawText) {
+        const raw = String(rawText || "").trim();
+        if (!raw) {
+            win.lastUpdateText = "Never";
+            win.lastUpdateSummary = "";
+            win.lastUpdateStatus = "";
+            return;
+        }
+        try {
+            const obj = JSON.parse(raw);
+            const ts = String(obj.timestamp || "").trim();
+            const mode = String(obj.mode || "").trim();
+            const st = String(obj.status || "").trim();
+            win.lastUpdateStatus = st;
+            win.lastUpdateSummary = String(obj.summary || "").trim();
+            if (ts !== "") {
+                const modeLbl = mode === "system" ? "Full System" : (mode === "apps" ? "Apps" : mode);
+                win.lastUpdateText = modeLbl !== "" ? (ts + " · " + modeLbl) : ts;
+            } else {
+                win.lastUpdateText = "Never";
+            }
+        } catch (e) {
+            win.lastUpdateText = "Never";
+            win.lastUpdateSummary = "";
+            win.lastUpdateStatus = "";
+        }
+    }
+
+    function refreshUpdateTargets() {
+        if (updateTargetsProc.running)
+            return;
+        updateTargetsProc.running = true;
+    }
+
+    function launchUpdater(mode) {
+        const m = (mode === "system") ? "system" : "apps";
+        Quickshell.execDetached([
+            "alacritty",
+            "--class", "ArzonUpdater",
+            "-T", "Arzon Updater",
+            "-e", win.updaterScript, m
+        ]);
+    }
+
+    // Kernel inotify watcher on ~/.local/state/arzon/last-update.json (0% CPU in idle)
+    FileView {
+        id: lastUpdateView
+        path: win.lastUpdatePath
+        watchChanges: true
+        printErrors: false
+        onLoaded: win._parseLastUpdate(lastUpdateView.text())
+        onFileChanged: {
+            lastUpdateView.reload();
+            win.refreshUpdateTargets();
+        }
+        onLoadFailed: win._parseLastUpdate("")
+    }
+
+    // On-demand one-shot detector for installed Nix apps, Mod Managers & Flatpaks (zero polling)
+    Process {
+        id: updateTargetsProc
+        command: [
+            "sh", "-c",
+            "vesk_ver='Missing'; vesk_ok='0'; " +
+            "if command -v vesktop >/dev/null 2>&1; then " +
+            "  vesk_ok='1'; " +
+            "  v=$(readlink -f \"$(command -v vesktop)\" 2>/dev/null | sed -n 's|.*/[a-z0-9]\\{32\\}-vesktop-\\([^/]*\\)/.*|\\1|p'); " +
+            "  vesk_ver=\"${v:-Installed}\"; " +
+            "fi; " +
+            "dmm_ver='Missing'; dmm_ok='0'; " +
+            "if command -v deadlock-mod-manager >/dev/null 2>&1; then " +
+            "  dmm_ok='1'; " +
+            "  v=$(readlink -f \"$(command -v deadlock-mod-manager)\" 2>/dev/null | sed -n 's|.*/[a-z0-9]\\{32\\}-deadlock-mod-manager-\\([^/]*\\)/.*|\\1|p'); " +
+            "  dmm_ver=\"${v:-Installed}\"; " +
+            "fi; " +
+            "fp_cnt=0; fp_ok='0'; fp_det='Not installed'; " +
+            "if command -v flatpak >/dev/null 2>&1; then " +
+            "  fp_cnt=$(flatpak list --app --columns=application 2>/dev/null | sed '/^$/d' | wc -l || echo 0); " +
+            "  fp_ok='1'; " +
+            "  fp_det=\"${fp_cnt} user app$([ \"$fp_cnt\" -eq 1 ] && echo '' || echo 's')\"; " +
+            "fi; " +
+            "jq -cn " +
+            "  --arg vv \"$vesk_ver\" --argjson vo \"$vesk_ok\" " +
+            "  --arg dv \"$dmm_ver\" --argjson do \"$dmm_ok\" " +
+            "  --arg fd \"$fp_det\" --argjson fo \"$fp_ok\" " +
+            "  '[{name:\"Nix Apps · Vesktop\",detail:$vv,ok:($vo==1)},{name:\"Deadlock Mod Mgr\",detail:$dv,ok:($do==1)},{name:\"Flatpak Apps\",detail:$fd,ok:($fo==1)}]'"
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                win.updateTargetsLoaded = true;
+                const raw = text.trim();
+                if (!raw)
+                    return;
+                try {
+                    const arr = JSON.parse(raw);
+                    if (Array.isArray(arr))
+                        win.updateTargets = arr;
+                } catch (e) {
+                }
+            }
+        }
     }
 
     Timer {
@@ -5130,7 +5248,7 @@ PanelWindow {
                             PageHeader {
                                 icon: "󰏫"
                                 title: "Devices & Performance"
-                                subtitle: "Huion Kamvas 13 canvas mapping, KDE Connect preferences & system health"
+                                subtitle: "Huion Kamvas 13 canvas mapping, KDE Connect, app updates & system health"
                             }
 
                             // Hero Card 1: Huion Kamvas 13 with Interactive Geometric Display & Area Diagram
@@ -5588,7 +5706,145 @@ PanelWindow {
                                 }
                             }
 
-                            // Card 4: Collapsible System Health Check & Maintenance (collapsed by default)
+                            // Card 4: App & System Updates (1-click interactive Alacritty updater; 0% idle CPU)
+                            Card {
+                                width: parent.width
+                                padX: 14
+                                padY: 12
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 10
+
+                                    Item {
+                                        width: parent.width
+                                        height: 22
+
+                                        SectionTitle {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: "󰚰"
+                                            title: "APP & SYSTEM UPDATES"
+                                        }
+
+                                        Text {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "Last updated: " + win.lastUpdateText
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                            color: win.lastUpdateStatus === "error"
+                                                ? Theme.error
+                                                : (win.lastUpdateStatus === "ok" ? Theme.success : Theme.subtext)
+                                        }
+                                    }
+
+                                    Text {
+                                        visible: win.lastUpdateSummary !== ""
+                                        width: parent.width
+                                        text: win.lastUpdateSummary
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        color: win.lastUpdateStatus === "error" ? Theme.error : Theme.subtext
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Grid {
+                                        visible: win.updateTargets.length > 0
+                                        width: parent.width
+                                        columns: 3
+                                        columnSpacing: 8
+                                        rowSpacing: 8
+
+                                        readonly property int cellW: Math.floor((width - 16) / 3)
+
+                                        Repeater {
+                                            model: win.updateTargets
+
+                                            Rectangle {
+                                                required property var modelData
+                                                width: parent.cellW
+                                                height: 44
+                                                radius: Theme.radiusSm
+                                                color: Theme.alpha(Theme.surfaceLow, 0.72)
+                                                border.width: 1
+                                                border.color: modelData.ok ? Theme.alpha(Theme.accent, 0.32) : Theme.alpha(Theme.outline, 0.25)
+
+                                                Column {
+                                                    anchors.centerIn: parent
+                                                    width: parent.width - 14
+                                                    spacing: 2
+
+                                                    Row {
+                                                        width: parent.width
+                                                        spacing: 5
+
+                                                        Rectangle {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 7
+                                                            height: 7
+                                                            radius: 4
+                                                            color: modelData.ok ? Theme.accent : Theme.subtext
+                                                        }
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: parent.width - 12
+                                                            text: modelData.name
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Bold
+                                                            color: Theme.text
+                                                            elide: Text.ElideRight
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        width: parent.width
+                                                        text: modelData.detail
+                                                        font.family: Theme.fontMono
+                                                        font.pixelSize: 10
+                                                        color: Theme.subtext
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowDivider {}
+
+                                    Flow {
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Chip {
+                                            icon: "󰏗"
+                                            label: "Update Apps"
+                                            active: true
+                                            onClicked: win.launchUpdater("apps")
+                                        }
+
+                                        Chip {
+                                            icon: ""
+                                            label: "Full System Update"
+                                            onClicked: win.launchUpdater("system")
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: "Update Apps refreshes Vesktop, Deadlock Mod Manager, Nix user packages & Flatpaks without sudo. Full System Update refreshes all flake inputs, NixOS, Home Manager & Flatpaks."
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 10
+                                        color: Theme.subtext
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+
+                            // Card 5: Collapsible System Health Check & Maintenance (collapsed by default)
                             Card {
                                 width: parent.width
                                 padX: 14

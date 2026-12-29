@@ -14,6 +14,7 @@ Desktop shell completo em QML (**Qt 6.11.3**) com estética **Material 3 Express
 - `scripts/`:
   - `apply-palette.sh` + `gen-folder-icons.py`: motor unificado de paleta Material 3 + pastas dinâmicas do Nautilus.
   - `media-ctl.sh`, `media-probe.sh`, `mpv-guard.lua`: controle MPRIS e backend `My Music` (`mpv` + `yt-dlp`).
+  - `app-updater.sh`: atualizador interativo de apps Nix (`nh home switch`), sistema (`nh os switch`) e Flatpak disparado pelo Settings Hub.
   - `control-ctl.sh`, `control-info.sh`, `audio-ctl.sh`, `huion-ctl.sh`, `replay-ctl.sh`, `screenshot.sh`, `clipboard-picker.sh`, `kdeconnect-share.sh`, `wp-thumbs.sh`.
   - `qs-lint.sh`: gate obrigatório de validação QML.
 

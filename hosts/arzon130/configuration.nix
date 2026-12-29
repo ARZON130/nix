@@ -149,7 +149,6 @@
   environment.systemPackages = with pkgs; [
     helix
     tmux
-    deadlock-mod-manager
     home-manager
   ];
 
