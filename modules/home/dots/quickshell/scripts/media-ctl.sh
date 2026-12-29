@@ -43,7 +43,7 @@ MPV_STATE_FILE="/tmp/arzon-wl-mpv-state.json"
 MPV_ACTION_LOCK="/tmp/arzon-wl-mpv-action.lock"
 MPV_PLAYLIST_CTX_FILE="/tmp/arzon-wl-mpv-playlist.ctx"
 MPV_GUARD_SCRIPT="$SCRIPT_DIR/mpv-guard.lua"
-MPV_YTDL_FORMAT="bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[protocol=m3u8_native]/bestaudio/best"
+MPV_YTDL_FORMAT="bestaudio[acodec=opus][protocol=https]/bestaudio[ext=webm][protocol=https]/bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/bestaudio[protocol!=m3u8_native]/bestaudio/best"
 MPV_YTDL_EXTRACTOR_ARGS="extractor-args=youtube:player_skip=js"
 MPV_LAVF_RECONNECT="reconnect=1,reconnect_streamed=1,reconnect_delay_max=3"
 MEDIA_LISTEN_PID="/tmp/arzon-wl-media-listen.pid"
@@ -384,6 +384,7 @@ run_sync_playlist() {
           title: ((.title // "Untitled") | .[0:64]),
           artist: ((.uploader // .channel // "YouTube Music") | .[0:36]),
           url: ("https://music.youtube.com/watch?v=" + .id),
+          duration: ((.duration // 0) | tonumber? // 0 | floor),
           thumb: best_thumb,
           thumb_path: ($tdir + "/" + .id + ".jpg"),
           source: (if $pid == "LM" then "liked" else "playlist" end)
@@ -1892,6 +1893,7 @@ case "$cmd" in
           title: ((.title // "Untitled") | .[0:44]),
           artist: ((.uploader // .channel // "YouTube") | .[0:28]),
           url: ("https://music.youtube.com/watch?v=" + .id),
+          duration: ((.duration // 0) | tonumber? // 0 | floor),
           thumb: best_thumb,
           thumb_path: ($tdir + "/" + .id + ".jpg"),
           source: "search"

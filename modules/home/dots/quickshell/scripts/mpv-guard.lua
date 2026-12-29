@@ -12,8 +12,8 @@
 local utils = require("mp.utils")
 
 local STATE_PATH = mp.get_opt("arzon-state-file") or "/tmp/arzon-wl-mpv-state.json"
-local PRIMARY_FMT = "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[protocol=m3u8_native]/bestaudio/best"
-local FALLBACK_FMT = "bestaudio[protocol=m3u8_native]/234/233/bestaudio/best"
+local PRIMARY_FMT = "bestaudio[acodec=opus][protocol=https]/bestaudio[ext=webm][protocol=https]/bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/bestaudio[protocol!=m3u8_native]/bestaudio/best"
+local FALLBACK_FMT = "bestaudio[ext=m4a][protocol=https]/140/bestaudio[protocol=https]/bestaudio[protocol=m3u8_native]/234/233/bestaudio/best"
 local PRIMARY_YTDL_OPTS = "extractor-args=youtube:player_skip=js,no-playlist="
 local FALLBACK_YTDL_OPTS = "no-playlist="
 
@@ -27,6 +27,8 @@ local active_pos = -1
 local last_error = ""
 local cur_state = "loading"
 local halted = false
+local is_hls_stream = false
+local pinned_hls_dur = 0
 
 local function json_escape(s)
     s = tostring(s or "")
@@ -67,6 +69,9 @@ local function write_state(force_if_owner_only)
     local idle = mp.get_property_bool("idle-active") and "true" or "false"
     local dur = mp.get_property_number("duration")
     if dur == nil or dur < 0 then dur = 0 end
+    if is_hls_stream and pinned_hls_dur > 0 and dur > pinned_hls_dur + 3 then
+        dur = pinned_hls_dur
+    end
     local pos = mp.get_property_number("time-pos")
     if pos == nil or pos < 0 then pos = 0 end
     local pl_pos = mp.get_property_number("playlist-pos")
@@ -75,7 +80,7 @@ local function write_state(force_if_owner_only)
     if pl_cnt == nil then pl_cnt = 0 end
 
     local payload = string.format(
-        '{"pid":%d,"state":"%s","error":"%s","consecutive_errors":%d,"vol":%d,"muted":%s,"paused":%s,"idle":%s,"pos":%d,"dur":%d,"playlist_pos":%d,"playlist_count":%d,"url":"%s","ts":%d}\n',
+        '{"pid":%d,"state":"%s","error":"%s","consecutive_errors":%d,"vol":%d,"muted":%s,"paused":%s,"idle":%s,"is_hls":%s,"pos":%d,"dur":%d,"playlist_pos":%d,"playlist_count":%d,"url":"%s","ts":%d}\n',
         my_pid,
         json_escape(cur_state),
         json_escape(last_error),
@@ -84,6 +89,7 @@ local function write_state(force_if_owner_only)
         muted,
         paused,
         idle,
+        is_hls_stream and "true" or "false",
         math.floor(pos),
         math.floor(dur),
         math.floor(pl_pos),
@@ -108,11 +114,31 @@ local function is_youtube_url(u)
     return u:find("youtube%.com/watch") ~= nil or u:find("youtu%.be/") ~= nil
 end
 
+-- Run strictly BEFORE ytdl_hook (priority 10) so --prefetch-playlist=yes or prior fallback
+-- retries never leak FALLBACK_FMT (HLS) onto subsequent playlist items.
+mp.add_hook("on_load", 5, function()
+    if halted then
+        return
+    end
+    local p = mp.get_property("stream-open-filename") or mp.get_property("path") or ""
+    local pos = mp.get_property_number("playlist-pos")
+    if pos == nil then pos = -1 end
+    if retried_url ~= "" and p == retried_url and (retried_pos < 0 or pos == retried_pos) then
+        mp.set_property("ytdl-format", FALLBACK_FMT)
+        mp.set_property("ytdl-raw-options", FALLBACK_YTDL_OPTS)
+    else
+        mp.set_property("ytdl-format", PRIMARY_FMT)
+        mp.set_property("ytdl-raw-options", PRIMARY_YTDL_OPTS)
+    end
+end)
+
 mp.register_event("start-file", function()
     if halted then
         mp.command("stop")
         return
     end
+    is_hls_stream = false
+    pinned_hls_dur = 0
     local p = mp.get_property("path") or ""
     local pos = mp.get_property_number("playlist-pos")
     if pos == nil then pos = -1 end
@@ -165,6 +191,11 @@ mp.register_event("file-loaded", function()
     -- Confirm valid media loaded (duration > 0 or active audio stream) -> reset failure streak immediately
     local dur = mp.get_property_number("duration") or 0
     local aid = mp.get_property("aid") or "no"
+    local ffmt = string.lower(mp.get_property("file-format") or "")
+    is_hls_stream = (ffmt:find("hls", 1, true) ~= nil)
+    if is_hls_stream and dur > 0 and pinned_hls_dur == 0 then
+        pinned_hls_dur = math.floor(dur)
+    end
     if dur > 0 or (aid ~= "no" and aid ~= "") then
         consecutive_errors = 0
         retried_url = ""

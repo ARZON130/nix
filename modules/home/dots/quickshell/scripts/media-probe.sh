@@ -99,14 +99,18 @@ mpv_state=""
 mpv_error=""
 mpv_errors=0
 mpv_url=""
+mpv_dur=0
+mpv_is_hls=false
 
 if [ "$pl" = 'mpv' ] && [ -s "$MPV_STATE_FILE" ]; then
-  IFS=$'\x1f' read -r mpv_state mpv_error mpv_errors mv mm mpv_url < <(
-    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end), (.url // "")] | join("\u001f")' "$MPV_STATE_FILE" 2>/dev/null || true
+  IFS=$'\x1f' read -r mpv_state mpv_error mpv_errors mv mm mpv_url mdur mhls < <(
+    jq -r '[.state // "", .error // "", (.consecutive_errors // 0 | tostring), (.vol // 100 | tostring), (if .muted == true then "true" else "false" end), (.url // ""), (.dur // 0 | tostring), (if .is_hls == true then "true" else "false" end)] | join("\u001f")' "$MPV_STATE_FILE" 2>/dev/null || true
   )
   case "${mv:-}" in ''|*[!0-9]*) ;; *) vol_pct="$mv" ;; esac
   case "${mpv_errors:-}" in ''|*[!0-9]*) mpv_errors=0 ;; esac
+  case "${mdur:-}" in ''|*[!0-9]*) mpv_dur=0 ;; *) mpv_dur="$mdur" ;; esac
   [ "${mm:-}" = 'true' ] && muted=true
+  [ "${mhls:-}" = 'true' ] && mpv_is_hls=true
 elif [ -n "$vol_raw" ]; then
   vol_pct="$(awk -v v="$vol_raw" 'BEGIN{printf "%d", (v*100+0.5)}')"
 fi
@@ -312,6 +316,27 @@ if [ -z "$art_uri" ] && [ "$pl" = 'mpv' ] && [ -n "$url" ]; then
   fi
 fi
 
+# Safety net for HLS fallback streams whose FFmpeg duration inflates during playback/seek:
+# prefer fixed duration from music-library.json / search cache when available, or clamp to mpv-guard's initial pinned duration.
+fixed_dur=0
+if [ "$pl" = 'mpv' ] && [ "$mpv_is_hls" = true ]; then
+  if [ -n "$tid" ] && [ -s "$STATE_DIR/music-library.json" ]; then
+    fixed_dur="$(jq -r --arg id "$tid" '
+      ((.tracks // [])[] | select(.id == $id) | (.duration // 0 | tonumber? // 0 | floor))
+    ' "$STATE_DIR/music-library.json" 2>/dev/null | head -n 1 || echo 0)"
+    case "${fixed_dur:-}" in ''|*[!0-9]*) fixed_dur=0 ;; esac
+  fi
+  if [ "$fixed_dur" -le 0 ] && [ -n "$tid" ] && [ -s "/tmp/arzon-wl-music-search.json" ]; then
+    fixed_dur="$(jq -r --arg id "$tid" '
+      (.[] | select(.id == $id) | (.duration // 0 | tonumber? // 0 | floor))
+    ' "/tmp/arzon-wl-music-search.json" 2>/dev/null | head -n 1 || echo 0)"
+    case "${fixed_dur:-}" in ''|*[!0-9]*) fixed_dur=0 ;; esac
+  fi
+  if [ "$fixed_dur" -le 0 ] && [ "$mpv_dur" -gt 0 ]; then
+    fixed_dur="$mpv_dur"
+  fi
+fi
+
 jq -cn \
   --arg pl "$pl" \
   --arg st "$st" \
@@ -325,11 +350,16 @@ jq -cn \
   --argjson pc "$pcount" \
   --arg pos "$pos" \
   --arg len "$len_us" \
+  --argjson fdur "$fixed_dur" \
+  --argjson hls "$mpv_is_hls" \
   --argjson vp "$vol_pct" \
   --argjson mu "$muted" \
   --argjson af "$art_fetching" '
   ($pos | tonumber? // 0 | floor) as $p |
-  ($len | tonumber? // 0 | . / 1000000 | floor) as $d |
+  ($len | tonumber? // 0 | . / 1000000 | floor) as $raw_d |
+  (if ($hls and $fdur > 0) then $fdur
+   elif ($raw_d > 0) then $raw_d
+   else $fdur end) as $d |
   {
     has_player: true,
     player: $pl,
